@@ -73,7 +73,26 @@ pub async fn slash_help(ctx: Arc<Context>, command: InteractionCommand) -> Resul
         value: format!("The source code can be found over at [Github]({SHISHABOT_GITHUB})"),
     };
 
-    let fields = vec![view_replays, join_server, invite, servers, boot_up, github];
+    let prefix = ctx.guild_prefix(command.guild_id);
+    let prefix_cmds = EmbedField {
+        inline: false,
+        name: format!("Prefix commands (server prefix: `{prefix}`)"),
+        value: format!(
+            "`{prefix}render`, `{prefix}rr`, `{prefix}rtop`, `{prefix}rrn`, `{prefix}link`, \
+             `{prefix}miss` (`{prefix}ma`), `{prefix}ss`, `{prefix}queue`, `{prefix}ask`, \
+             `{prefix}ping`, `{prefix}kys`, `{prefix}skinlist`, `{prefix}help`"
+        ),
+    };
+
+    let fields = vec![
+        prefix_cmds,
+        view_replays,
+        join_server,
+        invite,
+        servers,
+        boot_up,
+        github,
+    ];
 
     let embed = EmbedBuilder::new().description(description).fields(fields);
 

@@ -2380,6 +2380,8 @@ pub fn is_non_ai_command_with_prefix(content: &str, guild_prefix: Option<&str>) 
                     | "profile"
                     | "ss"
                     | "screenshot"
+                    | "miss"
+                    | "ma"
                     | "skinlist"
                     | "skins"
                     | "context"

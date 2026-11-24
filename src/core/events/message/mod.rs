@@ -81,6 +81,40 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
     let cmd_name = parts.next().unwrap_or("").to_ascii_lowercase();
     let args_str = parts.next().unwrap_or("").trim();
 
+    if matches!(
+        cmd_name.as_str(),
+        "ask"
+            | "ai"
+            | "a"
+            | "aicontext"
+            | "context"
+            | "aic"
+            | "ping"
+            | "kys"
+            | "render"
+            | "rr"
+            | "rtop"
+            | "rrn"
+            | "link"
+            | "ss"
+            | "screenshot"
+            | "miss"
+            | "ma"
+            | "queue"
+            | "help"
+            | "invite"
+            | "skinlist"
+            | "skins"
+    ) {
+        tracing::info!(
+            user = %msg.author.name,
+            channel_id = msg.channel_id.get(),
+            prefix = %prefix,
+            command = %cmd_name,
+            "Handling prefix command"
+        );
+    }
+
     match cmd_name.as_str() {
         // ── ask / ai ──────────────────────────────────────────────────────────
         "ask" | "ai" | "a" => {
@@ -239,6 +273,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                  `{p}ask <question>` — Ask the AI (also works by `@mention`, DM, reply, or in `/setup aichannel`)\n\
                  `{p}aicontext` — Show context window usage & engine stats (aliases: `{p}context`, `{p}aic`)\n\
                  `{p}ping` — Check latency\n\
+                 `{p}kys` — Finnish hospital GIF\n\
                  `{p}render` — Render a replay (attach `.osr`, pass an osu! score URL, or reply to a score embed). Args: `start=MM:SS` `end=MM:SS` `pitch=<float>` `skin=\"<name>\"` `skip` `offset=<ms>` `force`\n\
                  `{p}rr [user]` — List renderable recent osu!standard plays with render buttons\n\
                  `{p}rtop [user]` — List renderable osu!standard plays from a player's top 200 (paginated)\n\
@@ -257,10 +292,13 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                 .title("Help")
                 .description(description)
                 .build();
-            let _ = msg
+            if let Err(err) = msg
                 .channel_id
                 .create_message(&ctx, &MessageBuilder::new().embed(embed))
-                .await;
+                .await
+            {
+                tracing::warn!(?err, "prefix help failed");
+            }
         }
 
         // ── invite ────────────────────────────────────────────────────────────

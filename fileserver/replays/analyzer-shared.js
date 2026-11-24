@@ -66,7 +66,6 @@
       if (!raw) return null;
       const meta = JSON.parse(raw);
       if (!meta || !meta.id) return null;
-      // 24h TTL matches server cache
       if (Date.now() - (meta.savedAt || 0) > 24 * 60 * 60 * 1000) return null;
       return meta;
     } catch (_) {
@@ -104,7 +103,6 @@
     const misses = Array.isArray(payload.misses) ? payload.misses : [];
     const strains = Array.isArray(payload.strains) ? payload.strains : [];
 
-    // 1. Precompute cumulative arc lengths on slider curves
     for (let i = 0; i < objects.length; i++) {
       const obj = objects[i];
       if (!Array.isArray(obj.curve)) obj.curve = [];
@@ -124,7 +122,6 @@
       }
     }
 
-    // 2. Maps by object index
     const hitByObj = new Map();
     for (let i = 0; i < hits.length; i++) {
       hitByObj.set(hits[i].object_index, hits[i]);
@@ -134,7 +131,6 @@
       missByObj.set(misses[i].object_index, misses[i]);
     }
 
-    // 3. Prefix key press counts aligned to clicks[]
     const clickLen = clicks.length;
     const pK1 = new Uint32Array(clickLen + 1);
     const pK2 = new Uint32Array(clickLen + 1);
@@ -148,7 +144,6 @@
       pM2[i + 1] = pM2[i] + ((b & KEY_M2) ? 1 : 0);
     }
 
-    // 4. Prefix judgment counts aligned to hits[] (sorted by time)
     const hitLen = hits.length;
     const h300 = new Uint32Array(hitLen + 1);
     const h100 = new Uint32Array(hitLen + 1);
@@ -164,7 +159,6 @@
       hSb[i + 1] = hSb[i] + (j === "sliderbreak" ? 1 : 0);
     }
 
-    // 5. Max strain for scrubber scaling
     let maxStrain = 0.001;
     for (let i = 0; i < strains.length; i++) {
       if (strains[i].total > maxStrain) maxStrain = strains[i].total;
@@ -386,7 +380,13 @@
     } catch (_) {}
   }
 
-  function initAnalyzerNav(sessionId) {
+  function clearUrlQuery() {
+    try {
+      history.replaceState(null, "", location.pathname);
+    } catch (_) {}
+  }
+
+  function initAnalyzerNav(activeSessionId) {
     // When opened on apex domain (insertdomainname.be), point Gallery/Render/Config/Stats to replays subdomain
     const isApex = location.hostname === "insertdomainname.be";
     document.querySelectorAll("[data-replays-link]").forEach((el) => {
@@ -395,12 +395,16 @@
       el.setAttribute("href", isApex ? "https://replays.insertdomainname.be" + rel : rel);
     });
 
-    // Keep ?id= synced across /analyzer, /analyzer/replay, /analyzer/miss links
-    const sid = sessionId || new URLSearchParams(location.search).get("id");
+    // Only propagate ?id= across Replay <-> Miss tabs when a replay is actively open in this page.
+    // The Hub link (/analyzer) NEVER carries ?id=, so returning to Hub always starts fresh.
     document.querySelectorAll("[data-anl-link]").forEach((el) => {
       const base = el.getAttribute("data-anl-link");
       if (!base) return;
-      el.setAttribute("href", sid ? base + "?id=" + encodeURIComponent(sid) : base);
+      if (base === "/analyzer" || !activeSessionId) {
+        el.setAttribute("href", base);
+      } else {
+        el.setAttribute("href", base + "?id=" + encodeURIComponent(activeSessionId));
+      }
     });
   }
 
@@ -439,7 +443,7 @@
       {
         zoom: 1.0,
         windowMs: 500,
-        themeMode: "dark", // "dark" | "light" | "site"
+        themeMode: "dark",
         outlineOnly: false,
         showSliders: true,
         showArrows: true,
@@ -469,7 +473,6 @@
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // Resolve palette
     let darkMode = options.themeMode !== "light";
     let bgColor = darkMode ? "#0b0e14" : "#f5f7fb";
     if (options.themeMode === "site") {
@@ -480,7 +483,6 @@
       if (!darkMode) bgColor = cs.getPropertyValue("--surface").trim() || "#f5f7fb";
     }
 
-    // Background fill
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, cssW, cssH);
 
@@ -497,7 +499,6 @@
       Math.abs(ox - cx) <= viewHalf * (cssW / minSide) + pad &&
       Math.abs(oy - cy) <= viewHalf * (cssH / minSide) + pad;
 
-    // 1. Subtle playfield boundary (0..512, 0..384)
     const pfX = toX(0);
     const pfY = toY(0);
     const pfW = 512 * scale;
@@ -506,7 +507,6 @@
     ctx.lineWidth = 1.5;
     ctx.strokeRect(pfX, pfY, pfW, pfH);
 
-    // Subtle grid crosshair at target
     ctx.strokeStyle = darkMode ? "rgba(148, 163, 184, 0.08)" : "rgba(71, 85, 105, 0.09)";
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -520,11 +520,9 @@
     const winMs = Math.max(150, Math.min(2000, options.windowMs));
     const rPx = radius * scale;
 
-    // 2. Collect visible objects in window
     const startObjIdx = Math.max(0, lowerBound(objects, focusT - winMs - 1200, (o) => o.end_time));
     const endObjIdx = upperBound(objects, focusT + winMs, (o) => o.start_time);
 
-    // Draw neighbor sliders first
     if (options.showSliders) {
       for (let i = startObjIdx; i < endObjIdx; i++) {
         const obj = objects[i];
@@ -542,14 +540,12 @@
         for (let k = 1; k < obj.curve.length; k++) {
           ctx.lineTo(toX(obj.curve[k].x), toY(obj.curve[k].y));
         }
-        // Outer border
         ctx.strokeStyle = isTarget
           ? (miss.is_sliderbreak ? "rgba(251, 146, 60, 0.65)" : "rgba(248, 113, 113, 0.6)")
           : (darkMode ? `rgba(148, 163, 184, ${alpha * 0.75})` : `rgba(71, 85, 105, ${alpha * 0.7})`);
         ctx.lineWidth = rPx * 2;
         ctx.stroke();
 
-        // Inner body
         if (!options.outlineOnly) {
           ctx.strokeStyle = darkMode
             ? `rgba(30, 41, 59, ${isTarget ? 0.62 : alpha * 0.7})`
@@ -558,7 +554,6 @@
           ctx.stroke();
         }
 
-        // Ticks on slider
         if (obj.ticks && obj.ticks.length) {
           for (let ti = 0; ti < obj.ticks.length; ti++) {
             const tk = obj.ticks[ti];
@@ -572,7 +567,6 @@
       }
     }
 
-    // 3. Draw neighbor circles & target object
     const targetAccent = miss.is_sliderbreak ? "#fb923c" : "#f87171";
     for (let i = startObjIdx; i < endObjIdx; i++) {
       const obj = objects[i];
@@ -601,7 +595,6 @@
         : (darkMode ? `rgba(203, 213, 225, ${fade * 0.72})` : `rgba(51, 65, 85, ${fade * 0.65})`);
       ctx.stroke();
 
-      // Combo number
       if (!options.compact || isTarget) {
         const fontPx = Math.max(10, Math.min(26, rPx * 0.6));
         ctx.font = `700 ${fontPx}px 'Segoe UI', system-ui, sans-serif`;
@@ -614,7 +607,6 @@
       }
     }
 
-    // Highlight exact sliderbreak tick/point if miss position differs from object start
     if (miss.is_sliderbreak) {
       const tx = toX(miss.x);
       const ty = toY(miss.y);
@@ -628,7 +620,6 @@
       ctx.restore();
     }
 
-    // 4. Hit-window colored cursor trail + directional arrowheads
     const tArr = frames.t;
     const fStart = Math.max(0, lowerBound(tArr, focusT - winMs) - 1);
     const fEnd = Math.min(tArr.length - 1, upperBound(tArr, focusT + winMs));
@@ -661,7 +652,6 @@
       }
     }
 
-    // 5. Click markers (hollow colored rings at exact click coords)
     const cStart = lowerBound(clicks, focusT - winMs, (c) => c.time);
     const cEnd = upperBound(clicks, focusT + winMs, (c) => c.time);
     for (let i = cStart; i < cEnd; i++) {
@@ -678,7 +668,6 @@
       ctx.lineWidth = options.compact ? 1.5 : 2.1;
       ctx.stroke();
 
-      // Tiny timing label for clicks right near the miss
       if (!options.compact && Math.abs(dt) <= map.hit_window_50 * 1.4) {
         const keyTxt = (c.pressed & KEY_K1) ? "K1" : (c.pressed & KEY_K2) ? "K2" : (c.pressed & KEY_M1) ? "M1" : "M2";
         ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
@@ -689,7 +678,6 @@
       }
     }
 
-    // 6. Exact interpolated cursor position at hit time (red dot + distance line)
     const exactX = toX(miss.cursor_at_time_x);
     const exactY = toY(miss.cursor_at_time_y);
     const targetX = toX(miss.x);
@@ -710,7 +698,6 @@
       }
     }
 
-    // Red exact-hit-time marker dot
     ctx.beginPath();
     ctx.arc(exactX, exactY, options.compact ? 4 : 5.8, 0, Math.PI * 2);
     ctx.fillStyle = "#ef4444";
@@ -719,13 +706,11 @@
     ctx.strokeStyle = "#ffffff";
     ctx.stroke();
 
-    // 7. Corner telemetry overlay
     if (!options.compact) {
       const hudBg = darkMode ? "rgba(15, 23, 42, 0.78)" : "rgba(255, 255, 255, 0.88)";
       const hudText = darkMode ? "#f1f5f9" : "#0f172a";
       const hudDim = darkMode ? "#94a3b8" : "#475569";
 
-      // Top-left pill: timestamp + miss #
       const topLeft = `#${missIdx + 1} · ${formatTimeMs(miss.display_time_ms, true)}`;
       ctx.font = "700 12px ui-monospace, SFMono-Regular, Menlo, monospace";
       const tlW = ctx.measureText(topLeft).width + 18;
@@ -737,7 +722,6 @@
       ctx.textBaseline = "middle";
       ctx.fillText(topLeft, 19, 22.5);
 
-      // Top-right pill: verdict
       const vm = getVerdictMeta(miss.verdict, miss.is_sliderbreak);
       const trW = ctx.measureText(vm.label).width + 18;
       ctx.fillStyle = hudBg;
@@ -747,7 +731,6 @@
       ctx.textAlign = "center";
       ctx.fillText(vm.label, cssW - trW * 0.5 - 10, 22.5);
 
-      // Bottom-left telemetry: click offset & distance off
       const parts = [];
       if (miss.closest_click_ms != null) {
         parts.push(`${miss.closest_click_ms >= 0 ? "+" : ""}${Math.round(miss.closest_click_ms)}ms`);
@@ -796,7 +779,6 @@
     }, "image/png");
   }
 
-  // Wire drag-and-drop onto any dropzone element + whole window
   function bindOsrDrop(dropEl, fileInputEl, onFile) {
     if (fileInputEl) {
       fileInputEl.addEventListener("change", () => {
@@ -825,7 +807,6 @@
       });
     }
 
-    // Window-wide fallback drop when user drops anywhere on the analyzer page
     window.addEventListener("dragover", (e) => {
       if (e.dataTransfer && e.dataTransfer.types && Array.from(e.dataTransfer.types).includes("Files")) {
         e.preventDefault();
@@ -871,6 +852,7 @@
     loadLastSessionMeta,
     clearLastSessionMeta,
     updateUrlParams,
+    clearUrlQuery,
     initAnalyzerNav,
     getHitWindowColor,
     drawMissSnapshot,
