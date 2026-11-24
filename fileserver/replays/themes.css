@@ -1765,3 +1765,12 @@ kbd,
 .anl-select {
   border-radius: 6px !important;
 }
+.title-link {
+  text-decoration: none;
+  color: inherit;
+  display: inline-block;
+  width: fit-content;
+}
+.title-link:hover {
+  opacity: 0.85;
+}
