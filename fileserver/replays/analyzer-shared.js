@@ -387,12 +387,9 @@
   }
 
   function initAnalyzerNav(activeSessionId) {
-    // When opened on apex domain (insertdomainname.be), point Gallery/Render/Config/Stats to replays subdomain
-    const isApex = location.hostname === "insertdomainname.be";
     document.querySelectorAll("[data-replays-link]").forEach((el) => {
       const rel = el.getAttribute("data-replays-link");
-      if (!rel) return;
-      el.setAttribute("href", isApex ? "https://replays.insertdomainname.be" + rel : rel);
+      if (rel) el.setAttribute("href", rel);
     });
 
     // Only propagate ?id= across Replay <-> Miss tabs when a replay is actively open in this page.

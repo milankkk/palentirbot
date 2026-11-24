@@ -147,11 +147,19 @@ static ANALYZER_SESSIONS: LazyLock<RwLock<HashMap<String, Arc<CachedAnalysis>>>>
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
 pub fn public_analyzer_base_url() -> String {
-    std::env::var("ANALYZER_PUBLIC_BASE_URL")
-        .ok()
-        .map(|s| s.trim().trim_end_matches('/').to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "https://insertdomainname.be/analyzer".to_owned())
+    if let Ok(explicit) = std::env::var("ANALYZER_PUBLIC_BASE_URL") {
+        let trimmed = explicit.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    if let Ok(base) = std::env::var("PUBLIC_BASE_URL") {
+        let trimmed = base.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            return format!("{trimmed}/analyzer");
+        }
+    }
+    "https://replays.insertdomainname.be/analyzer".to_owned()
 }
 
 pub fn get_cached_session(id: &str) -> Option<Arc<CachedAnalysis>> {

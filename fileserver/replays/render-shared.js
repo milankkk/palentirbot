@@ -515,9 +515,6 @@
 
   function buildOsuLoginUrl(returnTo) {
     const target = returnTo || (location.pathname + location.search);
-    if (location.hostname === "insertdomainname.be") {
-      return "https://replays.insertdomainname.be/api/auth/osu/login?return_to=" + encodeURIComponent(target);
-    }
     return "/api/auth/osu/login?return_to=" + encodeURIComponent(target);
   }
 
