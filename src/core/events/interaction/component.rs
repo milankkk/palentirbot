@@ -204,6 +204,18 @@ pub async fn handle_component(ctx: Arc<Context>, component: InteractionComponent
         _ if name.starts_with("uset_done:") => crate::commands::danser::settings::menu::handle_user_settings_done(ctx, component).await,
         _ if name.starts_with("pr_pg:") => crate::commands::danser::profile_render::handle_profile_page_button(ctx, component).await,
         _ if name.starts_with("pr_ren:") => crate::commands::danser::profile_render::handle_profile_render_button(ctx, component).await,
+        _ if name.starts_with("anl_miss:")
+            || name.starts_with("anl_render:")
+            || name.starts_with("anl_dismiss:") =>
+        {
+            crate::commands::danser::miss::handle_prompt_button(ctx, component).await
+        }
+        _ if name.starts_with("anl_m:")
+            || name.starts_with("anl_p:")
+            || name.starts_with("anl_t:") =>
+        {
+            crate::commands::danser::miss::handle_miss_nav_button(ctx, component).await
+        }
         _ if name.starts_with("render_cancel:") => handle_render_cancel(ctx, component).await,
         _ => {
             let _ = component

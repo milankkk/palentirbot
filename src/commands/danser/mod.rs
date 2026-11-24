@@ -1,9 +1,10 @@
 pub use self::{
-    blacklist::*, profile_render::*, queue::*, render::*, render_score::*, screenshot::*,
+    blacklist::*, miss::*, profile_render::*, queue::*, render::*, render_score::*, screenshot::*,
     settings::*, setup::*, skin::*,
 };
 
 mod blacklist;
+pub mod miss;
 pub mod profile_render;
 pub mod queue;
 mod render;

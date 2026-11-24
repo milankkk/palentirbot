@@ -33,6 +33,7 @@ static COMMANDS_LIST: &[(&str, Command)] = command_table! {
     slash: Help => HELP_SLASH,
     slash: Invite => INVITE_SLASH,
     slash: Link => LINK_SLASH,
+    slash: Miss => MISS_SLASH,
     slash: Owner => OWNER_SLASH,
     slash: Ping => PING_SLASH,
     slash: Queue => QUEUE_SLASH,
@@ -85,7 +86,7 @@ mod tests {
 
     #[test]
     fn commands_list_is_sorted_and_complete() {
-        assert_eq!(COMMANDS_LIST.len(), 19);
+        assert_eq!(COMMANDS_LIST.len(), 20);
         for pair in COMMANDS_LIST.windows(2) {
             assert!(
                 pair[0].0 < pair[1].0,

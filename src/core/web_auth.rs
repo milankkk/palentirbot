@@ -1070,6 +1070,7 @@ mod tests {
             host: host.map(str::to_owned),
             forwarded_proto: Some("https".to_owned()),
             sec_fetch_site: sfs.map(str::to_owned),
+            range: None,
             body: Vec::new(),
         };
         assert!(passes_same_origin_check(&make_req(

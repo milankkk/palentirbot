@@ -183,6 +183,7 @@ pub(crate) struct HttpRequest {
     pub host: Option<String>,
     pub forwarded_proto: Option<String>,
     pub sec_fetch_site: Option<String>,
+    pub range: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -191,6 +192,8 @@ pub(crate) struct HttpResponse {
     pub content_type: &'static str,
     pub location: Option<String>,
     pub set_cookies: Vec<String>,
+    pub accept_ranges: bool,
+    pub content_range: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -202,6 +205,20 @@ impl HttpResponse {
             content_type: "application/json; charset=utf-8",
             location: None,
             set_cookies: Vec::new(),
+            accept_ranges: false,
+            content_range: None,
+            body,
+        }
+    }
+
+    pub fn bytes(status: u16, content_type: &'static str, body: Vec<u8>) -> Self {
+        Self {
+            status,
+            content_type,
+            location: None,
+            set_cookies: Vec::new(),
+            accept_ranges: false,
+            content_range: None,
             body,
         }
     }
@@ -212,6 +229,8 @@ impl HttpResponse {
             content_type: "text/plain; charset=utf-8",
             location: Some(location),
             set_cookies,
+            accept_ranges: false,
+            content_range: None,
             body: Vec::new(),
         }
     }
@@ -261,6 +280,7 @@ async fn read_http_request(
     let mut host: Option<String> = None;
     let mut forwarded_proto: Option<String> = None;
     let mut sec_fetch_site: Option<String> = None;
+    let mut range: Option<String> = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim();
@@ -283,6 +303,8 @@ async fn read_http_request(
                 via_proxy = true;
             } else if key.eq_ignore_ascii_case("sec-fetch-site") && !val.is_empty() {
                 sec_fetch_site = Some(val.chars().take(32).collect());
+            } else if key.eq_ignore_ascii_case("range") && !val.is_empty() {
+                range = Some(val.chars().take(64).collect());
             }
         }
     }
@@ -291,7 +313,7 @@ async fn read_http_request(
     let max_body = if method == "POST"
         && matches!(
             trimmed_path,
-            "/api/web-render/inspect" | "/api/web-render/submit"
+            "/api/web-render/inspect" | "/api/web-render/submit" | "/api/analyzer/analyze"
         ) {
         MAX_BODY_BYTES
     } else {
@@ -338,6 +360,7 @@ async fn read_http_request(
         host,
         forwarded_proto,
         sec_fetch_site,
+        range,
         body,
     })
 }
@@ -349,6 +372,7 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
 async fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> Result<()> {
     let reason = match resp.status {
         200 => "OK",
+        206 => "Partial Content",
         302 => "Found",
         400 => "Bad Request",
         401 => "Unauthorized",
@@ -373,6 +397,15 @@ async fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> Res
         resp.content_type,
         resp.body.len()
     );
+    if resp.accept_ranges {
+        header.push_str("Accept-Ranges: bytes\r\n");
+    }
+    if let Some(ref cr) = resp.content_range {
+        let safe_cr = cr.replace(['\r', '\n'], "");
+        header.push_str("Content-Range: ");
+        header.push_str(&safe_cr);
+        header.push_str("\r\n");
+    }
     if let Some(ref loc) = resp.location {
         let safe_loc = loc.replace(['\r', '\n'], "");
         header.push_str("Location: ");
@@ -529,6 +562,51 @@ async fn route_request(
                 handle_cancel_job(&ctx, inner).await
             };
             HttpResponse::json(s, &v)
+        }
+        ("POST", "/api/analyzer/analyze") => {
+            if !limiter.check_and_record(&req.client_ip, "analyzer_analyze", 15) {
+                return HttpResponse::json(
+                    429,
+                    &serde_json::json!({ "ok": false, "error": "Too many analysis requests. Please wait a moment." }),
+                );
+            }
+            crate::core::web_analyzer::handle_analyze(&ctx, &req).await
+        }
+        ("GET", p) if p.starts_with("/api/analyzer/session/") => {
+            let id = &p["/api/analyzer/session/".len()..];
+            if id.contains('/') {
+                HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Not found" }))
+            } else {
+                crate::core::web_analyzer::handle_get_session(id).await
+            }
+        }
+        ("GET", p) if p.starts_with("/api/analyzer/bg/") => {
+            let id = &p["/api/analyzer/bg/".len()..];
+            if id.contains('/') {
+                HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Not found" }))
+            } else {
+                crate::core::web_analyzer::handle_get_bg(id).await
+            }
+        }
+        ("GET", p) if p.starts_with("/api/analyzer/audio/") => {
+            let id = &p["/api/analyzer/audio/".len()..];
+            if id.contains('/') {
+                HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Not found" }))
+            } else {
+                crate::core::web_analyzer::handle_get_audio(id, req.range.as_deref()).await
+            }
+        }
+        ("GET", p) if p.starts_with("/api/analyzer/miss-png/") => {
+            let rest = &p["/api/analyzer/miss-png/".len()..];
+            if let Some((id, idx_str)) = rest.split_once('/') {
+                if !idx_str.contains('/') {
+                    crate::core::web_analyzer::handle_get_miss_png(id, idx_str, &req.query).await
+                } else {
+                    HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Not found" }))
+                }
+            } else {
+                HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Not found" }))
+            }
         }
         _ => HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Not found" })),
     }

@@ -1,0 +1,2163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Replay Analyzer</title>
+  <meta name="description" content="Interactive frame-by-frame osu! Replay Analyzer powered by parsed replay data.">
+  <meta name="theme-color" content="#2e3440">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script>(function(){try{var t=localStorage.getItem("osu_site_theme_v1");var ok=["nord-dark","nord-light","midnight","osu-pink","catppuccin-mocha","sakura-light","oled-pitch"];document.documentElement.dataset.theme=ok.indexOf(t)>=0?t:"nord-dark";}catch(_){document.documentElement.dataset.theme="nord-dark";}})();</script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(circle at 14% 8%, var(--bg-glow-1), transparent 36%),
+        radial-gradient(circle at 86% 84%, var(--bg-glow-2), transparent 36%);
+      background-attachment: fixed;
+      color: var(--text);
+      padding: 18px 18px 60px;
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .header-left { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    h1.page-title {
+      font-size: 1.42rem;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .nav-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+    .nav-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+      color: var(--text-dim);
+      font-size: 0.83rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--subtle-bg);
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .nav-btn:hover, .nav-btn.active {
+      color: var(--text);
+      border-color: var(--border-hover);
+      background: var(--accent-soft);
+    }
+
+    /* Loader Panel */
+    .loader-card { display: flex; flex-direction: column; gap: 12px; }
+    .loader-card.collapsed { display: none; }
+
+    /* Player Workspace */
+    .workspace { display: none; flex-direction: column; gap: 14px; }
+    .workspace.ready { display: flex; }
+
+    .stage-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 248px;
+      gap: 14px;
+      align-items: stretch;
+    }
+    @media (max-width: 980px) {
+      .stage-grid { grid-template-columns: 1fr; }
+    }
+
+    .canvas-shell {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: var(--player-frame-bg);
+      border-radius: 15px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      box-shadow: var(--shadow-card);
+      user-select: none;
+    }
+    .canvas-shell canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+    }
+    .stage-hud-tl, .stage-hud-tr {
+      position: absolute;
+      top: 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .stage-hud-tl { left: 10px; }
+    .stage-hud-tr { right: 10px; }
+    .stage-chip {
+      padding: 4px 9px;
+      border-radius: 8px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: rgba(15, 20, 30, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #f1f5f9;
+      backdrop-filter: blur(4px);
+    }
+
+    /* Right HUD Sidebar: Key Overlay + Hit Counter */
+    .hud-sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 14px;
+      border-radius: 15px;
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-card);
+    }
+    .hud-sec-title {
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .key-overlay-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .key-tile {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 6px;
+      border-radius: 11px;
+      border: 1.5px solid var(--border-strong);
+      background: var(--subtle-bg-2);
+      transition: transform 0.05s, background 0.06s, border-color 0.06s, box-shadow 0.06s;
+    }
+    .key-tile .key-lbl {
+      font-size: 0.92rem;
+      font-weight: 900;
+      letter-spacing: 0.02em;
+    }
+    .key-tile .key-cnt {
+      font-size: 0.74rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .key-tile.k1.pressed {
+      background: rgba(56, 214, 255, 0.25);
+      border-color: #38d6ff;
+      box-shadow: 0 0 16px rgba(56, 214, 255, 0.45);
+      transform: scale(0.96);
+    }
+    .key-tile.k2.pressed {
+      background: rgba(192, 132, 252, 0.25);
+      border-color: #c084fc;
+      box-shadow: 0 0 16px rgba(192, 132, 252, 0.45);
+      transform: scale(0.96);
+    }
+    .key-tile.m1.pressed {
+      background: rgba(74, 222, 128, 0.25);
+      border-color: #4ade80;
+      box-shadow: 0 0 16px rgba(74, 222, 128, 0.45);
+      transform: scale(0.96);
+    }
+    .key-tile.m2.pressed {
+      background: rgba(251, 191, 36, 0.25);
+      border-color: #fbbf24;
+      box-shadow: 0 0 16px rgba(251, 191, 36, 0.45);
+      transform: scale(0.96);
+    }
+    .key-tile.pressed .key-cnt { color: var(--text); font-weight: 700; }
+
+    .key-stream-canvas {
+      width: 100%;
+      height: 54px;
+      border-radius: 9px;
+      background: var(--player-frame-bg);
+      border: 1px solid var(--border);
+      display: block;
+      margin-top: 8px;
+    }
+
+    .hit-counter-rows {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+    .hc-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 9px;
+      border-radius: 9px;
+      background: var(--subtle-bg-2);
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+    .hc-box.wide { grid-column: span 2; }
+    .hc-lbl { font-weight: 800; }
+    .hc-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 800; }
+    .c300 { color: #38d6ff; }
+    .c100 { color: #4ade80; }
+    .c50 { color: #fbbf24; }
+    .cmiss { color: #f87171; }
+    .csb { color: #fb923c; }
+
+    .live-metrics {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+    .lm-cell {
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: var(--subtle-bg);
+      border: 1px solid var(--border);
+    }
+    .lm-k { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); font-weight: 700; }
+    .lm-v { font-size: 0.96rem; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 2px; }
+
+    /* Control Deck */
+    .deck {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 14px 16px;
+      border-radius: 15px;
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-card);
+    }
+    .scrubber-wrap {
+      position: relative;
+      width: 100%;
+      height: 54px;
+      border-radius: 10px;
+      background: var(--player-frame-bg);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      cursor: pointer;
+      touch-action: none;
+    }
+    .scrubber-wrap canvas { display: block; width: 100%; height: 100%; }
+    .scrubber-tip {
+      position: absolute;
+      top: 4px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: rgba(15, 20, 30, 0.92);
+      color: #f8fafc;
+      border: 1px solid rgba(255,255,255,0.16);
+      pointer-events: none;
+      display: none;
+      transform: translateX(-50%);
+      white-space: nowrap;
+    }
+    .hit-error-bar-canvas {
+      width: 100%;
+      height: 22px;
+      border-radius: 7px;
+      background: var(--player-frame-bg);
+      border: 1px solid var(--border);
+      display: block;
+    }
+
+    .transport-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+    }
+    .transport-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .time-readout {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--text);
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: var(--subtle-bg-2);
+      border: 1px solid var(--border);
+    }
+    .opts-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 14px;
+      padding-top: 8px;
+      border-top: 1px solid var(--divider);
+      font-size: 0.79rem;
+      color: var(--text-dim);
+    }
+    .opt-ctrl {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .opt-ctrl input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
+    .opt-ctrl input[type="range"] { width: 78px; }
+
+    /* Bottom Analytics Tabs */
+    .tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      border-bottom: 1px solid var(--divider);
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+    }
+    .tab-btn {
+      padding: 7px 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--subtle-bg);
+      color: var(--text-dim);
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .tab-btn.active {
+      background: var(--accent-soft-2);
+      border-color: var(--accent-border);
+      color: var(--text);
+    }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    .analytics-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 820px) {
+      .analytics-grid { grid-template-columns: 1fr; }
+    }
+    .chart-box {
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--subtle-bg-2);
+      border: 1px solid var(--border);
+    }
+    .chart-title {
+      font-size: 0.8rem;
+      font-weight: 800;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .chart-canvas {
+      width: 100%;
+      height: 170px;
+      display: block;
+      border-radius: 8px;
+      background: var(--player-frame-bg);
+    }
+    .stat-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .stat-pill {
+      padding: 6px 10px;
+      border-radius: 9px;
+      background: var(--subtle-bg);
+      border: 1px solid var(--border);
+      font-size: 0.78rem;
+      color: var(--text-dim);
+    }
+    .stat-pill strong { color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    .alt-bar {
+      height: 10px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: var(--subtle-bg-2);
+      border: 1px solid var(--border);
+      display: flex;
+      margin-top: 6px;
+    }
+    .alt-k1 { background: #38d6ff; height: 100%; }
+    .alt-k2 { background: #c084fc; height: 100%; }
+
+    .miss-table-wrap { overflow-x: auto; }
+    table.miss-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+    }
+    table.miss-table th, table.miss-table td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--divider);
+      white-space: nowrap;
+    }
+    table.miss-table th {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+    }
+    table.miss-table tr:hover td { background: var(--hover-bg); }
+    .shortcuts-line {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+  </style>
+  <link rel="stylesheet" href="/themes.css?v=3">
+</head>
+<body>
+  <div class="anl-wrap">
+    <header class="header">
+      <div class="header-left">
+        <h1 class="page-title">Replay Analyzer</h1>
+        <div class="anl-subnav">
+          <a class="anl-subtab" data-anl-link="/analyzer" href="/analyzer">Hub</a>
+          <a class="anl-subtab active" data-anl-link="/analyzer/replay" href="/analyzer/replay">▶ Replay</a>
+          <a class="anl-subtab" id="tab-miss-link" data-anl-link="/analyzer/miss" href="/analyzer/miss">🎯 Misses <span class="anl-pill-count" id="tab-miss-count" style="display:none;">0</span></a>
+        </div>
+      </div>
+      <nav class="nav-actions">
+        <a class="nav-btn" data-replays-link="/" href="/">Gallery</a>
+        <a class="nav-btn" data-replays-link="/render" href="/render">Render</a>
+        <a class="nav-btn active" href="/analyzer">Analyzer</a>
+        <a class="nav-btn" data-replays-link="/config" href="/config">Config</a>
+        <a class="nav-btn" data-replays-link="/stats" href="/stats">Stats</a>
+      </nav>
+    </header>
+
+    <!-- Loader Card -->
+    <section class="anl-panel loader-card" id="loader-card">
+      <div class="anl-dropzone" id="replay-dropzone">
+        <input type="file" id="replay-file-input" accept=".osr" hidden>
+        <div style="font-size:1rem;font-weight:800;margin-bottom:4px;">Drop a .osr replay file here or click to browse</div>
+        <div style="font-size:0.82rem;color:var(--text-muted);">Renders live on HTML5 Canvas straight from parsed replay frames &amp; beatmap objects.</div>
+      </div>
+      <form class="anl-input-row" id="replay-score-form">
+        <input type="text" id="replay-score-input" class="anl-input" placeholder="Or paste an osu! score URL (https://osu.ppy.sh/scores/...)" autocomplete="off">
+        <button type="submit" class="anl-btn primary" id="replay-score-btn">Analyze Score</button>
+      </form>
+      <div class="anl-status" id="loader-status"></div>
+    </section>
+
+    <!-- Active Replay Workspace -->
+    <div class="workspace" id="workspace">
+      <div class="anl-meta-bar">
+        <div>
+          <div class="anl-meta-title" id="meta-title"></div>
+          <div class="anl-meta-sub" id="meta-sub"></div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:7px;align-items:center;">
+          <a class="anl-btn sm primary" id="open-miss-btn" href="/analyzer/miss">🎯 Inspect Misses</a>
+          <button type="button" class="anl-btn sm" id="load-another-btn">Load Another .osr</button>
+        </div>
+      </div>
+
+      <!-- Main Stage + Right Key/Hit HUD -->
+      <div class="stage-grid">
+        <div class="canvas-shell" id="canvas-shell">
+          <canvas id="playfield-canvas"></canvas>
+          <div class="stage-hud-tl">
+            <span class="stage-chip" id="hud-time">0:00.000</span>
+            <span class="stage-chip" id="hud-frame">F 0</span>
+          </div>
+          <div class="stage-hud-tr">
+            <span class="stage-chip" id="hud-speed">1.00×</span>
+          </div>
+        </div>
+
+        <aside class="hud-sidebar">
+          <div>
+            <div class="hud-sec-title">
+              <span>Keys</span>
+              <span id="hud-alt-pct" style="color:var(--accent);"></span>
+            </div>
+            <div class="key-overlay-grid">
+              <div class="key-tile k1" id="key-k1"><span class="key-lbl">K1</span><span class="key-cnt" id="cnt-k1">0</span></div>
+              <div class="key-tile k2" id="key-k2"><span class="key-lbl">K2</span><span class="key-cnt" id="cnt-k2">0</span></div>
+              <div class="key-tile m1" id="key-m1"><span class="key-lbl">M1</span><span class="key-cnt" id="cnt-m1">0</span></div>
+              <div class="key-tile m2" id="key-m2"><span class="key-lbl">M2</span><span class="key-cnt" id="cnt-m2">0</span></div>
+            </div>
+            <canvas class="key-stream-canvas" id="key-stream-canvas"></canvas>
+          </div>
+
+          <div>
+            <div class="hud-sec-title"><span>Hit Counter</span><span id="hud-grade"></span></div>
+            <div class="hit-counter-rows">
+              <div class="hc-box"><span class="hc-lbl c300">300</span><span class="hc-val" id="hc-300">0</span></div>
+              <div class="hc-box"><span class="hc-lbl c100">100</span><span class="hc-val" id="hc-100">0</span></div>
+              <div class="hc-box"><span class="hc-lbl c50">50</span><span class="hc-val" id="hc-50">0</span></div>
+              <div class="hc-box"><span class="hc-lbl cmiss">Miss</span><span class="hc-val" id="hc-miss">0</span></div>
+              <div class="hc-box wide"><span class="hc-lbl csb">Sliderbreaks</span><span class="hc-val" id="hc-sb">0</span></div>
+            </div>
+          </div>
+
+          <div class="live-metrics">
+            <div class="lm-cell"><div class="lm-k">Combo</div><div class="lm-v" id="lm-combo">0x</div></div>
+            <div class="lm-cell"><div class="lm-k">Accuracy</div><div class="lm-v" id="lm-acc">100.00%</div></div>
+            <div class="lm-cell"><div class="lm-k">UR / cvUR</div><div class="lm-v" id="lm-ur">—</div></div>
+            <div class="lm-cell"><div class="lm-k">Avg Offset</div><div class="lm-v" id="lm-off">—</div></div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Control Deck: Strain Scrubber + Hit Error Bar + Frame Controls -->
+      <section class="deck">
+        <div class="scrubber-wrap" id="scrubber-wrap">
+          <canvas id="scrubber-canvas"></canvas>
+          <div class="scrubber-tip" id="scrubber-tip"></div>
+        </div>
+        <canvas class="hit-error-bar-canvas" id="hit-error-bar"></canvas>
+
+        <div class="transport-row">
+          <div class="transport-group">
+            <button type="button" class="anl-btn sm" id="btn-start" title="Jump to start">⏮</button>
+            <button type="button" class="anl-btn sm" id="btn-prev-miss" title="Previous miss ([)">◀ Miss</button>
+            <button type="button" class="anl-btn sm" id="btn-step-back5" title="Back 5 steps">⏪ -5</button>
+            <button type="button" class="anl-btn sm" id="btn-step-back1" title="Previous frame (, or ←)">◀ -1</button>
+            <button type="button" class="anl-btn primary sm" id="btn-play" title="Play / Pause (Space)" style="min-width:86px;">▶ Play</button>
+            <button type="button" class="anl-btn sm" id="btn-step-fwd1" title="Next frame (. or →)">+1 ▶</button>
+            <button type="button" class="anl-btn sm" id="btn-step-fwd5" title="Forward 5 steps">+5 ⏩</button>
+            <button type="button" class="anl-btn sm" id="btn-next-miss" title="Next miss (])">Miss ▶</button>
+          </div>
+
+          <div class="transport-group">
+            <span class="time-readout" id="time-readout">0:00.000 / 0:00</span>
+            <label class="opt-ctrl" title="Frame stepping increment">
+              <span>Step:</span>
+              <select class="anl-select" id="sel-step-mode">
+                <option value="frame" selected>Replay Frame</option>
+                <option value="1">1 ms</option>
+                <option value="5">5 ms</option>
+                <option value="16.667">16.6 ms</option>
+              </select>
+            </label>
+            <label class="opt-ctrl" title="Playback speed">
+              <span>Speed:</span>
+              <select class="anl-select" id="sel-speed">
+                <option value="0.05">0.05×</option>
+                <option value="0.1">0.10×</option>
+                <option value="0.25">0.25×</option>
+                <option value="0.5">0.50×</option>
+                <option value="0.75">0.75×</option>
+                <option value="1" selected>1.00×</option>
+                <option value="1.25">1.25×</option>
+                <option value="1.5">1.50×</option>
+                <option value="2">2.00×</option>
+              </select>
+            </label>
+            <button type="button" class="anl-btn sm" id="btn-fullscreen" title="Fullscreen stage (F)">⛶</button>
+          </div>
+        </div>
+
+        <div class="opts-bar">
+          <label class="opt-ctrl"><span>BG Dim</span><input type="range" class="anl-range" id="rng-dim" min="0" max="100" value="72"><span id="val-dim">72%</span></label>
+          <label class="opt-ctrl"><span>Trail</span><input type="range" class="anl-range" id="rng-trail" min="0" max="600" step="20" value="220"><span id="val-trail">220ms</span></label>
+          <label class="opt-ctrl">
+            <span>Trail Style</span>
+            <select class="anl-select" id="sel-trail-style">
+              <option value="glow" selected>Classic Glow</option>
+              <option value="window">Hit-Window</option>
+              <option value="keys">Key State</option>
+            </select>
+          </label>
+          <label class="opt-ctrl"><input type="checkbox" id="chk-approach" checked> Approach</label>
+          <label class="opt-ctrl"><input type="checkbox" id="chk-clicks" checked> Hit Markers</label>
+          <label class="opt-ctrl"><input type="checkbox" id="chk-hitboxes"> Hitboxes</label>
+          <label class="opt-ctrl"><input type="checkbox" id="chk-follow" checked> Follow Pts</label>
+          <label class="opt-ctrl"><input type="checkbox" id="chk-judgments" checked> Judgments</label>
+          <label class="opt-ctrl"><input type="checkbox" id="chk-audio" checked> Audio</label>
+          <label class="opt-ctrl"><input type="checkbox" id="chk-hitsounds" checked> Hitsounds</label>
+          <label class="opt-ctrl"><span>Vol</span><input type="range" class="anl-range" id="rng-vol" min="0" max="100" value="45" style="width:64px;"></label>
+        </div>
+
+        <div class="shortcuts-line">
+          <span><span class="anl-kbd">Space</span> Play/Pause</span>
+          <span><span class="anl-kbd">,</span> <span class="anl-kbd">.</span> or <span class="anl-kbd">←</span> <span class="anl-kbd">→</span> Step Frame</span>
+          <span><span class="anl-kbd">Shift</span>+<span class="anl-kbd">←</span>/<span class="anl-kbd">→</span> ±100ms</span>
+          <span><span class="anl-kbd">[</span> <span class="anl-kbd">]</span> Prev/Next Miss</span>
+          <span><span class="anl-kbd">↑</span> <span class="anl-kbd">↓</span> Speed</span>
+          <span><span class="anl-kbd">F</span> Fullscreen</span>
+        </div>
+      </section>
+
+      <!-- Bottom Analytics & Diagnostics -->
+      <section class="anl-panel">
+        <div class="tab-bar">
+          <button type="button" class="tab-btn active" data-tab="timing">Hit Error &amp; Timing</button>
+          <button type="button" class="tab-btn" data-tab="misses" id="btn-tab-misses">Misses &amp; Sliderbreaks</button>
+          <button type="button" class="tab-btn" data-tab="diag">Diagnostics (Circleguard-lite)</button>
+        </div>
+
+        <div class="tab-pane active" id="pane-timing">
+          <div class="analytics-grid">
+            <div class="chart-box">
+              <div class="chart-title">
+                <span>Hit Error Scatter Plot (ms over time)</span>
+                <span id="scatter-ur-badge" class="anl-badge"></span>
+              </div>
+              <canvas class="chart-canvas" id="scatter-canvas"></canvas>
+            </div>
+            <div class="chart-box" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
+              <div>
+                <div class="chart-title"><span>Timing &amp; Offset Recommendation</span></div>
+                <div id="offset-advice" style="font-size:0.86rem;color:var(--text-dim);line-height:1.5;"></div>
+                <div class="stat-strip" id="timing-stats"></div>
+              </div>
+              <div>
+                <div class="chart-title">
+                  <span>Key Split &amp; Alternation</span>
+                  <span id="alt-ratio-label" style="font-family:ui-monospace,monospace;color:var(--accent);"></span>
+                </div>
+                <div class="alt-bar">
+                  <div class="alt-k1" id="alt-bar-k1" style="width:50%;"></div>
+                  <div class="alt-k2" id="alt-bar-k2" style="width:50%;"></div>
+                </div>
+                <div class="stat-strip" id="key-stats"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-pane" id="pane-misses">
+          <div class="miss-table-wrap" id="miss-table-wrap"></div>
+        </div>
+
+        <div class="tab-pane" id="pane-diag">
+          <div class="analytics-grid">
+            <div class="chart-box">
+              <div class="chart-title">
+                <span>Frametime Distribution (0–40ms)</span>
+                <span id="diag-tw-badge" class="anl-badge ok">Normal</span>
+              </div>
+              <canvas class="chart-canvas" id="ft-canvas"></canvas>
+              <div class="stat-strip" id="diag-ft-stats"></div>
+            </div>
+            <div class="chart-box">
+              <div class="chart-title">
+                <span>Key Hold-Time Distribution (0–200ms)</span>
+                <span id="diag-tp-badge" class="anl-badge">0 teleports</span>
+              </div>
+              <canvas class="chart-canvas" id="hold-canvas"></canvas>
+              <div class="stat-strip" id="diag-hold-stats"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <audio id="beatmap-audio" preload="auto"></audio>
+
+  <script src="/render-shared.js?v=7"></script>
+  <script src="/analyzer-shared.js?v=1"></script>
+  <script>
+    (function () {
+      const A = window.OsuAnalyzer;
+
+      // State
+      let analysis = null;
+      let currentTimeMs = 0;
+      let playing = false;
+      let playbackSpeed = 1.0;
+      let lastRafTs = 0;
+      let bgImage = null;
+      let bgLoaded = false;
+      let audioReady = false;
+      let audioCtx = null;
+      let lastAudioSyncTs = 0;
+
+      // Options
+      const opts = {
+        bgDim: 0.72,
+        trailMs: 220,
+        trailStyle: "glow",
+        approach: true,
+        clicks: true,
+        hitboxes: false,
+        follow: true,
+        judgments: true,
+        audio: true,
+        hitsounds: true,
+        volume: 0.45,
+        stepMode: "frame",
+      };
+
+      // DOM refs
+      const loaderCard = document.getElementById("loader-card");
+      const loaderStatus = document.getElementById("loader-status");
+      const workspace = document.getElementById("workspace");
+      const playfieldCanvas = document.getElementById("playfield-canvas");
+      const keyStreamCanvas = document.getElementById("key-stream-canvas");
+      const scrubberCanvas = document.getElementById("scrubber-canvas");
+      const scrubberWrap = document.getElementById("scrubber-wrap");
+      const scrubberTip = document.getElementById("scrubber-tip");
+      const hitErrorCanvas = document.getElementById("hit-error-bar");
+      const audioEl = document.getElementById("beatmap-audio");
+      const btnPlay = document.getElementById("btn-play");
+
+      const SPEED_VALUES = [0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
+
+      function setStatus(msg, mode) {
+        if (!msg) {
+          loaderStatus.className = "anl-status";
+          loaderStatus.innerHTML = "";
+          return;
+        }
+        loaderStatus.className = "anl-status show" + (mode === "error" ? " error" : "");
+        loaderStatus.innerHTML = (mode === "loading" ? '<span class="anl-spinner"></span>' : "") + "<span>" + A.escapeHtml(msg) + "</span>";
+      }
+
+      // =====================================================================
+      // Synthesized Web Audio Hitsounds (zero external assets required)
+      // =====================================================================
+      function ensureAudioCtx() {
+        if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx && audioCtx.state === "suspended") {
+          audioCtx.resume().catch(() => {});
+        }
+        return audioCtx;
+      }
+
+      function playSynthHitsound(kind) {
+        if (!opts.hitsounds || opts.volume <= 0.005) return;
+        const ctx = ensureAudioCtx();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const gain = ctx.createGain();
+        const vol = opts.volume * 0.26;
+        gain.connect(ctx.destination);
+
+        if (kind === "miss" || kind === "sliderbreak") {
+          const osc = ctx.createOscillator();
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(kind === "miss" ? 210 : 280, now);
+          osc.frequency.exponentialRampToValueAtTime(95, now + 0.11);
+          gain.gain.setValueAtTime(vol * 0.8, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+          osc.connect(gain);
+          osc.start(now);
+          osc.stop(now + 0.13);
+          return;
+        }
+
+        // Crisp osu!-style percussive click (short high sine + tiny noise snap)
+        const osc = ctx.createOscillator();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(kind === "hit100" ? 740 : kind === "hit50" ? 560 : 940, now);
+        osc.frequency.exponentialRampToValueAtTime(220, now + 0.045);
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+        osc.connect(gain);
+        osc.start(now);
+        osc.stop(now + 0.055);
+      }
+
+      function triggerHitsoundsInRange(prevT, nextT) {
+        if (!analysis || !opts.hitsounds || nextT <= prevT || nextT - prevT > 160) return;
+        const hits = analysis.hits;
+        const i0 = A.upperBound(hits, prevT, (h) => h.time);
+        const i1 = A.upperBound(hits, nextT, (h) => h.time);
+        let played = 0;
+        for (let i = i0; i < i1 && played < 4; i++) {
+          playSynthHitsound(hits[i].judgment);
+          played++;
+        }
+      }
+
+      // =====================================================================
+      // Audio Sync (beatmap MP3/OGG via /api/analyzer/audio/:id)
+      // =====================================================================
+      function effectiveAudioRate() {
+        const mapClock = (analysis && analysis.replay && analysis.replay.clock_rate) || 1.0;
+        return playbackSpeed * mapClock;
+      }
+
+      function syncAudioElement(forceSeek) {
+        if (!audioReady || !analysis || !analysis.beatmap.audio_url) return;
+        const rate = effectiveAudioRate();
+        // Most browsers clamp HTMLMediaElement playbackRate below ~0.25x
+        const canPlayAudio = opts.audio && playing && rate >= 0.25 && rate <= 4.0 && currentTimeMs >= 0;
+        audioEl.volume = opts.volume;
+
+        if (!canPlayAudio) {
+          if (!audioEl.paused) audioEl.pause();
+          return;
+        }
+        if (Math.abs(audioEl.playbackRate - rate) > 0.005) {
+          try { audioEl.playbackRate = rate; } catch (_) {}
+        }
+        const targetSec = Math.max(0, currentTimeMs / 1000);
+        const drift = Math.abs(audioEl.currentTime - targetSec);
+        if (forceSeek || drift > 0.09) {
+          try { audioEl.currentTime = targetSec; } catch (_) {}
+        }
+        if (audioEl.paused) {
+          audioEl.play().catch(() => {});
+        }
+      }
+
+      // =====================================================================
+      // Load Analysis into Workspace
+      // =====================================================================
+      function loadAnalysis(payload, initOpts) {
+        analysis = A.prepareAnalysis(payload);
+        A.initAnalyzerNav(analysis.session_id);
+        A.updateUrlParams({ id: analysis.session_id });
+
+        loaderCard.classList.add("collapsed");
+        workspace.classList.add("ready");
+
+        // Update nav miss badge
+        const missCount = analysis.misses.length;
+        const badge = document.getElementById("tab-miss-count");
+        badge.textContent = String(missCount);
+        badge.style.display = "inline-block";
+        document.getElementById("open-miss-btn").href = "/analyzer/miss?id=" + encodeURIComponent(analysis.session_id);
+        document.getElementById("open-miss-btn").textContent =
+          "🎯 Inspect Misses (" + missCount + ")";
+        document.getElementById("btn-tab-misses").textContent =
+          "Misses & Sliderbreaks (" + missCount + ")";
+
+        // Metadata bar
+        const r = analysis.replay;
+        const b = analysis.beatmap;
+        const modsTxt = r.mods === "NM" ? "NM" : "+" + r.mods;
+        document.getElementById("meta-title").textContent = b.full_title;
+        document.getElementById("meta-sub").innerHTML =
+          "<span><strong>" + A.escapeHtml(r.player) + "</strong></span>" +
+          "<span>· " + A.escapeHtml(modsTxt) + "</span>" +
+          "<span>· <strong>" + A.escapeHtml(r.grade) + "</strong> (" + r.accuracy.toFixed(2) + "%)</span>" +
+          "<span>· CS " + b.cs.toFixed(1) + " / AR " + b.ar.toFixed(1) + " / OD " + b.od.toFixed(1) + "</span>" +
+          (b.beatmap_url ? '<a href="' + A.escapeHtml(b.beatmap_url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:none;font-weight:700;">osu! Map ↗</a>' : "");
+
+        document.getElementById("hud-grade").textContent = r.grade + " · " + modsTxt;
+        document.getElementById("hud-alt-pct").textContent =
+          "Alt " + analysis.stats.alternation_pct.toFixed(0) + "%";
+        document.getElementById("lm-ur").textContent =
+          analysis.stats.ur.toFixed(1) + " / " + analysis.stats.cv_ur.toFixed(1);
+        document.getElementById("lm-off").textContent =
+          (analysis.stats.avg_offset_ms >= 0 ? "+" : "") + analysis.stats.avg_offset_ms.toFixed(1) + "ms";
+
+        // Load beatmap background
+        bgImage = null;
+        bgLoaded = false;
+        if (b.bg_url) {
+          const img = new Image();
+          img.onload = () => {
+            bgImage = img;
+            bgLoaded = true;
+            renderFrame();
+          };
+          img.src = b.bg_url;
+        }
+
+        // Load beatmap audio
+        audioReady = false;
+        audioEl.pause();
+        if (b.audio_url) {
+          audioEl.src = b.audio_url;
+          audioEl.load();
+          audioEl.oncanplay = () => {
+            audioReady = true;
+            syncAudioElement(true);
+          };
+        } else {
+          audioEl.removeAttribute("src");
+        }
+
+        // Initial playback position / speed from URL or first object - 1000ms
+        const firstObjT = analysis.objects.length ? Math.max(0, analysis.objects[0].start_time - 1200) : 0;
+        const startT = initOpts && initOpts.startTimeMs != null ? initOpts.startTimeMs : firstObjT;
+        currentTimeMs = Math.max(0, Math.min(r.duration_ms, startT));
+        if (initOpts && initOpts.speed && isFinite(initOpts.speed)) {
+          setSpeed(initOpts.speed);
+        }
+
+        // Render bottom analytics & diagnostics once
+        renderAnalytics();
+        renderMissTable();
+        renderDiagnostics();
+        renderFrame();
+
+        if (initOpts && initOpts.autoplay) {
+          setPlaying(true);
+        }
+      }
+
+      // =====================================================================
+      // Playback Controls
+      // =====================================================================
+      function setPlaying(next) {
+        if (!analysis) return;
+        playing = Boolean(next);
+        btnPlay.textContent = playing ? "⏸ Pause" : "▶ Play";
+        lastRafTs = performance.now();
+        if (playing) {
+          ensureAudioCtx();
+          if (currentTimeMs >= analysis.replay.duration_ms - 5) {
+            currentTimeMs = 0;
+          }
+          syncAudioElement(true);
+        } else {
+          if (!audioEl.paused) audioEl.pause();
+        }
+        renderFrame();
+      }
+
+      function setSpeed(val) {
+        const v = Number(val);
+        if (!isFinite(v) || v <= 0) return;
+        playbackSpeed = Math.max(0.05, Math.min(2.0, v));
+        const sel = document.getElementById("sel-speed");
+        let closest = SPEED_VALUES[0];
+        for (let i = 0; i < SPEED_VALUES.length; i++) {
+          if (Math.abs(SPEED_VALUES[i] - playbackSpeed) < Math.abs(closest - playbackSpeed)) {
+            closest = SPEED_VALUES[i];
+          }
+        }
+        sel.value = String(closest);
+        document.getElementById("hud-speed").textContent = playbackSpeed.toFixed(2) + "×";
+        syncAudioElement(false);
+      }
+
+      function seekTo(ms) {
+        if (!analysis) return;
+        currentTimeMs = Math.max(0, Math.min(analysis.replay.duration_ms, ms));
+        syncAudioElement(true);
+        renderFrame();
+      }
+
+      function stepBy(deltaSteps) {
+        if (!analysis) return;
+        if (playing) setPlaying(false);
+        if (opts.stepMode === "frame") {
+          const tArr = analysis.frames.t;
+          if (!tArr.length) return;
+          const curIdx = A.lowerBound(tArr, currentTimeMs);
+          let nextIdx;
+          if (deltaSteps > 0) {
+            const base = (curIdx < tArr.length && Math.abs(tArr[curIdx] - currentTimeMs) < 0.5) ? curIdx : Math.max(0, curIdx - 1);
+            nextIdx = Math.min(tArr.length - 1, base + deltaSteps);
+          } else {
+            const base = (curIdx < tArr.length && Math.abs(tArr[curIdx] - currentTimeMs) < 0.5) ? curIdx : curIdx;
+            nextIdx = Math.max(0, base + deltaSteps);
+          }
+          seekTo(tArr[nextIdx]);
+        } else {
+          const stepMs = Number(opts.stepMode) || 5;
+          seekTo(currentTimeMs + deltaSteps * stepMs);
+        }
+      }
+
+      function jumpMiss(dir) {
+        if (!analysis || !analysis.misses.length) return;
+        const misses = analysis.misses;
+        if (dir > 0) {
+          for (let i = 0; i < misses.length; i++) {
+            if (misses[i].time - 450 > currentTimeMs + 30) {
+              seekTo(Math.max(0, misses[i].time - 500));
+              return;
+            }
+          }
+          seekTo(Math.max(0, misses[0].time - 500));
+        } else {
+          for (let i = misses.length - 1; i >= 0; i--) {
+            if (misses[i].time - 500 < currentTimeMs - 80) {
+              seekTo(Math.max(0, misses[i].time - 500));
+              return;
+            }
+          }
+          seekTo(Math.max(0, misses[misses.length - 1].time - 500));
+        }
+      }
+
+      // =====================================================================
+      // 60fps+ HiDPI Canvas Playfield Renderer (NO video rendering!)
+      // =====================================================================
+      function renderPlayfield() {
+        const canvas = playfieldCanvas;
+        if (!canvas || !analysis) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssW = canvas.clientWidth || 960;
+        const cssH = canvas.clientHeight || 540;
+        const pxW = Math.round(cssW * dpr);
+        const pxH = Math.round(cssH * dpr);
+        if (canvas.width !== pxW || canvas.height !== pxH) {
+          canvas.width = pxW;
+          canvas.height = pxH;
+        }
+
+        const ctx = canvas.getContext("2d");
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        // 1. Background fill & Beatmap BG image + dim
+        ctx.fillStyle = "#0b0e14";
+        ctx.fillRect(0, 0, cssW, cssH);
+
+        if (bgLoaded && bgImage && opts.bgDim < 0.995) {
+          const imgRatio = bgImage.width / Math.max(1, bgImage.height);
+          const stageRatio = cssW / Math.max(1, cssH);
+          let dw, dh, dx, dy;
+          if (imgRatio > stageRatio) {
+            dh = cssH;
+            dw = dh * imgRatio;
+            dx = (cssW - dw) * 0.5;
+            dy = 0;
+          } else {
+            dw = cssW;
+            dh = dw / imgRatio;
+            dx = 0;
+            dy = (cssH - dh) * 0.5;
+          }
+          ctx.drawImage(bgImage, dx, dy, dw, dh);
+          if (opts.bgDim > 0) {
+            ctx.fillStyle = `rgba(8, 11, 17, ${opts.bgDim.toFixed(3)})`;
+            ctx.fillRect(0, 0, cssW, cssH);
+          }
+        }
+
+        // Playfield layout (osu! standard: playfield height = 80% of viewport height)
+        const scale = Math.min((cssH * 0.80) / 384, (cssW * 0.84) / 512);
+        const pfW = 512 * scale;
+        const pfH = 384 * scale;
+        const offX = (cssW - pfW) * 0.5;
+        const offY = (cssH - pfH) * 0.5 + cssH * 0.015;
+        const toX = (ox) => offX + ox * scale;
+        const toY = (oy) => offY + oy * scale;
+
+        // Subtle playfield frame
+        ctx.strokeStyle = "rgba(226, 232, 240, 0.16)";
+        ctx.lineWidth = 1.25;
+        ctx.strokeRect(offX, offY, pfW, pfH);
+
+        const map = analysis.beatmap;
+        const objects = analysis.objects;
+        const prep = analysis._prepared;
+        const t = currentTimeMs;
+        const preempt = map.preempt_ms || 600;
+        const fadeIn = map.fade_in_ms || 400;
+        const rPx = (map.radius || 36.5) * scale;
+        const colors = (map.combo_colors && map.combo_colors.length)
+          ? map.combo_colors
+          : [[136, 192, 208], [163, 190, 140], [235, 203, 139], [180, 142, 173]];
+
+        // Determine visible object range
+        const firstVis = Math.max(0, A.lowerBound(objects, t - 420, (o) => o.end_time));
+        const lastVis = A.upperBound(objects, t + preempt + 50, (o) => o.start_time);
+
+        // 2. Follow points between consecutive objects in same combo
+        if (opts.follow && lastVis > firstVis) {
+          ctx.save();
+          for (let i = Math.max(1, firstVis); i < lastVis; i++) {
+            const prev = objects[i - 1];
+            const cur = objects[i];
+            if (cur.new_combo || prev.kind === "spinner" || cur.kind === "spinner") continue;
+            if (t < cur.start_time - preempt || t > cur.start_time) continue;
+            const alpha = Math.min(1, (t - (cur.start_time - preempt)) / Math.max(1, fadeIn)) * 0.35;
+            const ax = toX(prev.end_x), ay = toY(prev.end_y);
+            const bx = toX(cur.x), by = toY(cur.y);
+            const dist = Math.hypot(bx - ax, by - ay);
+            if (dist < rPx * 2.1) continue;
+            const ux = (bx - ax) / dist;
+            const uy = (by - ay) / dist;
+            ctx.strokeStyle = `rgba(226, 232, 240, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = Math.max(1.5, scale * 1.4);
+            ctx.setLineDash([4, 9]);
+            ctx.beginPath();
+            ctx.moveTo(ax + ux * rPx * 1.15, ay + uy * rPx * 1.15);
+            ctx.lineTo(bx - ux * rPx * 1.15, by - uy * rPx * 1.15);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        const curState = A.interpolateCursor(analysis.frames, t);
+        const anyKeyHeld = (curState.keys & (A.KEY_K1 | A.KEY_K2 | A.KEY_M1 | A.KEY_M2)) !== 0;
+
+        // 3. Draw hit objects back-to-front (highest index first so earlier objects sit on top!)
+        for (let i = lastVis - 1; i >= firstVis; i--) {
+          const obj = objects[i];
+          const appearT = obj.start_time - preempt;
+          if (t < appearT) continue;
+          const fadeOutEnd = obj.end_time + 220;
+          if (t > fadeOutEnd) continue;
+
+          let alpha = 1.0;
+          if (t < appearT + fadeIn) {
+            alpha = Math.max(0, Math.min(1, (t - appearT) / Math.max(1, fadeIn)));
+          } else if (t > obj.end_time) {
+            alpha = Math.max(0, 1 - (t - obj.end_time) / 220);
+          }
+          if (alpha <= 0.01) continue;
+
+          const rgb = colors[obj.combo_color_idx % colors.length];
+          const colFill = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(alpha * 0.84).toFixed(3)})`;
+          const colSoft = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(alpha * 0.38).toFixed(3)})`;
+          const colBright = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha.toFixed(3)})`;
+
+          if (obj.kind === "spinner") {
+            const dur = Math.max(1, obj.end_time - obj.start_time);
+            const prog = Math.max(0, Math.min(1, (t - obj.start_time) / dur));
+            const spinR = Math.max(24, pfH * 0.42 * (1 - prog * 0.85));
+            const scx = toX(256), scy = toY(192);
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(scx, scy, spinR, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(136, 192, 208, ${(alpha * 0.8).toFixed(3)})`;
+            ctx.lineWidth = 3;
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(scx, scy, 16, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(255, 255, 255, ${(alpha * 0.75).toFixed(3)})`;
+            ctx.fill();
+            ctx.restore();
+            continue;
+          }
+
+          if (obj.kind === "slider" && obj.curve && obj.curve.length >= 2) {
+            ctx.save();
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            ctx.beginPath();
+            ctx.moveTo(toX(obj.curve[0].x), toY(obj.curve[0].y));
+            for (let k = 1; k < obj.curve.length; k++) {
+              ctx.lineTo(toX(obj.curve[k].x), toY(obj.curve[k].y));
+            }
+            // Outer white/tinted rim
+            ctx.strokeStyle = `rgba(241, 245, 249, ${(alpha * 0.76).toFixed(3)})`;
+            ctx.lineWidth = rPx * 2.02;
+            ctx.stroke();
+            // Dark translucent body
+            ctx.strokeStyle = `rgba(20, 26, 38, ${(alpha * 0.78).toFixed(3)})`;
+            ctx.lineWidth = rPx * 1.80;
+            ctx.stroke();
+            // Subtle combo tint inside track
+            ctx.strokeStyle = colSoft;
+            ctx.lineWidth = rPx * 1.72;
+            ctx.stroke();
+
+            // Ticks & repeat markers
+            if (obj.ticks && obj.ticks.length) {
+              for (let ti = 0; ti < obj.ticks.length; ti++) {
+                const tk = obj.ticks[ti];
+                if (t > tk.time + 30) continue;
+                const tx = toX(tk.x), ty = toY(tk.y);
+                ctx.beginPath();
+                ctx.arc(tx, ty, tk.is_repeat ? Math.max(4, rPx * 0.22) : Math.max(2.5, rPx * 0.11), 0, Math.PI * 2);
+                ctx.fillStyle = tk.is_repeat
+                  ? `rgba(251, 191, 36, ${alpha.toFixed(3)})`
+                  : `rgba(248, 250, 252, ${(alpha * 0.85).toFixed(3)})`;
+                ctx.fill();
+                if (tk.is_repeat) {
+                  ctx.font = `900 ${Math.max(9, rPx * 0.34)}px sans-serif`;
+                  ctx.textAlign = "center";
+                  ctx.textBaseline = "middle";
+                  ctx.fillStyle = `rgba(15, 23, 42, ${alpha.toFixed(3)})`;
+                  ctx.fillText("↺", tx, ty + 0.5);
+                }
+              }
+            }
+            ctx.restore();
+
+            // Slider head circle (fade quickly after start_time)
+            if (t <= obj.start_time + 120) {
+              const headAlpha = t > obj.start_time ? Math.max(0, 1 - (t - obj.start_time) / 120) : alpha;
+              drawHitCircle(ctx, toX(obj.x), toY(obj.y), rPx, rgb, obj.combo_number, headAlpha, opts.hitboxes);
+            }
+
+            // Animated sliderball & follow circle during active slide
+            if (t >= obj.start_time && t <= obj.end_time) {
+              const ball = A.sliderPosAtTime(obj, t);
+              const bx = toX(ball.x), by = toY(ball.y);
+              const curDist = Math.hypot(curState.x - ball.x, curState.y - ball.y);
+              const tracking = anyKeyHeld && curDist <= (map.radius || 36.5) * 2.4;
+
+              // Follow circle
+              ctx.beginPath();
+              ctx.arc(bx, by, tracking ? rPx * 2.15 : rPx * 1.15, 0, Math.PI * 2);
+              ctx.strokeStyle = tracking ? "rgba(255, 255, 255, 0.86)" : "rgba(255, 255, 255, 0.3)";
+              ctx.lineWidth = tracking ? 2.4 : 1.4;
+              ctx.stroke();
+              if (tracking) {
+                ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+                ctx.fill();
+              }
+
+              // Sliderball
+              ctx.beginPath();
+              ctx.arc(bx, by, rPx * 0.92, 0, Math.PI * 2);
+              ctx.fillStyle = colSoft;
+              ctx.fill();
+              ctx.strokeStyle = "#ffffff";
+              ctx.lineWidth = Math.max(2, rPx * 0.1);
+              ctx.stroke();
+            }
+          } else {
+            // Regular hit circle
+            const hit = prep.hitByObj.get(obj.index);
+            const hitPop = (hit && hit.judgment !== "miss" && t > obj.start_time)
+              ? 1 + Math.min(0.28, ((t - obj.start_time) / 200) * 0.28)
+              : 1;
+            drawHitCircle(ctx, toX(obj.x), toY(obj.y), rPx * hitPop, rgb, obj.combo_number, alpha, opts.hitboxes);
+          }
+
+          // Approach circle
+          if (opts.approach && t <= obj.start_time) {
+            const frac = Math.max(0, Math.min(1, (obj.start_time - t) / Math.max(1, preempt)));
+            const arPx = rPx * (1 + frac * 2.3);
+            ctx.beginPath();
+            ctx.arc(toX(obj.x), toY(obj.y), arPx, 0, Math.PI * 2);
+            ctx.strokeStyle = colBright;
+            ctx.lineWidth = Math.max(1.8, rPx * 0.08);
+            ctx.stroke();
+          }
+        }
+
+        // 4. Judgment popups (300 / 100 / 50 / ✕ / SB)
+        if (opts.judgments) {
+          const hits = analysis.hits;
+          const jStart = A.lowerBound(hits, t - 520, (h) => h.time);
+          const jEnd = A.upperBound(hits, t, (h) => h.time);
+          for (let i = jStart; i < jEnd; i++) {
+            const h = hits[i];
+            const obj = objects[h.object_index];
+            if (!obj) continue;
+            const age = t - h.time;
+            const ja = Math.max(0, 1 - age / 520);
+            if (ja <= 0.02) continue;
+            const jx = toX(obj.end_x);
+            const jy = toY(obj.end_y) - (age / 520) * 14;
+            let lbl = "300";
+            let col = `rgba(56, 214, 255, ${ja.toFixed(3)})`;
+            if (h.judgment === "hit100") { lbl = "100"; col = `rgba(74, 222, 128, ${ja.toFixed(3)})`; }
+            else if (h.judgment === "hit50") { lbl = "50"; col = `rgba(251, 191, 36, ${ja.toFixed(3)})`; }
+            else if (h.judgment === "miss") { lbl = "✕"; col = `rgba(248, 113, 113, ${ja.toFixed(3)})`; }
+            else if (h.judgment === "sliderbreak") { lbl = "SB"; col = `rgba(251, 146, 60, ${ja.toFixed(3)})`; }
+            // Keep 300s subtle so screen stays crisp
+            if (h.judgment === "hit300") {
+              col = `rgba(56, 214, 255, ${(ja * 0.42).toFixed(3)})`;
+            }
+            ctx.font = `900 ${Math.max(12, Math.round(rPx * 0.56))}px 'Segoe UI', system-ui, sans-serif`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = col;
+            ctx.fillText(lbl, jx, jy);
+          }
+        }
+
+        // 5. On-playfield Click / Hit Markers (fading rings at exact click position)
+        if (opts.clicks) {
+          const clicks = analysis.clicks;
+          const cStart = A.lowerBound(clicks, t - 460, (c) => c.time);
+          const cEnd = A.upperBound(clicks, t, (c) => c.time);
+          for (let i = cStart; i < cEnd; i++) {
+            const c = clicks[i];
+            const age = t - c.time;
+            const ca = Math.max(0, 1 - age / 460);
+            const cx = toX(c.x), cy = toY(c.y);
+            const keyCol = (c.pressed & A.KEY_K1) ? "56, 214, 255"
+              : (c.pressed & A.KEY_K2) ? "192, 132, 252"
+              : (c.pressed & A.KEY_M1) ? "74, 222, 128"
+              : "251, 191, 36";
+            const ringR = 5 + (age / 460) * 11;
+            ctx.beginPath();
+            ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(${keyCol}, ${(ca * 0.9).toFixed(3)})`;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(cx, cy, 2.3, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(${keyCol}, ${ca.toFixed(3)})`;
+            ctx.fill();
+          }
+        }
+
+        // 6. Cursor Trail
+        const frames = analysis.frames;
+        if (opts.trailMs > 0 && frames.t.length > 1) {
+          const t0 = t - opts.trailMs;
+          const fStart = Math.max(0, A.lowerBound(frames.t, t0) - 1);
+          const fEnd = Math.min(frames.t.length - 1, A.upperBound(frames.t, t));
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          // Nearest object time for Hit-Window trail coloring
+          let nearestObjT = t;
+          if (opts.trailStyle === "window" && objects.length) {
+            const ni = Math.min(objects.length - 1, A.lowerBound(objects, t, (o) => o.start_time));
+            nearestObjT = objects[ni].start_time;
+            if (ni > 0 && Math.abs(objects[ni - 1].start_time - t) < Math.abs(nearestObjT - t)) {
+              nearestObjT = objects[ni - 1].start_time;
+            }
+          }
+
+          for (let i = fStart; i < fEnd; i++) {
+            const ft0 = frames.t[i], ft1 = frames.t[i + 1];
+            const frac = Math.max(0, Math.min(1, (ft1 - t0) / Math.max(1, opts.trailMs)));
+            if (frac <= 0.01) continue;
+            const ax = toX(frames.x[i]), ay = toY(frames.y[i]);
+            const bx = (ft1 > t) ? toX(curState.x) : toX(frames.x[i + 1]);
+            const by = (ft1 > t) ? toY(curState.y) : toY(frames.y[i + 1]);
+
+            let strokeCol;
+            if (opts.trailStyle === "window") {
+              strokeCol = A.getHitWindowColor((ft0 + ft1) * 0.5 - nearestObjT, map, true);
+              ctx.globalAlpha = frac * 0.92;
+            } else if (opts.trailStyle === "keys") {
+              const k = frames.k[i];
+              if (k & A.KEY_K1) strokeCol = "#38d6ff";
+              else if (k & A.KEY_K2) strokeCol = "#c084fc";
+              else if (k & A.KEY_M1) strokeCol = "#4ade80";
+              else if (k & A.KEY_M2) strokeCol = "#fbbf24";
+              else strokeCol = "#94a3b8";
+              ctx.globalAlpha = frac * 0.85;
+            } else {
+              strokeCol = "#38d6ff";
+              ctx.globalAlpha = frac * 0.72;
+            }
+            ctx.beginPath();
+            ctx.moveTo(ax, ay);
+            ctx.lineTo(bx, by);
+            ctx.strokeStyle = strokeCol;
+            ctx.lineWidth = Math.max(1.5, frac * 8.5 * Math.min(1.4, scale));
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 7. Paused Next-Frame Ghost Vector (super helpful for frame-by-frame analysis!)
+        if (!playing && curState.frameIdx + 1 < frames.t.length) {
+          const nx = toX(frames.x[curState.frameIdx + 1]);
+          const ny = toY(frames.y[curState.frameIdx + 1]);
+          const cx = toX(curState.x), cy = toY(curState.y);
+          if (Math.hypot(nx - cx, ny - cy) > 2) {
+            ctx.save();
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(nx, ny);
+            ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // 8. Cursor
+        const curX = toX(curState.x);
+        const curY = toY(curState.y);
+        const curR = (anyKeyHeld ? 12.5 : 10) * Math.max(0.75, Math.min(1.35, scale));
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(curX, curY, curR, 0, Math.PI * 2);
+        ctx.fillStyle = anyKeyHeld ? "rgba(255, 255, 255, 0.24)" : "rgba(56, 214, 255, 0.16)";
+        ctx.fill();
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(curX, curY, 2.8, 0, Math.PI * 2);
+        ctx.fillStyle = "#ff4d6d";
+        ctx.fill();
+        ctx.restore();
+
+        ctx.restore();
+        return curState;
+      }
+
+      function drawHitCircle(ctx, x, y, r, rgb, comboNum, alpha, showHitbox) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        const grad = ctx.createRadialGradient(x - r * 0.22, y - r * 0.22, r * 0.08, x, y, r);
+        grad.addColorStop(0, `rgba(${Math.min(255, rgb[0] + 45)}, ${Math.min(255, rgb[1] + 45)}, ${Math.min(255, rgb[2] + 45)}, ${(alpha * 0.92).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(alpha * 0.86).toFixed(3)})`);
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        ctx.lineWidth = Math.max(2, r * 0.11);
+        ctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.94).toFixed(3)})`;
+        ctx.stroke();
+
+        if (showHitbox) {
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(250, 204, 21, ${(alpha * 0.95).toFixed(3)})`;
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        if (comboNum > 0) {
+          ctx.font = `800 ${Math.max(11, Math.round(r * 0.72))}px 'Segoe UI', system-ui, sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = `rgba(15, 23, 42, ${(alpha * 0.55).toFixed(3)})`;
+          ctx.fillText(String(comboNum), x + 1, y + 1.5);
+          ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+          ctx.fillText(String(comboNum), x, y);
+        }
+        ctx.restore();
+      }
+
+      // =====================================================================
+      // Live Right HUD (Key Overlay + Scrolling Key Stream + Hit Counter)
+      // =====================================================================
+      function renderRightHud(curState) {
+        if (!analysis || !curState) return;
+        const k = curState.keys;
+        document.getElementById("key-k1").classList.toggle("pressed", Boolean(k & A.KEY_K1));
+        document.getElementById("key-k2").classList.toggle("pressed", Boolean(k & A.KEY_K2));
+        document.getElementById("key-m1").classList.toggle("pressed", Boolean(k & A.KEY_M1));
+        document.getElementById("key-m2").classList.toggle("pressed", Boolean(k & A.KEY_M2));
+
+        const kc = A.getLiveKeyCounts(analysis, currentTimeMs);
+        document.getElementById("cnt-k1").textContent = String(kc.k1);
+        document.getElementById("cnt-k2").textContent = String(kc.k2);
+        document.getElementById("cnt-m1").textContent = String(kc.m1);
+        document.getElementById("cnt-m2").textContent = String(kc.m2);
+
+        const hc = A.getLiveHitCounts(analysis, currentTimeMs);
+        document.getElementById("hc-300").textContent = String(hc.c300);
+        document.getElementById("hc-100").textContent = String(hc.c100);
+        document.getElementById("hc-50").textContent = String(hc.c50);
+        document.getElementById("hc-miss").textContent = String(hc.miss);
+        document.getElementById("hc-sb").textContent = String(hc.sb);
+        document.getElementById("lm-combo").textContent = hc.combo + "x";
+        document.getElementById("lm-acc").textContent = hc.accuracy.toFixed(2) + "%";
+
+        // Stage HUD chips & transport readout
+        const tArr = analysis.frames.t;
+        const dtFrame = (curState.frameIdx > 0 && curState.frameIdx < tArr.length)
+          ? Math.round(tArr[curState.frameIdx] - tArr[curState.frameIdx - 1])
+          : 0;
+        document.getElementById("hud-time").textContent = A.formatTimeMs(currentTimeMs, true);
+        document.getElementById("hud-frame").textContent =
+          "F " + curState.frameIdx + "/" + tArr.length + (dtFrame > 0 ? " · Δ" + dtFrame + "ms" : "");
+        document.getElementById("time-readout").textContent =
+          A.formatTimeMs(currentTimeMs, true) + " / " + A.formatTimeMs(analysis.replay.duration_ms, false);
+
+        renderKeyStream();
+      }
+
+      function renderKeyStream() {
+        const canvas = keyStreamCanvas;
+        if (!canvas || !analysis) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssW = canvas.clientWidth || 220;
+        const cssH = canvas.clientHeight || 54;
+        if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+          canvas.width = Math.round(cssW * dpr);
+          canvas.height = Math.round(cssH * dpr);
+        }
+        const ctx = canvas.getContext("2d");
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.fillStyle = "#111620";
+        ctx.fillRect(0, 0, cssW, cssH);
+
+        const winMs = 1400;
+        const tStart = currentTimeMs - winMs;
+        const frames = analysis.frames;
+        const tArr = frames.t;
+        const i0 = Math.max(0, A.lowerBound(tArr, tStart) - 1);
+        const i1 = Math.min(tArr.length - 1, A.upperBound(tArr, currentTimeMs));
+        const lanes = [
+          { bit: A.KEY_K1, col: "#38d6ff", y: 5 },
+          { bit: A.KEY_K2, col: "#c084fc", y: 17 },
+          { bit: A.KEY_M1, col: "#4ade80", y: 29 },
+          { bit: A.KEY_M2, col: "#fbbf24", y: 41 },
+        ];
+        const laneH = 8;
+
+        for (let i = i0; i < i1; i++) {
+          const k = frames.k[i];
+          if (!k) continue;
+          const x0 = Math.max(0, ((tArr[i] - tStart) / winMs) * cssW);
+          const nextT = Math.min(currentTimeMs, tArr[i + 1]);
+          const x1 = Math.min(cssW, ((nextT - tStart) / winMs) * cssW);
+          const w = Math.max(1.5, x1 - x0);
+          for (let l = 0; l < lanes.length; l++) {
+            if (k & lanes[l].bit) {
+              ctx.fillStyle = lanes[l].col;
+              ctx.fillRect(x0, lanes[l].y, w, laneH);
+            }
+          }
+        }
+        // Subtle "now" bar at right edge
+        ctx.fillStyle = "rgba(255,255,255,0.45)";
+        ctx.fillRect(cssW - 2, 0, 2, cssH);
+        ctx.restore();
+      }
+
+      // =====================================================================
+      // Scrubber (rosu-pp Strain Curve + Miss/SB/50/100 Ticks + Playhead)
+      // =====================================================================
+      function renderScrubber() {
+        const canvas = scrubberCanvas;
+        if (!canvas || !analysis) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssW = canvas.clientWidth || 800;
+        const cssH = canvas.clientHeight || 54;
+        if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+          canvas.width = Math.round(cssW * dpr);
+          canvas.height = Math.round(cssH * dpr);
+        }
+        const ctx = canvas.getContext("2d");
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.fillStyle = "#111620";
+        ctx.fillRect(0, 0, cssW, cssH);
+
+        const dur = Math.max(1, analysis.replay.duration_ms);
+        const strains = analysis.strains;
+        const maxS = analysis._prepared.maxStrain || 1;
+
+        // 1. Strain curve area graph (Aim + Speed)
+        if (strains && strains.length >= 2) {
+          // Total strain fill
+          ctx.beginPath();
+          ctx.moveTo(0, cssH);
+          for (let i = 0; i < strains.length; i++) {
+            const x = (strains[i].time_ms / dur) * cssW;
+            const y = cssH - (strains[i].total / maxS) * (cssH * 0.78) - 2;
+            ctx.lineTo(x, y);
+          }
+          ctx.lineTo(cssW, cssH);
+          ctx.closePath();
+          ctx.fillStyle = "rgba(136, 192, 208, 0.22)";
+          ctx.fill();
+
+          // Aim curve line
+          ctx.beginPath();
+          for (let i = 0; i < strains.length; i++) {
+            const x = (strains[i].time_ms / dur) * cssW;
+            const y = cssH - (strains[i].aim / maxS) * (cssH * 0.78) - 2;
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = "rgba(56, 214, 255, 0.65)";
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+
+          // Speed curve line
+          ctx.beginPath();
+          for (let i = 0; i < strains.length; i++) {
+            const x = (strains[i].time_ms / dur) * cssW;
+            const y = cssH - (strains[i].speed / maxS) * (cssH * 0.78) - 2;
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = "rgba(192, 132, 252, 0.62)";
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+        }
+
+        // 2. Progress tint
+        const progX = (currentTimeMs / dur) * cssW;
+        ctx.fillStyle = "rgba(136, 192, 208, 0.14)";
+        ctx.fillRect(0, 0, progX, cssH);
+
+        // 3. Subtle 100 / 50 ticks along bottom
+        const hits = analysis.hits;
+        for (let i = 0; i < hits.length; i++) {
+          const j = hits[i].judgment;
+          if (j !== "hit100" && j !== "hit50") continue;
+          const x = (hits[i].time / dur) * cssW;
+          ctx.fillStyle = j === "hit100" ? "rgba(74, 222, 128, 0.55)" : "rgba(251, 191, 36, 0.85)";
+          ctx.fillRect(x - 0.75, cssH - 8, 1.5, 8);
+        }
+
+        // 4. Prominent Miss & Sliderbreak ticks
+        const misses = analysis.misses;
+        for (let i = 0; i < misses.length; i++) {
+          const m = misses[i];
+          const x = (m.time / dur) * cssW;
+          ctx.fillStyle = m.is_sliderbreak ? "#fb923c" : "#f87171";
+          ctx.fillRect(x - 1.25, 0, 2.5, cssH);
+          // Small top dot
+          ctx.beginPath();
+          ctx.arc(x, 5, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 5. Playhead
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(progX - 1.25, 0, 2.5, cssH);
+        ctx.restore();
+      }
+
+      // =====================================================================
+      // Live Hit Error Bar
+      // =====================================================================
+      function renderHitErrorBar() {
+        const canvas = hitErrorCanvas;
+        if (!canvas || !analysis) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssW = canvas.clientWidth || 800;
+        const cssH = canvas.clientHeight || 22;
+        if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+          canvas.width = Math.round(cssW * dpr);
+          canvas.height = Math.round(cssH * dpr);
+        }
+        const ctx = canvas.getContext("2d");
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.fillStyle = "#111620";
+        ctx.fillRect(0, 0, cssW, cssH);
+
+        const map = analysis.beatmap;
+        const w50 = map.hit_window_50 || 160;
+        const w100 = map.hit_window_100 || 100;
+        const w300 = map.hit_window_300 || 50;
+        const midX = cssW * 0.5;
+        const maxBarHalf = Math.min(cssW * 0.44, 240);
+        const pxPerMs = maxBarHalf / w50;
+        const barY = cssH * 0.5 - 3;
+
+        // 50 / 100 / 300 color zones
+        ctx.fillStyle = "rgba(251, 191, 36, 0.35)";
+        ctx.fillRect(midX - w50 * pxPerMs, barY, w50 * 2 * pxPerMs, 6);
+        ctx.fillStyle = "rgba(74, 222, 128, 0.48)";
+        ctx.fillRect(midX - w100 * pxPerMs, barY, w100 * 2 * pxPerMs, 6);
+        ctx.fillStyle = "rgba(56, 214, 255, 0.65)";
+        ctx.fillRect(midX - w300 * pxPerMs, barY, w300 * 2 * pxPerMs, 6);
+
+        // Center 0ms line
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(midX - 0.75, 2, 1.5, cssH - 4);
+
+        // Recent hit ticks (last 5000ms)
+        const hits = analysis.hits;
+        const hStart = A.lowerBound(hits, currentTimeMs - 5000, (h) => h.time);
+        const hEnd = A.upperBound(hits, currentTimeMs, (h) => h.time);
+        let sumErr = 0, cntErr = 0;
+        for (let i = hStart; i < hEnd; i++) {
+          const h = hits[i];
+          if (h.hit_error_ms == null) continue;
+          const age = currentTimeMs - h.time;
+          const a = Math.max(0.12, 1 - age / 5000);
+          const x = midX + Math.max(-w50, Math.min(w50, h.hit_error_ms)) * pxPerMs;
+          ctx.fillStyle = `rgba(255, 255, 255, ${a.toFixed(3)})`;
+          ctx.fillRect(x - 1, 3, 2, cssH - 6);
+          sumErr += h.hit_error_ms;
+          cntErr++;
+        }
+
+        // Mean offset triangle
+        const meanMs = cntErr > 0 ? sumErr / cntErr : analysis.stats.avg_offset_ms;
+        const triX = midX + Math.max(-w50, Math.min(w50, meanMs)) * pxPerMs;
+        ctx.beginPath();
+        ctx.moveTo(triX, 1);
+        ctx.lineTo(triX - 4.5, 7);
+        ctx.lineTo(triX + 4.5, 7);
+        ctx.closePath();
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+
+        // Early / Late labels
+        ctx.font = "700 10px ui-monospace, monospace";
+        ctx.fillStyle = "rgba(148, 163, 184, 0.75)";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("-" + Math.round(w50) + "ms", 8, cssH * 0.5);
+        ctx.textAlign = "right";
+        ctx.fillText("+" + Math.round(w50) + "ms", cssW - 8, cssH * 0.5);
+
+        ctx.restore();
+      }
+
+      // =====================================================================
+      // Bottom Analytics: Hit Error Scatter, Offset Advice, Diagnostics
+      // =====================================================================
+      function renderAnalytics() {
+        if (!analysis) return;
+        const st = analysis.stats;
+        const map = analysis.beatmap;
+
+        document.getElementById("scatter-ur-badge").textContent =
+          "UR " + st.ur.toFixed(2) + " · cvUR " + st.cv_ur.toFixed(2);
+
+        const absOff = Math.abs(st.avg_offset_ms);
+        const adviceEl = document.getElementById("offset-advice");
+        if (absOff < 2.0) {
+          adviceEl.innerHTML = "Your hits are well-centered (<strong>" + (st.avg_offset_ms >= 0 ? "+" : "") + st.avg_offset_ms.toFixed(2) + "ms</strong> mean). No universal offset adjustment needed.";
+        } else {
+          const dir = st.avg_offset_ms < 0 ? "early" : "late";
+          const rec = Math.round(st.avg_offset_ms);
+          adviceEl.innerHTML =
+            "Your hits average <strong>" + absOff.toFixed(1) + "ms " + dir + "</strong> (median " +
+            (st.median_offset_ms >= 0 ? "+" : "") + st.median_offset_ms.toFixed(1) + "ms). " +
+            "Consider trying osu! local offset <strong>" + (rec >= 0 ? "+" : "") + rec + "ms</strong>.";
+        }
+
+        document.getElementById("timing-stats").innerHTML =
+          '<span class="stat-pill">UR <strong>' + st.ur.toFixed(2) + '</strong></span>' +
+          '<span class="stat-pill">cvUR <strong>' + st.cv_ur.toFixed(2) + '</strong></span>' +
+          '<span class="stat-pill">Mean <strong>' + (st.avg_offset_ms >= 0 ? '+' : '') + st.avg_offset_ms.toFixed(2) + 'ms</strong></span>' +
+          '<span class="stat-pill">Median <strong>' + (st.median_offset_ms >= 0 ? '+' : '') + st.median_offset_ms.toFixed(2) + 'ms</strong></span>';
+
+        const leftPress = st.k1_presses + st.m1_presses;
+        const rightPress = st.k2_presses + st.m2_presses;
+        const totPress = Math.max(1, leftPress + rightPress);
+        const lPct = (leftPress / totPress) * 100;
+        const rPct = 100 - lPct;
+        document.getElementById("alt-bar-k1").style.width = lPct.toFixed(1) + "%";
+        document.getElementById("alt-bar-k2").style.width = rPct.toFixed(1) + "%";
+        document.getElementById("alt-ratio-label").textContent =
+          "Alternation " + st.alternation_pct.toFixed(1) + "%";
+        document.getElementById("key-stats").innerHTML =
+          '<span class="stat-pill">K1 <strong>' + st.k1_presses + '</strong></span>' +
+          '<span class="stat-pill">K2 <strong>' + st.k2_presses + '</strong></span>' +
+          '<span class="stat-pill">M1 <strong>' + st.m1_presses + '</strong></span>' +
+          '<span class="stat-pill">M2 <strong>' + st.m2_presses + '</strong></span>' +
+          '<span class="stat-pill">Split <strong>' + lPct.toFixed(0) + '% / ' + rPct.toFixed(0) + '%</strong></span>';
+
+        // Draw Hit Error Scatter Plot
+        const canvas = document.getElementById("scatter-canvas");
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssW = canvas.clientWidth || 520;
+        const cssH = canvas.clientHeight || 170;
+        canvas.width = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
+        const ctx = canvas.getContext("2d");
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.fillStyle = "#111620";
+        ctx.fillRect(0, 0, cssW, cssH);
+
+        const maxErr = Math.max(80, map.hit_window_50 || 150);
+        const dur = Math.max(1, analysis.replay.duration_ms);
+        const midY = cssH * 0.5;
+        const yScale = (cssH * 0.44) / maxErr;
+
+        // Bands
+        ctx.fillStyle = "rgba(56, 214, 255, 0.08)";
+        ctx.fillRect(0, midY - map.hit_window_300 * yScale, cssW, map.hit_window_300 * 2 * yScale);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+        ctx.beginPath();
+        ctx.moveTo(0, midY);
+        ctx.lineTo(cssW, midY);
+        ctx.stroke();
+
+        // Dots
+        const hits = analysis.hits;
+        for (let i = 0; i < hits.length; i++) {
+          const h = hits[i];
+          if (h.hit_error_ms == null) continue;
+          const x = (h.time / dur) * cssW;
+          const y = midY - Math.max(-maxErr, Math.min(maxErr, h.hit_error_ms)) * yScale;
+          ctx.fillStyle = h.judgment === "hit300" ? "#38d6ff"
+            : h.judgment === "hit100" ? "#4ade80"
+            : "#fbbf24";
+          ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
+        }
+
+        // Mean line
+        const meanY = midY - Math.max(-maxErr, Math.min(maxErr, st.avg_offset_ms)) * yScale;
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "#f472b6";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(0, meanY);
+        ctx.lineTo(cssW, meanY);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function renderMissTable() {
+        const wrap = document.getElementById("miss-table-wrap");
+        if (!analysis) return;
+        const misses = analysis.misses;
+        if (!misses.length) {
+          wrap.innerHTML = '<div style="padding:18px;text-align:center;color:var(--success-text);font-weight:700;">✅ No misses or sliderbreaks detected in this replay!</div>';
+          return;
+        }
+        let html = '<table class="miss-table"><thead><tr><th>#</th><th>Time</th><th>Verdict</th><th>Offset / Distance</th><th>Combo</th><th>Detail</th><th>Actions</th></tr></thead><tbody>';
+        for (let i = 0; i < misses.length; i++) {
+          const m = misses[i];
+          const vm = A.getVerdictMeta(m.verdict, m.is_sliderbreak);
+          const parts = [];
+          if (m.closest_click_ms != null) parts.push((m.closest_click_ms >= 0 ? "+" : "") + Math.round(m.closest_click_ms) + "ms");
+          if (m.closest_distance_off != null && m.closest_distance_off > 0.05) parts.push(m.closest_distance_off.toFixed(1) + "px");
+          html +=
+            "<tr>" +
+            "<td><strong>#" + (i + 1) + "</strong></td>" +
+            '<td style="font-family:ui-monospace,monospace;">' + A.formatTimeMs(m.display_time_ms, true) + "</td>" +
+            '<td><span class="anl-badge ' + vm.cls + '">' + vm.label + "</span></td>" +
+            '<td style="font-family:ui-monospace,monospace;">' + (parts.length ? parts.join(" · ") : "—") + "</td>" +
+            "<td>" + (m.combo_before > 0 ? m.combo_before + "x" : "—") + "</td>" +
+            '<td style="white-space:normal;max-width:260px;color:var(--text-dim);">' + A.escapeHtml(m.detail) + "</td>" +
+            '<td><div style="display:flex;gap:6px;">' +
+            '<button type="button" class="anl-btn sm primary" data-jump-ms="' + Math.max(0, m.time - 500) + '">▶ Watch</button>' +
+            '<a class="anl-btn sm" href="/analyzer/miss?id=' + encodeURIComponent(analysis.session_id) + "&miss=" + i + '">🎯 Inspect</a>' +
+            "</div></td></tr>";
+        }
+        html += "</tbody></table>";
+        wrap.innerHTML = html;
+        wrap.querySelectorAll("[data-jump-ms]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const t = Number(btn.getAttribute("data-jump-ms")) || 0;
+            setSpeed(0.25);
+            seekTo(t);
+            setPlaying(true);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          });
+        });
+      }
+
+      function drawHistogram(canvasId, buckets, barColor, labelMax) {
+        const canvas = document.getElementById(canvasId);
+        if (!canvas) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssW = canvas.clientWidth || 460;
+        const cssH = canvas.clientHeight || 170;
+        canvas.width = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
+        const ctx = canvas.getContext("2d");
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.fillStyle = "#111620";
+        ctx.fillRect(0, 0, cssW, cssH);
+
+        if (!buckets || !buckets.length) {
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "600 12px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("Not enough data", cssW * 0.5, cssH * 0.5);
+          ctx.restore();
+          return;
+        }
+        let maxC = 1;
+        for (let i = 0; i < buckets.length; i++) if (buckets[i].count > maxC) maxC = buckets[i].count;
+        const padL = 10, padR = 10, padT = 12, padB = 22;
+        const plotW = cssW - padL - padR;
+        const plotH = cssH - padT - padB;
+        const barW = Math.max(2, plotW / buckets.length - 1);
+
+        for (let i = 0; i < buckets.length; i++) {
+          const b = buckets[i];
+          const h = (b.count / maxC) * plotH;
+          const x = padL + (i / buckets.length) * plotW;
+          ctx.fillStyle = barColor;
+          ctx.fillRect(x, padT + plotH - h, barW, h);
+        }
+
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "600 10px ui-monospace, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText("0ms", padL, cssH - 6);
+        ctx.textAlign = "center";
+        ctx.fillText(Math.round(labelMax / 2) + "ms", cssW * 0.5, cssH - 6);
+        ctx.textAlign = "right";
+        ctx.fillText(labelMax + "ms+", cssW - padR, cssH - 6);
+        ctx.restore();
+      }
+
+      function renderDiagnostics() {
+        if (!analysis) return;
+        const d = analysis.diagnostics;
+        const tw = document.getElementById("diag-tw-badge");
+        if (d.timewarp_flagged) {
+          tw.className = "anl-badge misaim";
+          tw.textContent = "⚠ Low Frametime (" + d.scaled_avg_frametime_ms.toFixed(1) + "ms)";
+        } else {
+          tw.className = "anl-badge ok";
+          tw.textContent = "Normal (" + d.scaled_avg_frametime_ms.toFixed(1) + "ms)";
+        }
+        const tp = document.getElementById("diag-tp-badge");
+        tp.className = "anl-badge" + (d.cursor_teleport_count > 0 ? " misclick" : " ok");
+        tp.textContent = d.cursor_teleport_count + " cursor teleport" + (d.cursor_teleport_count === 1 ? "" : "s");
+
+        document.getElementById("diag-ft-stats").innerHTML =
+          '<span class="stat-pill">Frames <strong>' + d.total_frames.toLocaleString() + '</strong></span>' +
+          '<span class="stat-pill">Avg Δ <strong>' + d.avg_frametime_ms.toFixed(2) + 'ms</strong></span>' +
+          '<span class="stat-pill">Median Δ <strong>' + d.median_frametime_ms.toFixed(2) + 'ms</strong></span>' +
+          '<span class="stat-pill">Clock-Scaled <strong>' + d.scaled_avg_frametime_ms.toFixed(2) + 'ms</strong></span>';
+
+        document.getElementById("diag-hold-stats").innerHTML =
+          '<span class="stat-pill">Avg Hold <strong>' + d.avg_hold_ms.toFixed(1) + 'ms</strong></span>' +
+          '<span class="stat-pill">Min Hold <strong>' + d.min_hold_ms.toFixed(1) + 'ms</strong></span>' +
+          '<span class="stat-pill">Short (&lt;25ms) <strong>' + d.short_hold_count + '</strong></span>';
+
+        drawHistogram("ft-canvas", d.frametime_histogram, "#38d6ff", 40);
+        drawHistogram("hold-canvas", d.hold_histogram, "#c084fc", 200);
+      }
+
+      function renderFrame() {
+        if (!analysis) return;
+        const curState = renderPlayfield();
+        renderRightHud(curState);
+        renderScrubber();
+        renderHitErrorBar();
+      }
+
+      // =====================================================================
+      // Main Animation Loop (requestAnimationFrame)
+      // =====================================================================
+      function rafLoop(ts) {
+        if (analysis && playing) {
+          const dtReal = Math.min(100, Math.max(0, ts - lastRafTs));
+          lastRafTs = ts;
+          const mapClock = analysis.replay.clock_rate || 1.0;
+          const prevT = currentTimeMs;
+          currentTimeMs += dtReal * playbackSpeed * mapClock;
+
+          // Keep drift locked gently to beatmap audio when playing at >= 0.25x
+          const rate = effectiveAudioRate();
+          if (audioReady && opts.audio && rate >= 0.25 && rate <= 4.0 && !audioEl.paused && ts - lastAudioSyncTs > 450) {
+            lastAudioSyncTs = ts;
+            const audioMs = audioEl.currentTime * 1000;
+            if (Math.abs(audioMs - currentTimeMs) > 65 && Math.abs(audioMs - currentTimeMs) < 1200) {
+              currentTimeMs = audioMs;
+            }
+          }
+
+          triggerHitsoundsInRange(prevT, currentTimeMs);
+
+          if (currentTimeMs >= analysis.replay.duration_ms) {
+            currentTimeMs = analysis.replay.duration_ms;
+            setPlaying(false);
+          } else {
+            renderFrame();
+          }
+        }
+        requestAnimationFrame(rafLoop);
+      }
+      requestAnimationFrame(rafLoop);
+
+      // =====================================================================
+      // Event Listeners & Scrubber Interaction
+      // =====================================================================
+      let scrubbing = false;
+      function scrubFromEvent(e) {
+        if (!analysis) return;
+        const rect = scrubberWrap.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        seekTo(frac * analysis.replay.duration_ms);
+      }
+      scrubberWrap.addEventListener("pointerdown", (e) => {
+        scrubbing = true;
+        scrubberWrap.setPointerCapture(e.pointerId);
+        scrubFromEvent(e);
+      });
+      scrubberWrap.addEventListener("pointermove", (e) => {
+        if (!analysis) return;
+        const rect = scrubberWrap.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        const hoverMs = frac * analysis.replay.duration_ms;
+        scrubberTip.style.display = "block";
+        scrubberTip.style.left = Math.max(36, Math.min(rect.width - 36, e.clientX - rect.left)) + "px";
+        // Check if hovering near a miss
+        let label = A.formatTimeMs(hoverMs, false);
+        const tol = analysis.replay.duration_ms * 0.012;
+        for (let i = 0; i < analysis.misses.length; i++) {
+          if (Math.abs(analysis.misses[i].time - hoverMs) <= tol) {
+            const vm = A.getVerdictMeta(analysis.misses[i].verdict, analysis.misses[i].is_sliderbreak);
+            label += " · #" + (i + 1) + " " + vm.label;
+            break;
+          }
+        }
+        scrubberTip.textContent = label;
+        if (scrubbing) scrubFromEvent(e);
+      });
+      scrubberWrap.addEventListener("pointerup", () => { scrubbing = false; });
+      scrubberWrap.addEventListener("pointerleave", () => { if (!scrubbing) scrubberTip.style.display = "none"; });
+
+      playfieldCanvas.addEventListener("click", () => setPlaying(!playing));
+      btnPlay.addEventListener("click", () => setPlaying(!playing));
+      document.getElementById("btn-start").addEventListener("click", () => seekTo(0));
+      document.getElementById("btn-prev-miss").addEventListener("click", () => jumpMiss(-1));
+      document.getElementById("btn-next-miss").addEventListener("click", () => jumpMiss(1));
+      document.getElementById("btn-step-back5").addEventListener("click", () => stepBy(-5));
+      document.getElementById("btn-step-back1").addEventListener("click", () => stepBy(-1));
+      document.getElementById("btn-step-fwd1").addEventListener("click", () => stepBy(1));
+      document.getElementById("btn-step-fwd5").addEventListener("click", () => stepBy(5));
+      document.getElementById("sel-step-mode").addEventListener("change", (e) => { opts.stepMode = e.target.value; });
+      document.getElementById("sel-speed").addEventListener("change", (e) => setSpeed(e.target.value));
+      document.getElementById("btn-fullscreen").addEventListener("click", () => {
+        const shell = document.getElementById("canvas-shell");
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        else if (shell.requestFullscreen) shell.requestFullscreen().catch(() => {});
+      });
+
+      document.getElementById("rng-dim").addEventListener("input", (e) => {
+        opts.bgDim = Number(e.target.value) / 100;
+        document.getElementById("val-dim").textContent = e.target.value + "%";
+        renderFrame();
+      });
+      document.getElementById("rng-trail").addEventListener("input", (e) => {
+        opts.trailMs = Number(e.target.value);
+        document.getElementById("val-trail").textContent = e.target.value + "ms";
+        renderFrame();
+      });
+      document.getElementById("sel-trail-style").addEventListener("change", (e) => { opts.trailStyle = e.target.value; renderFrame(); });
+      document.getElementById("chk-approach").addEventListener("change", (e) => { opts.approach = e.target.checked; renderFrame(); });
+      document.getElementById("chk-clicks").addEventListener("change", (e) => { opts.clicks = e.target.checked; renderFrame(); });
+      document.getElementById("chk-hitboxes").addEventListener("change", (e) => { opts.hitboxes = e.target.checked; renderFrame(); });
+      document.getElementById("chk-follow").addEventListener("change", (e) => { opts.follow = e.target.checked; renderFrame(); });
+      document.getElementById("chk-judgments").addEventListener("change", (e) => { opts.judgments = e.target.checked; renderFrame(); });
+      document.getElementById("chk-audio").addEventListener("change", (e) => { opts.audio = e.target.checked; syncAudioElement(false); });
+      document.getElementById("chk-hitsounds").addEventListener("change", (e) => { opts.hitsounds = e.target.checked; });
+      document.getElementById("rng-vol").addEventListener("input", (e) => {
+        opts.volume = Number(e.target.value) / 100;
+        audioEl.volume = opts.volume;
+      });
+
+      document.getElementById("load-another-btn").addEventListener("click", () => {
+        setPlaying(false);
+        loaderCard.classList.toggle("collapsed");
+      });
+
+      // Tabs
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.getAttribute("data-tab");
+          document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+          document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === "pane-" + target));
+          if (target === "timing") renderAnalytics();
+          if (target === "diag") renderDiagnostics();
+        });
+      });
+
+      // Keyboard shortcuts
+      document.addEventListener("keydown", (e) => {
+        if (!analysis) return;
+        const tag = e.target && e.target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); }
+        else if (e.key === "," || (e.key === "ArrowLeft" && !e.shiftKey)) { e.preventDefault(); stepBy(-1); }
+        else if (e.key === "." || (e.key === "ArrowRight" && !e.shiftKey)) { e.preventDefault(); stepBy(1); }
+        else if (e.key === "ArrowLeft" && e.shiftKey) { e.preventDefault(); seekTo(currentTimeMs - 100); }
+        else if (e.key === "ArrowRight" && e.shiftKey) { e.preventDefault(); seekTo(currentTimeMs + 100); }
+        else if (e.key === "[") { e.preventDefault(); jumpMiss(-1); }
+        else if (e.key === "]") { e.preventDefault(); jumpMiss(1); }
+        else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          const idx = SPEED_VALUES.indexOf(Number(document.getElementById("sel-speed").value));
+          if (idx >= 0 && idx < SPEED_VALUES.length - 1) setSpeed(SPEED_VALUES[idx + 1]);
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          const idx = SPEED_VALUES.indexOf(Number(document.getElementById("sel-speed").value));
+          if (idx > 0) setSpeed(SPEED_VALUES[idx - 1]);
+        } else if (e.key === "f" || e.key === "F") {
+          document.getElementById("btn-fullscreen").click();
+        }
+      });
+
+      window.addEventListener("resize", () => {
+        if (!analysis) return;
+        renderFrame();
+        renderAnalytics();
+        renderDiagnostics();
+      });
+
+      // Upload & Score URL bindings
+      async function handleOsr(file) {
+        setPlaying(false);
+        loaderCard.classList.remove("collapsed");
+        setStatus("Analyzing " + file.name + "…", "loading");
+        try {
+          const payload = await A.analyzeOsrFile(file);
+          setStatus("", "");
+          loadAnalysis(payload, {});
+        } catch (err) {
+          setStatus(err.message || "Failed to analyze replay.", "error");
+        }
+      }
+
+      A.bindOsrDrop(
+        document.getElementById("replay-dropzone"),
+        document.getElementById("replay-file-input"),
+        handleOsr
+      );
+
+      document.getElementById("replay-score-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const val = document.getElementById("replay-score-input").value.trim();
+        if (!val) return;
+        setPlaying(false);
+        setStatus("Downloading replay & beatmap from osu!…", "loading");
+        try {
+          const payload = await A.analyzeScoreUrl(val);
+          setStatus("", "");
+          loadAnalysis(payload, {});
+        } catch (err) {
+          setStatus(err.message || "Failed to analyze score.", "error");
+        }
+      });
+
+      // Boot: load ?id= or resume last session
+      const params = new URLSearchParams(location.search);
+      const qId = params.get("id");
+      const qT = params.get("t") != null ? Number(params.get("t")) : null;
+      const qSpeed = params.get("speed") != null ? Number(params.get("speed")) : null;
+      const qAutoplay = params.get("autoplay") === "1";
+      A.initAnalyzerNav(qId);
+
+      const initialId = qId || (A.loadLastSessionMeta() && A.loadLastSessionMeta().id);
+      if (initialId) {
+        setStatus("Loading analyzed replay…", "loading");
+        A.fetchSession(initialId)
+          .then((payload) => {
+            setStatus("", "");
+            loadAnalysis(payload, { startTimeMs: qT, speed: qSpeed, autoplay: qAutoplay });
+          })
+          .catch((err) => {
+            if (qId) setStatus(err.message || "Analysis session expired. Upload the .osr again.", "error");
+            else setStatus("", "");
+          });
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Miss Analyzer</title>
+  <meta name="description" content="Inspect every single miss and sliderbreak in an osu! replay with cursor trails, click markers, and verdicts.">
+  <meta name="theme-color" content="#2e3440">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script>(function(){try{var t=localStorage.getItem("osu_site_theme_v1");var ok=["nord-dark","nord-light","midnight","osu-pink","catppuccin-mocha","sakura-light","oled-pitch"];document.documentElement.dataset.theme=ok.indexOf(t)>=0?t:"nord-dark";}catch(_){document.documentElement.dataset.theme="nord-dark";}})();</script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(circle at 14% 8%, var(--bg-glow-1), transparent 36%),
+        radial-gradient(circle at 86% 84%, var(--bg-glow-2), transparent 36%);
+      background-attachment: fixed;
+      color: var(--text);
+      padding: 18px 18px 60px;
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .header-left { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    h1.page-title {
+      font-size: 1.42rem;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .nav-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+    .nav-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+      color: var(--text-dim);
+      font-size: 0.83rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--subtle-bg);
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .nav-btn:hover, .nav-btn.active {
+      color: var(--text);
+      border-color: var(--border-hover);
+      background: var(--accent-soft);
+    }
+
+    .loader-card { display: flex; flex-direction: column; gap: 12px; }
+    .loader-card.collapsed { display: none; }
+
+    .workspace { display: none; flex-direction: column; gap: 14px; }
+    .workspace.ready { display: flex; }
+
+    /* Aggregate Summary + Filters */
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+      gap: 10px;
+    }
+    .sum-card {
+      padding: 11px 13px;
+      border-radius: 13px;
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+    }
+    .sum-k {
+      font-size: 0.7rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+    }
+    .sum-v {
+      font-size: 1.25rem;
+      font-weight: 900;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      margin-top: 2px;
+    }
+
+    .toolbar-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .filter-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip-btn {
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--subtle-bg);
+      color: var(--text-dim);
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .chip-btn:hover { border-color: var(--border-hover); color: var(--text); }
+    .chip-btn.active {
+      background: var(--accent-soft-2);
+      border-color: var(--accent-border);
+      color: var(--text);
+    }
+
+    /* Inspector Layout */
+    .inspector-grid {
+      display: grid;
+      grid-template-columns: 310px minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+    @media (max-width: 920px) {
+      .inspector-grid { grid-template-columns: 1fr; }
+    }
+
+    .miss-list-panel {
+      display: flex;
+      flex-direction: column;
+      max-height: 700px;
+      overflow: hidden;
+      padding: 0;
+    }
+    .miss-list-head {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--divider);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.8rem;
+      font-weight: 800;
+      color: var(--text-dim);
+    }
+    .miss-list {
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      padding: 8px;
+      gap: 6px;
+    }
+    .miss-item {
+      width: 100%;
+      text-align: left;
+      padding: 10px 11px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--subtle-bg);
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transition: border-color 0.12s, background 0.12s;
+    }
+    .miss-item:hover {
+      border-color: var(--border-hover);
+      background: var(--hover-bg);
+    }
+    .miss-item.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .mi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .mi-num {
+      font-weight: 800;
+      font-size: 0.86rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .mi-sub {
+      font-size: 0.76rem;
+      color: var(--text-dim);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    /* Right Inspector Canvas Stage */
+    .stage-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .miss-canvas-wrap {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 10px;
+      border-radius: 14px;
+      background: var(--subtle-bg-2);
+      border: 1px solid var(--border);
+    }
+    #miss-canvas {
+      width: min(100%, 560px);
+      aspect-ratio: 1 / 1;
+      border-radius: 10px;
+      display: block;
+      cursor: zoom-in;
+      box-shadow: var(--shadow-card);
+    }
+    .controls-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--subtle-bg-2);
+      border: 1px solid var(--border);
+      font-size: 0.79rem;
+      color: var(--text-dim);
+    }
+    .ctrl-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .ctrl-item input[type="range"] { width: 88px; }
+    .ctrl-item input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
+
+    .detail-box {
+      padding: 13px 15px;
+      border-radius: 12px;
+      background: var(--subtle-bg);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .detail-text { display: flex; flex-direction: column; gap: 4px; }
+    .detail-title { font-size: 0.96rem; font-weight: 800; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .detail-desc { font-size: 0.83rem; color: var(--text-dim); }
+    .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    /* Grid Overview Mode */
+    .grid-overview {
+      display: none;
+      grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+      gap: 14px;
+    }
+    .grid-overview.active { display: grid; }
+    .inspector-grid.hidden { display: none; }
+
+    .grid-card {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 11px;
+      border-radius: 14px;
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-card);
+      transition: border-color 0.14s, transform 0.14s;
+    }
+    .grid-card:hover { border-color: var(--border-hover); transform: translateY(-1px); }
+    .grid-card canvas {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 9px;
+      display: block;
+      cursor: pointer;
+    }
+    .gc-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 0.82rem;
+      font-weight: 800;
+    }
+    .gc-meta {
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .fc-banner {
+      display: none;
+      padding: 36px 20px;
+      text-align: center;
+      border-radius: 16px;
+      background: var(--success-bg);
+      border: 1px solid var(--success-border);
+      color: var(--success-text);
+    }
+    .fc-banner.show { display: block; }
+    .legend-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 16px;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+    .leg-dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+  </style>
+  <link rel="stylesheet" href="/themes.css?v=3">
+</head>
+<body>
+  <div class="anl-wrap">
+    <header class="header">
+      <div class="header-left">
+        <h1 class="page-title">Miss Analyzer</h1>
+        <div class="anl-subnav">
+          <a class="anl-subtab" data-anl-link="/analyzer" href="/analyzer">Hub</a>
+          <a class="anl-subtab" data-anl-link="/analyzer/replay" href="/analyzer/replay">▶ Replay</a>
+          <a class="anl-subtab active" data-anl-link="/analyzer/miss" href="/analyzer/miss">🎯 Misses <span class="anl-pill-count" id="tab-miss-count" style="display:none;">0</span></a>
+        </div>
+      </div>
+      <nav class="nav-actions">
+        <a class="nav-btn" data-replays-link="/" href="/">Gallery</a>
+        <a class="nav-btn" data-replays-link="/render" href="/render">Render</a>
+        <a class="nav-btn active" href="/analyzer">Analyzer</a>
+        <a class="nav-btn" data-replays-link="/config" href="/config">Config</a>
+        <a class="nav-btn" data-replays-link="/stats" href="/stats">Stats</a>
+      </nav>
+    </header>
+
+    <!-- Loader -->
+    <section class="anl-panel loader-card" id="loader-card">
+      <div class="anl-dropzone" id="miss-dropzone">
+        <input type="file" id="miss-file-input" accept=".osr" hidden>
+        <div style="font-size:1rem;font-weight:800;margin-bottom:4px;">Drop a .osr replay file here or click to browse</div>
+        <div style="font-size:0.82rem;color:var(--text-muted);">Inspect every miss &amp; sliderbreak in the entire replay &mdash; no Discord limit.</div>
+      </div>
+      <form class="anl-input-row" id="miss-score-form">
+        <input type="text" id="miss-score-input" class="anl-input" placeholder="Or paste an osu! score URL (https://osu.ppy.sh/scores/...)" autocomplete="off">
+        <button type="submit" class="anl-btn primary" id="miss-score-btn">Analyze Score</button>
+      </form>
+      <div class="anl-status" id="loader-status"></div>
+    </section>
+
+    <!-- Workspace -->
+    <div class="workspace" id="workspace">
+      <div class="anl-meta-bar">
+        <div>
+          <div class="anl-meta-title" id="meta-title"></div>
+          <div class="anl-meta-sub" id="meta-sub"></div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:7px;align-items:center;">
+          <a class="anl-btn sm primary" id="open-replay-btn" href="/analyzer/replay">▶ Open in Replay Analyzer</a>
+          <button type="button" class="anl-btn sm" id="load-another-btn">Load Another .osr</button>
+        </div>
+      </div>
+
+      <!-- Aggregate Miss Stats -->
+      <section class="summary-grid" id="summary-grid"></section>
+
+      <!-- Zero-miss banner -->
+      <section class="fc-banner" id="fc-banner">
+        <div style="font-size:1.3rem;font-weight:900;margin-bottom:6px;">✅ Full Combo &mdash; Zero Misses or Sliderbreaks!</div>
+        <div style="font-size:0.88rem;margin-bottom:14px;">No misses or sliderbreaks were detected in this replay. You can still review the entire play frame by frame.</div>
+        <a class="anl-btn primary" id="fc-replay-link" href="/analyzer/replay">▶ Watch in Replay Analyzer</a>
+      </section>
+
+      <!-- Filters + View Mode -->
+      <div class="toolbar-row" id="toolbar-row">
+        <div class="filter-chips" id="filter-chips"></div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button type="button" class="anl-btn sm active" id="view-inspector-btn">Inspector</button>
+          <button type="button" class="anl-btn sm" id="view-grid-btn">Grid Overview (All)</button>
+        </div>
+      </div>
+
+      <!-- Inspector View -->
+      <div class="inspector-grid" id="inspector-grid">
+        <aside class="anl-panel miss-list-panel">
+          <div class="miss-list-head">
+            <span id="list-count-lbl">0 misses</span>
+            <span style="font-size:0.72rem;color:var(--text-muted);"><span class="anl-kbd">↑</span> <span class="anl-kbd">↓</span> navigate</span>
+          </div>
+          <div class="miss-list" id="miss-list"></div>
+        </aside>
+
+        <section class="anl-panel stage-panel">
+          <div class="miss-canvas-wrap">
+            <canvas id="miss-canvas"></canvas>
+          </div>
+
+          <div class="controls-strip">
+            <label class="ctrl-item"><span>Zoom</span><input type="range" class="anl-range" id="rng-zoom" min="50" max="300" step="10" value="100"><span id="val-zoom">1.0×</span></label>
+            <label class="ctrl-item"><span>Window</span><input type="range" class="anl-range" id="rng-win" min="250" max="1500" step="50" value="500"><span id="val-win">±500ms</span></label>
+            <label class="ctrl-item">
+              <span>Canvas</span>
+              <select class="anl-select" id="sel-canvas-theme">
+                <option value="dark" selected>Dark</option>
+                <option value="light">Light</option>
+                <option value="site">Site Theme</option>
+              </select>
+            </label>
+            <label class="ctrl-item"><input type="checkbox" id="chk-outline"> Outline</label>
+            <label class="ctrl-item"><input type="checkbox" id="chk-sliders" checked> Sliders</label>
+            <label class="ctrl-item"><input type="checkbox" id="chk-arrows" checked> Arrows</label>
+            <label class="ctrl-item"><input type="checkbox" id="chk-dist" checked> Dist Line</label>
+            <button type="button" class="anl-btn sm" id="btn-reset-view">Reset</button>
+          </div>
+
+          <div class="detail-box">
+            <div class="detail-text">
+              <div class="detail-title" id="detail-title"></div>
+              <div class="detail-desc" id="detail-desc"></div>
+            </div>
+            <div class="detail-actions">
+              <button type="button" class="anl-btn sm" id="btn-prev">◀ Prev</button>
+              <button type="button" class="anl-btn sm" id="btn-next">Next ▶</button>
+              <a class="anl-btn sm primary" id="btn-watch-replay" href="/analyzer/replay">▶ Watch in Replay Analyzer</a>
+              <button type="button" class="anl-btn sm" id="btn-dl-canvas">⬇ Download PNG</button>
+              <a class="anl-btn sm" id="btn-dl-classic" href="#" download>⬇ Classic 520px</a>
+            </div>
+          </div>
+
+          <div class="legend-row">
+            <span><i class="leg-dot" style="background:#38d6ff;"></i>300 window</span>
+            <span><i class="leg-dot" style="background:#4ade80;"></i>100 window</span>
+            <span><i class="leg-dot" style="background:#facc15;"></i>50 window</span>
+            <span><i class="leg-dot" style="background:#ef4444;border:1px solid #fff;"></i>Cursor at hit time</span>
+            <span><i class="leg-dot" style="background:transparent;border:2px solid #38d6ff;"></i>Click ring</span>
+          </div>
+        </section>
+      </div>
+
+      <!-- Grid Overview View (ALL filtered misses side-by-side) -->
+      <section class="grid-overview" id="grid-overview"></section>
+    </div>
+  </div>
+
+  <script src="/render-shared.js?v=7"></script>
+  <script src="/analyzer-shared.js?v=1"></script>
+  <script>
+    (function () {
+      const A = window.OsuAnalyzer;
+
+      let analysis = null;
+      let filteredIndices = [];
+      let activeFilter = "all";
+      let selectedPos = 0; // index into filteredIndices
+      let viewMode = "inspector"; // "inspector" | "grid"
+      let gridObserver = null;
+
+      const drawOpts = {
+        zoom: 1.0,
+        windowMs: 500,
+        themeMode: "dark",
+        outlineOnly: false,
+        showSliders: true,
+        showArrows: true,
+        showDistLine: true,
+      };
+
+      const loaderCard = document.getElementById("loader-card");
+      const loaderStatus = document.getElementById("loader-status");
+      const workspace = document.getElementById("workspace");
+      const missCanvas = document.getElementById("miss-canvas");
+      const inspectorGrid = document.getElementById("inspector-grid");
+      const gridOverview = document.getElementById("grid-overview");
+
+      function setStatus(msg, mode) {
+        if (!msg) {
+          loaderStatus.className = "anl-status";
+          loaderStatus.innerHTML = "";
+          return;
+        }
+        loaderStatus.className = "anl-status show" + (mode === "error" ? " error" : "");
+        loaderStatus.innerHTML = (mode === "loading" ? '<span class="anl-spinner"></span>' : "") + "<span>" + A.escapeHtml(msg) + "</span>";
+      }
+
+      function computeFiltered() {
+        if (!analysis) { filteredIndices = []; return; }
+        const out = [];
+        const misses = analysis.misses;
+        for (let i = 0; i < misses.length; i++) {
+          const m = misses[i];
+          if (activeFilter === "all") out.push(i);
+          else if (activeFilter === "misses" && !m.is_sliderbreak) out.push(i);
+          else if (activeFilter === "sliderbreak" && m.is_sliderbreak) out.push(i);
+          else if (m.verdict === activeFilter) out.push(i);
+        }
+        filteredIndices = out;
+        if (selectedPos >= filteredIndices.length) selectedPos = Math.max(0, filteredIndices.length - 1);
+      }
+
+      function renderSummary() {
+        const misses = analysis.misses;
+        const st = analysis.stats;
+        let distSum = 0, distCnt = 0;
+        let earlyCnt = 0, lateCnt = 0;
+        for (let i = 0; i < misses.length; i++) {
+          const m = misses[i];
+          if (m.closest_distance_off != null && m.closest_distance_off > 0.05) {
+            distSum += m.closest_distance_off;
+            distCnt++;
+          }
+          if (m.closest_click_ms != null) {
+            if (m.closest_click_ms < -3) earlyCnt++;
+            else if (m.closest_click_ms > 3) lateCnt++;
+          }
+        }
+        const avgDist = distCnt > 0 ? (distSum / distCnt).toFixed(1) + "px" : "—";
+        const bias = (earlyCnt + lateCnt) > 0
+          ? (earlyCnt > lateCnt ? Math.round((earlyCnt / (earlyCnt + lateCnt)) * 100) + "% Early" : Math.round((lateCnt / (earlyCnt + lateCnt)) * 100) + "% Late")
+          : "Balanced";
+
+        document.getElementById("summary-grid").innerHTML =
+          '<div class="sum-card"><div class="sum-k">Total Events</div><div class="sum-v">' + misses.length + '</div></div>' +
+          '<div class="sum-card"><div class="sum-k">Misses</div><div class="sum-v" style="color:#f87171;">' + st.count_miss + '</div></div>' +
+          '<div class="sum-card"><div class="sum-k">Sliderbreaks</div><div class="sum-v" style="color:#fb923c;">' + st.count_sliderbreak + '</div></div>' +
+          '<div class="sum-card"><div class="sum-k">Misaim</div><div class="sum-v">' + st.misaim_count + '</div></div>' +
+          '<div class="sum-card"><div class="sum-k">Misclick</div><div class="sum-v">' + st.misclick_count + '</div></div>' +
+          '<div class="sum-card"><div class="sum-k">Notelock</div><div class="sum-v">' + st.notelock_count + '</div></div>' +
+          '<div class="sum-card"><div class="sum-k">Avg Off-Center</div><div class="sum-v">' + avgDist + '</div></div>' +
+          '<div class="sum-card"><div class="sum-k">Timing Bias</div><div class="sum-v" style="font-size:1rem;">' + bias + '</div></div>';
+
+        // Filter chips
+        const totalMisses = misses.filter((m) => !m.is_sliderbreak).length;
+        const chips = [
+          { id: "all", lbl: "All (" + misses.length + ")" },
+          { id: "misses", lbl: "Misses (" + totalMisses + ")" },
+          { id: "sliderbreak", lbl: "Sliderbreaks (" + st.count_sliderbreak + ")" },
+          { id: "misaim", lbl: "Misaim (" + st.misaim_count + ")" },
+          { id: "misclick", lbl: "Misclick (" + st.misclick_count + ")" },
+          { id: "notelock", lbl: "Notelock (" + st.notelock_count + ")" },
+        ];
+        const chipBox = document.getElementById("filter-chips");
+        chipBox.innerHTML = "";
+        chips.forEach((c) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "chip-btn" + (activeFilter === c.id ? " active" : "");
+          btn.textContent = c.lbl;
+          btn.addEventListener("click", () => {
+            activeFilter = c.id;
+            selectedPos = 0;
+            renderSummary();
+            computeFiltered();
+            renderList();
+            renderInspector();
+            if (viewMode === "grid") renderGrid();
+          });
+          chipBox.appendChild(btn);
+        });
+      }
+
+      function renderList() {
+        const listEl = document.getElementById("miss-list");
+        listEl.innerHTML = "";
+        document.getElementById("list-count-lbl").textContent =
+          filteredIndices.length + " of " + analysis.misses.length + " events";
+
+        if (!filteredIndices.length) {
+          listEl.innerHTML = '<div style="padding:18px;text-align:center;font-size:0.82rem;color:var(--text-muted);">No misses match this filter.</div>';
+          return;
+        }
+
+        for (let p = 0; p < filteredIndices.length; p++) {
+          const idx = filteredIndices[p];
+          const m = analysis.misses[idx];
+          const vm = A.getVerdictMeta(m.verdict, m.is_sliderbreak);
+          const item = document.createElement("button");
+          item.type = "button";
+          item.className = "miss-item" + (p === selectedPos ? " active" : "");
+          const metaParts = [A.formatTimeMs(m.display_time_ms, true)];
+          if (m.closest_click_ms != null) {
+            metaParts.push((m.closest_click_ms >= 0 ? "+" : "") + Math.round(m.closest_click_ms) + "ms");
+          }
+          if (m.closest_distance_off != null && m.closest_distance_off > 0.05) {
+            metaParts.push(m.closest_distance_off.toFixed(1) + "px");
+          }
+          if (m.combo_before > 0) metaParts.push(m.combo_before + "x");
+          item.innerHTML =
+            '<div class="mi-top">' +
+            '<span class="mi-num">#' + (idx + 1) + "</span>" +
+            '<span class="anl-badge ' + vm.cls + '">' + vm.label + "</span>" +
+            "</div>" +
+            '<div class="mi-sub">' + metaParts.map((x) => "<span>" + A.escapeHtml(x) + "</span>").join(" · ") + "</div>";
+          item.addEventListener("click", () => selectPosition(p));
+          listEl.appendChild(item);
+        }
+      }
+
+      function selectPosition(pos) {
+        if (!filteredIndices.length) return;
+        selectedPos = Math.max(0, Math.min(filteredIndices.length - 1, pos));
+        const items = document.querySelectorAll("#miss-list .miss-item");
+        items.forEach((el, i) => {
+          const isCur = i === selectedPos;
+          el.classList.toggle("active", isCur);
+          if (isCur) el.scrollIntoView({ block: "nearest" });
+        });
+        renderInspector();
+      }
+
+      function renderInspector() {
+        if (!analysis || !filteredIndices.length) return;
+        const idx = filteredIndices[selectedPos];
+        const m = analysis.misses[idx];
+        const vm = A.getVerdictMeta(m.verdict, m.is_sliderbreak);
+
+        A.drawMissSnapshot(missCanvas, analysis, idx, drawOpts);
+        A.updateUrlParams({ id: analysis.session_id, miss: idx });
+
+        document.getElementById("detail-title").innerHTML =
+          "<span>" + (m.is_sliderbreak ? "Sliderbreak" : "Miss") + " #" + (idx + 1) + " / " + analysis.misses.length + "</span>" +
+          '<span class="anl-badge ' + vm.cls + '">' + vm.label + "</span>" +
+          '<span style="font-family:ui-monospace,monospace;font-size:0.84rem;color:var(--text-dim);">@ ' + A.formatTimeMs(m.display_time_ms, true) + "</span>";
+
+        const extras = [];
+        if (m.closest_click_ms != null) extras.push("Click " + (m.closest_click_ms >= 0 ? "+" : "") + Math.round(m.closest_click_ms) + "ms");
+        if (m.closest_distance_off != null && m.closest_distance_off > 0.05) extras.push(m.closest_distance_off.toFixed(1) + "px outside circle");
+        if (m.combo_before > 0) extras.push("Lost " + m.combo_before + "x combo");
+        extras.push("Object #" + (m.object_index + 1));
+        document.getElementById("detail-desc").textContent = m.detail + " · " + extras.join(" · ");
+
+        document.getElementById("btn-prev").disabled = selectedPos <= 0;
+        document.getElementById("btn-next").disabled = selectedPos >= filteredIndices.length - 1;
+
+        const replayJumpT = Math.max(0, Math.round(m.time - 500));
+        document.getElementById("btn-watch-replay").href =
+          "/analyzer/replay?id=" + encodeURIComponent(analysis.session_id) + "&t=" + replayJumpT + "&speed=0.25&autoplay=1";
+
+        const themeQ = drawOpts.themeMode === "light" ? "?theme=light" : "";
+        const classicLink = document.getElementById("btn-dl-classic");
+        classicLink.href = "/api/analyzer/miss-png/" + encodeURIComponent(analysis.session_id) + "/" + idx + themeQ;
+        classicLink.download = "miss_" + (idx + 1) + ".png";
+      }
+
+      function renderGrid() {
+        if (gridObserver) { gridObserver.disconnect(); gridObserver = null; }
+        gridOverview.innerHTML = "";
+        if (!analysis || !filteredIndices.length) {
+          gridOverview.innerHTML = '<div class="anl-panel" style="grid-column:1/-1;text-align:center;color:var(--text-muted);">No misses match this filter.</div>';
+          return;
+        }
+
+        const lazyDraw = (canvas, idx) => {
+          if (canvas.dataset.drawn === "1") return;
+          canvas.dataset.drawn = "1";
+          A.drawMissSnapshot(canvas, analysis, idx, Object.assign({}, drawOpts, { compact: true }));
+        };
+
+        if ("IntersectionObserver" in window) {
+          gridObserver = new IntersectionObserver((entries) => {
+            entries.forEach((en) => {
+              if (en.isIntersecting) {
+                const c = en.target;
+                lazyDraw(c, Number(c.dataset.missIdx));
+                gridObserver.unobserve(c);
+              }
+            });
+          }, { rootMargin: "220px" });
+        }
+
+        for (let p = 0; p < filteredIndices.length; p++) {
+          const idx = filteredIndices[p];
+          const m = analysis.misses[idx];
+          const vm = A.getVerdictMeta(m.verdict, m.is_sliderbreak);
+
+          const card = document.createElement("div");
+          card.className = "grid-card";
+
+          const head = document.createElement("div");
+          head.className = "gc-head";
+          head.innerHTML =
+            '<span style="font-family:ui-monospace,monospace;">#' + (idx + 1) + " · " + A.formatTimeMs(m.display_time_ms, true) + "</span>" +
+            '<span class="anl-badge ' + vm.cls + '">' + vm.label + "</span>";
+
+          const canvas = document.createElement("canvas");
+          canvas.dataset.missIdx = String(idx);
+          canvas.title = "Open #" + (idx + 1) + " in Inspector";
+          canvas.addEventListener("click", () => {
+            selectedPos = p;
+            setViewMode("inspector");
+          });
+
+          const meta = document.createElement("div");
+          meta.className = "gc-meta";
+          const info = [];
+          if (m.closest_click_ms != null) info.push((m.closest_click_ms >= 0 ? "+" : "") + Math.round(m.closest_click_ms) + "ms");
+          if (m.closest_distance_off != null && m.closest_distance_off > 0.05) info.push(m.closest_distance_off.toFixed(1) + "px");
+          if (!info.length) info.push(m.detail);
+          const replayJumpT = Math.max(0, Math.round(m.time - 500));
+          meta.innerHTML =
+            '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + A.escapeHtml(info.join(" · ")) + "</span>" +
+            '<a class="anl-btn sm" style="padding:3px 8px;font-size:0.72rem;" href="/analyzer/replay?id=' +
+            encodeURIComponent(analysis.session_id) + "&t=" + replayJumpT + '&speed=0.25&autoplay=1" title="Watch in Replay Analyzer">▶</a>';
+
+          card.appendChild(head);
+          card.appendChild(canvas);
+          card.appendChild(meta);
+          gridOverview.appendChild(card);
+
+          if (gridObserver) gridObserver.observe(canvas);
+          else lazyDraw(canvas, idx);
+        }
+      }
+
+      function setViewMode(mode) {
+        viewMode = mode;
+        const isGrid = mode === "grid";
+        document.getElementById("view-inspector-btn").classList.toggle("active", !isGrid);
+        document.getElementById("view-grid-btn").classList.toggle("active", isGrid);
+        inspectorGrid.classList.toggle("hidden", isGrid);
+        gridOverview.classList.toggle("active", isGrid);
+        if (isGrid) renderGrid();
+        else {
+          renderList();
+          renderInspector();
+        }
+      }
+
+      function loadAnalysis(payload, initMissIdx) {
+        analysis = A.prepareAnalysis(payload);
+        A.initAnalyzerNav(analysis.session_id);
+        A.updateUrlParams({ id: analysis.session_id });
+
+        loaderCard.classList.add("collapsed");
+        workspace.classList.add("ready");
+
+        const r = analysis.replay;
+        const b = analysis.beatmap;
+        const modsTxt = r.mods === "NM" ? "NM" : "+" + r.mods;
+        const missCount = analysis.misses.length;
+
+        const badge = document.getElementById("tab-miss-count");
+        badge.textContent = String(missCount);
+        badge.style.display = "inline-block";
+
+        document.getElementById("meta-title").textContent = b.full_title;
+        document.getElementById("meta-sub").innerHTML =
+          "<span><strong>" + A.escapeHtml(r.player) + "</strong></span>" +
+          "<span>· " + A.escapeHtml(modsTxt) + "</span>" +
+          "<span>· <strong>" + A.escapeHtml(r.grade) + "</strong> (" + r.accuracy.toFixed(2) + "%)</span>" +
+          "<span>· UR " + analysis.stats.ur.toFixed(2) + " (cvUR " + analysis.stats.cv_ur.toFixed(2) + ")</span>" +
+          "<span>· CS " + b.cs.toFixed(1) + " / AR " + b.ar.toFixed(1) + " / OD " + b.od.toFixed(1) + "</span>";
+
+        const replayHref = "/analyzer/replay?id=" + encodeURIComponent(analysis.session_id);
+        document.getElementById("open-replay-btn").href = replayHref;
+        document.getElementById("fc-replay-link").href = replayHref;
+        document.getElementById("view-grid-btn").textContent = "Grid Overview (All " + missCount + ")";
+
+        activeFilter = "all";
+        renderSummary();
+        computeFiltered();
+
+        const hasMisses = missCount > 0;
+        document.getElementById("fc-banner").classList.toggle("show", !hasMisses);
+        document.getElementById("toolbar-row").style.display = hasMisses ? "flex" : "none";
+        inspectorGrid.classList.toggle("hidden", !hasMisses || viewMode === "grid");
+        gridOverview.classList.toggle("active", hasMisses && viewMode === "grid");
+
+        if (hasMisses) {
+          selectedPos = (initMissIdx != null && initMissIdx >= 0 && initMissIdx < filteredIndices.length) ? initMissIdx : 0;
+          renderList();
+          renderInspector();
+          if (viewMode === "grid") renderGrid();
+        }
+      }
+
+      // Controls bindings
+      document.getElementById("view-inspector-btn").addEventListener("click", () => setViewMode("inspector"));
+      document.getElementById("view-grid-btn").addEventListener("click", () => setViewMode("grid"));
+      document.getElementById("btn-prev").addEventListener("click", () => selectPosition(selectedPos - 1));
+      document.getElementById("btn-next").addEventListener("click", () => selectPosition(selectedPos + 1));
+      document.getElementById("btn-dl-canvas").addEventListener("click", () => {
+        if (!analysis || !filteredIndices.length) return;
+        const idx = filteredIndices[selectedPos];
+        A.exportCanvasPng(missCanvas, "miss_" + (idx + 1) + "_" + analysis.session_id.slice(0, 6) + ".png");
+      });
+
+      function redrawCurrent() {
+        if (!analysis) return;
+        if (viewMode === "inspector") renderInspector();
+        else renderGrid();
+      }
+
+      document.getElementById("rng-zoom").addEventListener("input", (e) => {
+        drawOpts.zoom = Number(e.target.value) / 100;
+        document.getElementById("val-zoom").textContent = drawOpts.zoom.toFixed(1) + "×";
+        redrawCurrent();
+      });
+      missCanvas.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 15 : -15;
+        const rng = document.getElementById("rng-zoom");
+        const next = Math.max(50, Math.min(300, Number(rng.value) + delta));
+        rng.value = String(next);
+        drawOpts.zoom = next / 100;
+        document.getElementById("val-zoom").textContent = drawOpts.zoom.toFixed(1) + "×";
+        renderInspector();
+      }, { passive: false });
+
+      document.getElementById("rng-win").addEventListener("input", (e) => {
+        drawOpts.windowMs = Number(e.target.value);
+        document.getElementById("val-win").textContent = "±" + drawOpts.windowMs + "ms";
+        redrawCurrent();
+      });
+      document.getElementById("sel-canvas-theme").addEventListener("change", (e) => {
+        drawOpts.themeMode = e.target.value;
+        redrawCurrent();
+      });
+      document.getElementById("chk-outline").addEventListener("change", (e) => { drawOpts.outlineOnly = e.target.checked; redrawCurrent(); });
+      document.getElementById("chk-sliders").addEventListener("change", (e) => { drawOpts.showSliders = e.target.checked; redrawCurrent(); });
+      document.getElementById("chk-arrows").addEventListener("change", (e) => { drawOpts.showArrows = e.target.checked; redrawCurrent(); });
+      document.getElementById("chk-dist").addEventListener("change", (e) => { drawOpts.showDistLine = e.target.checked; redrawCurrent(); });
+      document.getElementById("btn-reset-view").addEventListener("click", () => {
+        drawOpts.zoom = 1.0;
+        drawOpts.windowMs = 500;
+        drawOpts.outlineOnly = false;
+        drawOpts.showSliders = true;
+        drawOpts.showArrows = true;
+        drawOpts.showDistLine = true;
+        document.getElementById("rng-zoom").value = "100";
+        document.getElementById("val-zoom").textContent = "1.0×";
+        document.getElementById("rng-win").value = "500";
+        document.getElementById("val-win").textContent = "±500ms";
+        document.getElementById("chk-outline").checked = false;
+        document.getElementById("chk-sliders").checked = true;
+        document.getElementById("chk-arrows").checked = true;
+        document.getElementById("chk-dist").checked = true;
+        redrawCurrent();
+      });
+
+      document.getElementById("load-another-btn").addEventListener("click", () => {
+        loaderCard.classList.toggle("collapsed");
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (!analysis || !filteredIndices.length || viewMode !== "inspector") return;
+        const tag = e.target && e.target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); selectPosition(selectedPos + 1); }
+        else if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); selectPosition(selectedPos - 1); }
+      });
+
+      window.addEventListener("osu-theme-change", () => {
+        if (drawOpts.themeMode === "site") redrawCurrent();
+      });
+      window.addEventListener("resize", () => {
+        if (analysis && viewMode === "inspector") renderInspector();
+      });
+
+      // Upload & Score URL bindings
+      async function handleOsr(file) {
+        loaderCard.classList.remove("collapsed");
+        setStatus("Analyzing " + file.name + "…", "loading");
+        try {
+          const payload = await A.analyzeOsrFile(file);
+          setStatus("", "");
+          loadAnalysis(payload, 0);
+        } catch (err) {
+          setStatus(err.message || "Failed to analyze replay.", "error");
+        }
+      }
+
+      A.bindOsrDrop(
+        document.getElementById("miss-dropzone"),
+        document.getElementById("miss-file-input"),
+        handleOsr
+      );
+
+      document.getElementById("miss-score-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const val = document.getElementById("miss-score-input").value.trim();
+        if (!val) return;
+        setStatus("Downloading replay & beatmap from osu!…", "loading");
+        try {
+          const payload = await A.analyzeScoreUrl(val);
+          setStatus("", "");
+          loadAnalysis(payload, 0);
+        } catch (err) {
+          setStatus(err.message || "Failed to analyze score.", "error");
+        }
+      });
+
+      // Boot: load ?id= or resume last session
+      const params = new URLSearchParams(location.search);
+      const qId = params.get("id");
+      const qMiss = params.get("miss") != null ? Number(params.get("miss")) : 0;
+      A.initAnalyzerNav(qId);
+
+      const initialId = qId || (A.loadLastSessionMeta() && A.loadLastSessionMeta().id);
+      if (initialId) {
+        setStatus("Loading miss analysis…", "loading");
+        A.fetchSession(initialId)
+          .then((payload) => {
+            setStatus("", "");
+            loadAnalysis(payload, qMiss);
+          })
+          .catch((err) => {
+            if (qId) setStatus(err.message || "Analysis session expired. Upload the .osr again.", "error");
+            else setStatus("", "");
+          });
+      }
+    })();
+  </script>
+</body>
+</html>

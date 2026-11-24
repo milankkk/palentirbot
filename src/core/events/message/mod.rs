@@ -45,6 +45,11 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
     let content = match msg.content.strip_prefix(prefix.as_ref()) {
         Some(rest) => rest.trim_start(),
         None => {
+            if crate::commands::danser::miss::maybe_handle_passive_osr_upload(Arc::clone(&ctx), &msg)
+                .await
+            {
+                return;
+            }
             let trimmed = msg.content.trim();
             if is_reply_to_bot
                 && (!trimmed.is_empty() || !msg.attachments.is_empty())
@@ -207,6 +212,11 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                 .await;
         }
 
+        // ── miss analyzer ─────────────────────────────────────────────────────
+        "miss" | "ma" => {
+            crate::commands::danser::miss::handle_prefix_miss(ctx, &msg, args_str).await;
+        }
+
         // ── queue ─────────────────────────────────────────────────────────────
         "queue" => {
             use crate::util::builder::MessageBuilder;
@@ -235,6 +245,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                  `{p}rrn [user]` — Analyze and immediately render the most recent osu!standard play\n\
                  `{p}link <user>` — Link your osu! profile for `{p}rr`, `{p}rtop`, and `{p}rrn`\n\
                  `{p}ss <time>` — Snap a PNG screenshot from an `.osr`, score URL, or replied score embed (`{p}screenshot`)\n\
+                 `{p}miss` — Analyze misses & sliderbreaks from an `.osr`, score URL, username, or replied play (`{p}ma`)\n\
                  `{p}queue` — Show the render queue\n\
                  `{p}skinlist` — List available skins\n\
                  `{p}invite` — Bot invite link\n\

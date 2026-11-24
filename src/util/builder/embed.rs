@@ -1,6 +1,6 @@
 use time::OffsetDateTime;
 use twilight_model::{
-    channel::message::embed::{Embed, EmbedAuthor, EmbedField, EmbedFooter},
+    channel::message::embed::{Embed, EmbedAuthor, EmbedField, EmbedFooter, EmbedImage},
     util::Timestamp,
 };
 
@@ -69,6 +69,17 @@ impl EmbedBuilder {
             text: text.into(),
             icon_url: None,
             proxy_icon_url: None,
+        });
+
+        self
+    }
+
+    pub fn image(mut self, url: impl Into<String>) -> Self {
+        self.0.image = Some(EmbedImage {
+            height: None,
+            proxy_url: None,
+            url: url.into(),
+            width: None,
         });
 
         self

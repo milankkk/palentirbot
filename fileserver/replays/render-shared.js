@@ -436,7 +436,12 @@
   }
 
   function initGlobalDropRedirect() {
-    if (location.pathname === "/render" || location.pathname === "/render/") return;
+    if (
+      location.pathname === "/render" ||
+      location.pathname === "/render/" ||
+      location.pathname === "/analyzer" ||
+      location.pathname.startsWith("/analyzer/")
+    ) return;
 
     const overlay = document.createElement("div");
     overlay.id = "global-osr-drop-overlay";
@@ -511,6 +516,9 @@
 
   function buildOsuLoginUrl(returnTo) {
     const target = returnTo || (location.pathname + location.search);
+    if (location.hostname === "insertdomainname.be") {
+      return "https://replays.insertdomainname.be/api/auth/osu/login?return_to=" + encodeURIComponent(target);
+    }
     return "/api/auth/osu/login?return_to=" + encodeURIComponent(target);
   }
 

@@ -123,8 +123,67 @@
 		}
 	}
 
-	# 5e. Web render & osu! OAuth backend API (proxied to palentirbot)
-	@web_render_api path /api/web-render/* /api/auth/*
+	# 5d3. Shared Analyzer JS (/analyzer-shared.js)
+	@analyzer_shared_js {
+		path /analyzer-shared.js
+		method GET HEAD
+	}
+	handle @analyzer_shared_js {
+		header Content-Type "application/javascript; charset=utf-8"
+		header Cache-Control "public, max-age=0, must-revalidate"
+		header CDN-Cache-Control "no-store"
+		header Cloudflare-CDN-Cache-Control "no-store"
+		encode zstd gzip
+		file_server {
+			root /etc/caddy/replays
+		}
+	}
+
+	# 5d4. Analyzer Hub, Replay Analyzer & Miss Analyzer
+	@replays_analyzer_hub {
+		path /analyzer /analyzer/
+		method GET HEAD
+	}
+	handle @replays_analyzer_hub {
+		header Cache-Control "no-cache"
+		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://a.ppy.sh https://osu.ppy.sh; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+		encode zstd gzip
+		rewrite * /analyzer.html
+		file_server {
+			root /etc/caddy/replays
+		}
+	}
+
+	@replays_analyzer_replay {
+		path /analyzer/replay /analyzer/replay/
+		method GET HEAD
+	}
+	handle @replays_analyzer_replay {
+		header Cache-Control "no-cache"
+		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://a.ppy.sh https://osu.ppy.sh; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+		encode zstd gzip
+		rewrite * /analyzer-replay.html
+		file_server {
+			root /etc/caddy/replays
+		}
+	}
+
+	@replays_analyzer_miss {
+		path /analyzer/miss /analyzer/miss/
+		method GET HEAD
+	}
+	handle @replays_analyzer_miss {
+		header Cache-Control "no-cache"
+		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://a.ppy.sh https://osu.ppy.sh; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+		encode zstd gzip
+		rewrite * /analyzer-miss.html
+		file_server {
+			root /etc/caddy/replays
+		}
+	}
+
+	# 5e. Web render, Analyzer & osu! OAuth backend API (proxied to palentirbot)
+	@web_render_api path /api/web-render/* /api/auth/* /api/analyzer/*
 	handle @web_render_api {
 		header Cache-Control "private, no-store, no-cache, must-revalidate"
 		header CDN-Cache-Control "no-store"
