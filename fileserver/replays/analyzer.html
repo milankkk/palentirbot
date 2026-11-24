@@ -74,8 +74,10 @@
     .hub-stage {
       flex: 1;
       display: flex;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
+      gap: 16px;
       padding: 36px 0;
     }
     .square-grid {
@@ -112,6 +114,18 @@
       border-color: var(--border-hover);
       background: var(--hover-bg);
     }
+    .square-card.dragover {
+      border: 2px dashed var(--accent);
+      background: var(--accent-soft);
+    }
+    .square-card.miss.dragover {
+      border-color: var(--rose);
+      background: var(--danger-bg);
+    }
+    .square-card.busy {
+      opacity: 0.65;
+      pointer-events: none;
+    }
     .square-icon {
       width: 60px;
       height: 60px;
@@ -136,6 +150,10 @@
       font-size: 0.84rem;
       color: var(--text-muted);
     }
+    .hub-status {
+      width: 100%;
+      max-width: 820px;
+    }
   </style>
   <link rel="stylesheet" href="/themes.css?v=4">
 </head>
@@ -154,17 +172,17 @@
 
     <main class="hub-stage">
       <div class="square-grid">
-        <a class="square-card replay" href="/analyzer/replay">
+        <a class="square-card replay" id="card-replay" data-dest="replay" href="/analyzer/replay">
           <div class="square-icon" aria-hidden="true">
             <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polygon points="6 4 20 12 6 20 6 4"></polygon>
             </svg>
           </div>
           <div class="square-title">Replay Analyzer</div>
-          <div class="square-sub">Frame-by-frame player</div>
+          <div class="square-sub" data-default="Frame-by-frame player">Frame-by-frame player</div>
         </a>
 
-        <a class="square-card miss" href="/analyzer/miss">
+        <a class="square-card miss" id="card-miss" data-dest="miss" href="/analyzer/miss">
           <div class="square-icon" aria-hidden="true">
             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="9"></circle>
@@ -176,9 +194,10 @@
             </svg>
           </div>
           <div class="square-title">Miss Analyzer</div>
-          <div class="square-sub">All misses &amp; sliderbreaks</div>
+          <div class="square-sub" data-default="All misses &amp; sliderbreaks">All misses &amp; sliderbreaks</div>
         </a>
       </div>
+      <div class="anl-status hub-status" id="hub-status"></div>
     </main>
   </div>
 
@@ -186,7 +205,111 @@
   <script src="/analyzer-shared.js?v=2"></script>
   <script>
     (function () {
-      window.OsuAnalyzer.initAnalyzerNav(null);
+      const A = window.OsuAnalyzer;
+      A.initAnalyzerNav(null);
+
+      const statusEl = document.getElementById("hub-status");
+      const cards = [
+        document.getElementById("card-replay"),
+        document.getElementById("card-miss"),
+      ];
+      let busy = false;
+
+      function setStatus(msg, mode) {
+        if (!msg) {
+          statusEl.className = "anl-status hub-status";
+          statusEl.innerHTML = "";
+          return;
+        }
+        statusEl.className = "anl-status hub-status show" + (mode === "error" ? " error" : "");
+        statusEl.innerHTML = (mode === "loading" ? '<span class="anl-spinner"></span>' : "") + "<span>" + A.escapeHtml(msg) + "</span>";
+      }
+
+      function hasFiles(e) {
+        const dt = e.dataTransfer;
+        return Boolean(dt && dt.types && Array.from(dt.types).includes("Files"));
+      }
+
+      function pickOsr(fileList) {
+        if (!fileList || !fileList.length) return null;
+        for (let i = 0; i < fileList.length; i++) {
+          if (/\.osr$/i.test(fileList[i].name)) return fileList[i];
+        }
+        return null;
+      }
+
+      async function handleDropOnCard(card, file) {
+        if (busy) return;
+        const dest = card.getAttribute("data-dest") || "replay";
+        busy = true;
+        cards.forEach((c) => c.classList.add("busy"));
+        setStatus("Analyzing " + file.name + "…", "loading");
+        try {
+          const payload = await A.analyzeOsrFile(file);
+          location.href = "/analyzer/" + dest + "?id=" + encodeURIComponent(payload.session_id);
+        } catch (err) {
+          busy = false;
+          cards.forEach((c) => c.classList.remove("busy"));
+          setStatus(err.message || "Failed to analyze replay.", "error");
+        }
+      }
+
+      cards.forEach((card) => {
+        let depth = 0;
+        const sub = card.querySelector(".square-sub");
+        const defText = sub ? sub.getAttribute("data-default") : "";
+
+        card.addEventListener("dragenter", (e) => {
+          if (busy || !hasFiles(e)) return;
+          e.preventDefault();
+          depth++;
+          card.classList.add("dragover");
+          if (sub) sub.textContent = "Drop .osr file";
+        });
+
+        card.addEventListener("dragover", (e) => {
+          if (busy || !hasFiles(e)) return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+        });
+
+        card.addEventListener("dragleave", () => {
+          if (depth <= 0) return;
+          depth--;
+          if (depth <= 0) {
+            depth = 0;
+            card.classList.remove("dragover");
+            if (sub) sub.textContent = defText;
+          }
+        });
+
+        card.addEventListener("drop", (e) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          depth = 0;
+          card.classList.remove("dragover");
+          if (sub) sub.textContent = defText;
+          if (busy) return;
+          const file = pickOsr(e.dataTransfer && e.dataTransfer.files);
+          if (!file) {
+            setStatus("Drop a .osr replay file.", "error");
+            return;
+          }
+          handleDropOnCard(card, file);
+        });
+      });
+
+      // Prevent browser from opening the file if dropped outside the 2 squares
+      window.addEventListener("dragover", (e) => {
+        if (hasFiles(e)) e.preventDefault();
+      });
+      window.addEventListener("drop", (e) => {
+        if (!hasFiles(e)) return;
+        if (cards.some((c) => c.contains(e.target))) return;
+        e.preventDefault();
+        setStatus("Drop the .osr file onto Replay Analyzer or Miss Analyzer.", "error");
+      });
     })();
   </script>
 </body>
