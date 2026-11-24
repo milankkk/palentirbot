@@ -11,7 +11,7 @@
     {
       id: "nord-dark",
       name: "Nord Dark",
-      tagline: "Arctic dark default",
+      tagline: "Default dark",
       mode: "dark",
       requiresLogin: false,
       themeColor: "#2e3440",
@@ -20,7 +20,7 @@
     {
       id: "nord-light",
       name: "Nord Light",
-      tagline: "Snow Storm daylight",
+      tagline: "Default light",
       mode: "light",
       requiresLogin: false,
       themeColor: "#eceff4",
@@ -28,8 +28,8 @@
     },
     {
       id: "midnight",
-      name: "Classic Midnight",
-      tagline: "Original obsidian & cyan",
+      name: "Midnight",
+      tagline: "Dark cyan",
       mode: "dark",
       requiresLogin: true,
       themeColor: "#0a0e17",
@@ -37,8 +37,8 @@
     },
     {
       id: "osu-pink",
-      name: "osu! Lazer",
-      tagline: "Signature neon pink & plum",
+      name: "Lazer Pink",
+      tagline: "Pink & plum",
       mode: "dark",
       requiresLogin: true,
       themeColor: "#150e19",
@@ -46,8 +46,8 @@
     },
     {
       id: "catppuccin-mocha",
-      name: "Catppuccin Mocha",
-      tagline: "Cozy pastel dark",
+      name: "Catppuccin",
+      tagline: "Pastel dark",
       mode: "dark",
       requiresLogin: true,
       themeColor: "#1e1e2e",
@@ -55,8 +55,8 @@
     },
     {
       id: "sakura-light",
-      name: "Sakura Blossom",
-      tagline: "Cherry-blossom daylight",
+      name: "Sakura",
+      tagline: "Light pink",
       mode: "light",
       requiresLogin: true,
       themeColor: "#fdf3f7",
@@ -64,8 +64,8 @@
     },
     {
       id: "oled-pitch",
-      name: "OLED Pitch",
-      tagline: "Pure black AMOLED neon",
+      name: "OLED",
+      tagline: "Pure black",
       mode: "dark",
       requiresLogin: true,
       themeColor: "#000000",
@@ -456,8 +456,7 @@
       "background:var(--panel-bg-strong, rgba(59,66,82,0.96));border:2px dashed var(--accent, #88c0d0);" +
       "box-shadow:var(--shadow-menu, 0 24px 64px rgba(0,0,0,0.65));color:var(--text, #eceff4);font-family:'Segoe UI',system-ui,sans-serif;";
     box.innerHTML =
-      '<div style="font-size:1.3rem;font-weight:800;margin-bottom:8px;background:linear-gradient(135deg,var(--accent,#88c0d0),var(--accent-2,#81a1c1));-webkit-background-clip:text;background-clip:text;color:transparent;">Drop .osr Replay to Render</div>' +
-      '<div style="font-size:0.88rem;color:var(--text-dim,#d8dee9);line-height:1.5;">Release anywhere to open <strong>/render</strong> with your replay loaded.</div>';
+      '<div style="font-size:1.15rem;font-weight:800;color:var(--text,#eceff4);">Drop .osr to Render</div>';
     overlay.appendChild(box);
     document.body.appendChild(overlay);
 
@@ -671,7 +670,7 @@
       const cta = document.createElement("a");
       cta.className = "osu-theme-unlock-cta";
       cta.href = buildOsuLoginUrl();
-      cta.textContent = "Log in with osu! to unlock all 7 themes →";
+      cta.textContent = "Log in with osu! for all themes";
       menu.appendChild(cta);
     }
 

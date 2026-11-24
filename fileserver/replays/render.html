@@ -488,16 +488,15 @@
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=3">
+  <link rel="stylesheet" href="/themes.css?v=4">
 </head>
 <body>
   <div class="wrap">
     <header class="header">
       <div class="title-area">
-        <h1 class="page-title">Render Replay</h1>
+        <h1 class="page-title">Render</h1>
         <div class="sub-status">
-          <span id="queue-indicator"><span class="dot" id="queue-dot"></span>Checking queue…</span>
-          <span>Shared queue with Discord</span>
+          <span id="queue-indicator"><span class="dot" id="queue-dot"></span>Queue…</span>
           <span id="hdr-quality-pill">720p60 &middot; 900p60 / 1080p60 with osu! login</span>
         </div>
       </div>
@@ -516,24 +515,21 @@
     <section class="stage active" id="stage-upload">
       <div class="dropzone" id="dropzone" role="button" tabindex="0">
         <div class="drop-icon">
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
         </div>
-        <h2>Drop your .osr replay file here</h2>
-        <p>Upload a .osr replay to customize settings and render it in the browser.</p>
-        <button class="btn btn-primary" id="choose-btn" type="button">Choose .osr File</button>
+        <h2>Drop .osr file</h2>
+        <button class="btn btn-primary" id="choose-btn" type="button">Choose .osr</button>
         <input id="file-input" type="file" accept=".osr" hidden>
         <div class="drop-note">
-          <span>osu!standard .osr</span>
+          <span>osu!standard</span>
           <span>&middot;</span>
-          <span>Up to 5 MB</span>
-          <span>&middot;</span>
-          <span>Drop anywhere on the site</span>
+          <span>Max 5 MB</span>
         </div>
       </div>
 
       <div class="pref-banner" id="pref-banner">
-        <span id="pref-summary">Using default settings.</span>
-        <a href="/config">Edit default config &rarr;</a>
+        <span id="pref-summary">Default settings</span>
+        <a href="/config">Config &rarr;</a>
       </div>
     </section>
 
@@ -562,37 +558,35 @@
         </div>
 
         <div class="section-tabs" role="tablist">
-          <button class="tab-btn active" data-tab="render" type="button">Render Options</button>
-          <button class="tab-btn" data-tab="visuals" type="button">Skin &amp; Visuals</button>
-          <button class="tab-btn" data-tab="hud" type="button">HUD &amp; Overlays</button>
-          <button class="tab-btn" data-tab="audio" type="button">Audio &amp; Playback</button>
+          <button class="tab-btn active" data-tab="render" type="button">Options</button>
+          <button class="tab-btn" data-tab="visuals" type="button">Visuals</button>
+          <button class="tab-btn" data-tab="hud" type="button">HUD</button>
+          <button class="tab-btn" data-tab="audio" type="button">Audio</button>
         </div>
 
         <!-- Tab 1: Per-render overrides (Discord /render options) -->
         <div class="tab-pane active" data-pane="render">
           <div class="field-grid">
             <div class="field">
-              <label for="opt-start">Start Time</label>
-              <input class="input" id="opt-start" type="text" placeholder="0 or MM:SS (e.g. 1:20)">
-              <span class="hint">Leave blank to render from start</span>
+              <label for="opt-start">Start</label>
+              <input class="input" id="opt-start" type="text" placeholder="0:00">
             </div>
             <div class="field">
-              <label for="opt-end">End Time</label>
-              <input class="input" id="opt-end" type="text" placeholder="0 or MM:SS (e.g. 2:45)">
-              <span class="hint">Leave blank to render to end</span>
+              <label for="opt-end">End</label>
+              <input class="input" id="opt-end" type="text" placeholder="End">
             </div>
             <div class="field">
-              <label for="opt-pitch">Music Pitch (0.5 &ndash; 5.0)</label>
-              <input class="input" id="opt-pitch" type="number" step="0.05" min="0.5" max="5" placeholder="Default (Nightcore is 1.5)">
+              <label for="opt-pitch">Pitch (0.5&ndash;5.0)</label>
+              <input class="input" id="opt-pitch" type="number" step="0.05" min="0.5" max="5" placeholder="Default">
             </div>
             <div class="field">
-              <label for="opt-offset">Local Audio Offset (ms)</label>
-              <input class="input" id="opt-offset" type="number" step="5" min="-5000" max="5000" placeholder="0 (-5000 to 5000)">
+              <label for="opt-offset">Audio Offset (ms)</label>
+              <input class="input" id="opt-offset" type="number" step="5" min="-5000" max="5000" placeholder="0">
             </div>
           </div>
           <div class="toggle-grid">
             <label class="toggle-item"><span>Skip Intro</span><input id="opt-skip-intro" type="checkbox"></label>
-            <label class="toggle-item"><span>Force Re-render (bypass cache)</span><input id="opt-force" type="checkbox"></label>
+            <label class="toggle-item"><span>Force Re-render</span><input id="opt-force" type="checkbox"></label>
           </div>
         </div>
 
@@ -604,14 +598,14 @@
               <select class="select" id="set-skin"></select>
             </div>
             <div class="field">
-              <label for="set-resolution">Render Quality <span class="val" id="val-res-badge" style="color:var(--text-muted);font-family:inherit;font-size:0.72rem;">720p60</span></label>
+              <label for="set-resolution">Quality <span class="val" id="val-res-badge" style="color:var(--text-muted);font-family:inherit;font-size:0.72rem;">720p60</span></label>
               <select class="select" id="set-resolution" disabled aria-disabled="true">
-                <option value="1080p" id="opt-res-1080p" disabled>Full HD (1080p 60fps — Log in with osu!)</option>
-                <option value="900p" id="opt-res-900p" disabled>High Quality (900p 60fps — Log in with osu!)</option>
-                <option value="720p" selected>Standard (720p 60fps — 1280&times;720)</option>
+                <option value="1080p" id="opt-res-1080p" disabled>1080p60 (osu! login)</option>
+                <option value="900p" id="opt-res-900p" disabled>900p60 (osu! login)</option>
+                <option value="720p" selected>720p60</option>
               </select>
-              <span class="hint" id="hint-res">Log in with osu! to unlock 900p60 &amp; 1080p60.</span>
-              <div class="res-warn" id="warn-res-1080p" role="note">&#9888; 1080p60 takes noticeably longer to render than 900p60 or 720p60.</div>
+              <span class="hint" id="hint-res">Log in with osu! for 900p60 &amp; 1080p60.</span>
+              <div class="res-warn" id="warn-res-1080p" role="note">1080p60 takes longer to render.</div>
             </div>
             <div class="field">
               <label for="set-dim">Background Dim <span class="val" id="val-dim">75%</span></label>
@@ -738,10 +732,10 @@
           Redirecting to watch page in <strong id="redirect-secs">3</strong>s…
         </div>
         <div class="btn-row">
-          <a class="btn btn-primary" id="watch-now-btn" href="/">Watch Replay Now &rarr;</a>
+          <a class="btn btn-primary" id="watch-now-btn" href="/">Watch &rarr;</a>
           <a class="btn" id="download-done-btn" href="/" download style="display:none;">Download MP4</a>
-          <button class="btn" id="stay-btn" type="button">Stay Here</button>
-          <button class="btn" id="render-another-btn" type="button">Render Another</button>
+          <button class="btn" id="stay-btn" type="button">Stay</button>
+          <button class="btn" id="render-another-btn" type="button">New Render</button>
         </div>
       </div>
     </section>
@@ -749,7 +743,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="/render-shared.js?v=7"></script>
+  <script src="/render-shared.js?v=8"></script>
   <script>
     (function () {
       const Shared = window.OsuRenderShared;

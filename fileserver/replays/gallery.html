@@ -475,7 +475,7 @@
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=3">
+  <link rel="stylesheet" href="/themes.css?v=4">
 </head>
 <body>
   <div class="wrap">
@@ -498,7 +498,7 @@
       <div class="controls-top">
         <div class="search-wrap">
           <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input class="search-input" id="search" type="search" placeholder="Search player, map, difficulty, mod, grade..." autocomplete="off">
+          <input class="search-input" id="search" type="search" placeholder="Search player, map, mod…" autocomplete="off">
           <button class="search-clear" id="search-clear" type="button" title="Clear search">&times;</button>
           <span class="kbd-hint">/</span>
         </div>
@@ -533,15 +533,15 @@
     </section>
 
     <div class="status-bar">
-      <span id="result-count">Loading replays…</span>
-      <button class="reset-btn" id="reset-btn" type="button">&times; Reset Filters</button>
+      <span id="result-count">Loading…</span>
+      <button class="reset-btn" id="reset-btn" type="button">&times; Reset</button>
     </div>
 
     <main class="grid" id="grid"></main>
 
     <div class="empty" id="empty-state">
-      <h2>No matching replays</h2>
-      <p id="empty-msg">Try clearing your search or mod filters.</p>
+      <h2>No replays found</h2>
+      <p id="empty-msg">Clear filters to show all replays.</p>
     </div>
   </div>
 
@@ -1110,6 +1110,6 @@
       applyFilters();
     })();
   </script>
-  <script src="/render-shared.js?v=7"></script>
+  <script src="/render-shared.js?v=8"></script>
 </body>
 </html>

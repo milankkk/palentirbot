@@ -187,28 +187,20 @@
       margin-top: 2px;
     }
     .key-tile.k1.pressed {
-      background: rgba(56, 214, 255, 0.25);
+      background: rgba(56, 214, 255, 0.22);
       border-color: #38d6ff;
-      box-shadow: 0 0 14px rgba(56, 214, 255, 0.4);
-      transform: scale(0.96);
     }
     .key-tile.k2.pressed {
-      background: rgba(192, 132, 252, 0.25);
+      background: rgba(192, 132, 252, 0.22);
       border-color: #c084fc;
-      box-shadow: 0 0 14px rgba(192, 132, 252, 0.4);
-      transform: scale(0.96);
     }
     .key-tile.m1.pressed {
-      background: rgba(74, 222, 128, 0.25);
+      background: rgba(74, 222, 128, 0.22);
       border-color: #4ade80;
-      box-shadow: 0 0 14px rgba(74, 222, 128, 0.4);
-      transform: scale(0.96);
     }
     .key-tile.m2.pressed {
-      background: rgba(251, 191, 36, 0.25);
+      background: rgba(251, 191, 36, 0.22);
       border-color: #fbbf24;
-      box-shadow: 0 0 14px rgba(251, 191, 36, 0.4);
-      transform: scale(0.96);
     }
     .key-tile.pressed .key-cnt { color: var(--text); font-weight: 700; }
 
@@ -491,7 +483,7 @@
       color: var(--text-muted);
     }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=3">
+  <link rel="stylesheet" href="/themes.css?v=4">
 </head>
 <body>
   <div class="anl-wrap">
@@ -516,18 +508,15 @@
     <!-- Centered Fresh Session Loader -->
     <section class="loader-shell" id="loader-shell">
       <div class="anl-panel loader-card">
-        <div>
-          <div class="loader-heading">Open a Replay</div>
-          <div class="loader-sub">Upload a .osr file or paste an osu! score URL.</div>
-        </div>
+        <div class="loader-heading">Open Replay</div>
         <div class="anl-dropzone" id="replay-dropzone">
           <input type="file" id="replay-file-input" accept=".osr" hidden>
-          <div style="font-size:0.96rem;font-weight:800;margin-bottom:4px;">Drop a .osr file here or click to browse</div>
-          <div style="font-size:0.8rem;color:var(--text-muted);">Max 5 MB · osu!standard</div>
+          <div style="font-size:0.9rem;font-weight:700;">Drop .osr file or click to browse</div>
+          <div style="font-size:0.76rem;color:var(--text-muted);margin-top:3px;">osu!standard · max 5 MB</div>
         </div>
         <form class="anl-input-row" id="replay-score-form">
-          <input type="text" id="replay-score-input" class="anl-input" placeholder="https://osu.ppy.sh/scores/..." autocomplete="off">
-          <button type="submit" class="anl-btn primary" id="replay-score-btn">Load Score</button>
+          <input type="text" id="replay-score-input" class="anl-input" placeholder="Score URL (https://osu.ppy.sh/scores/...)" autocomplete="off">
+          <button type="submit" class="anl-btn primary" id="replay-score-btn">Load</button>
         </form>
         <div class="anl-status" id="loader-status"></div>
       </div>
@@ -692,20 +681,20 @@
           <div class="analytics-grid">
             <div class="chart-box">
               <div class="chart-title">
-                <span>Hit Error Scatter (ms over time)</span>
+                <span>Hit Error</span>
                 <span id="scatter-ur-badge" class="anl-badge"></span>
               </div>
               <canvas class="chart-canvas" id="scatter-canvas"></canvas>
             </div>
             <div class="chart-box" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
               <div>
-                <div class="chart-title"><span>Timing &amp; Offset</span></div>
-                <div id="offset-advice" style="font-size:0.85rem;color:var(--text-dim);line-height:1.5;"></div>
+                <div class="chart-title"><span>Offset</span></div>
+                <div id="offset-advice" style="font-size:0.84rem;color:var(--text-dim);line-height:1.45;"></div>
                 <div class="stat-strip" id="timing-stats"></div>
               </div>
               <div>
                 <div class="chart-title">
-                  <span>Key Split &amp; Alternation</span>
+                  <span>Keys</span>
                   <span id="alt-ratio-label" style="font-family:ui-monospace,monospace;color:var(--accent);"></span>
                 </div>
                 <div class="alt-bar">
@@ -726,7 +715,7 @@
           <div class="analytics-grid">
             <div class="chart-box">
               <div class="chart-title">
-                <span>Frametime Distribution (0–40ms)</span>
+                <span>Frametime</span>
                 <span id="diag-tw-badge" class="anl-badge ok">Normal</span>
               </div>
               <canvas class="chart-canvas" id="ft-canvas"></canvas>
@@ -734,7 +723,7 @@
             </div>
             <div class="chart-box">
               <div class="chart-title">
-                <span>Key Hold-Time Distribution (0–200ms)</span>
+                <span>Hold Time</span>
                 <span id="diag-tp-badge" class="anl-badge">0 teleports</span>
               </div>
               <canvas class="chart-canvas" id="hold-canvas"></canvas>
@@ -748,7 +737,7 @@
 
   <audio id="beatmap-audio-fallback" preload="auto"></audio>
 
-  <script src="/render-shared.js?v=7"></script>
+  <script src="/render-shared.js?v=8"></script>
   <script src="/analyzer-shared.js?v=2"></script>
   <script>
     (function () {
@@ -1841,14 +1830,12 @@
         const absOff = Math.abs(st.avg_offset_ms);
         const adviceEl = document.getElementById("offset-advice");
         if (absOff < 2.0) {
-          adviceEl.innerHTML = "Centered timing (<strong>" + (st.avg_offset_ms >= 0 ? "+" : "") + st.avg_offset_ms.toFixed(2) + "ms</strong> mean).";
+          adviceEl.innerHTML = "Centered (<strong>" + (st.avg_offset_ms >= 0 ? "+" : "") + st.avg_offset_ms.toFixed(1) + "ms</strong>).";
         } else {
           const dir = st.avg_offset_ms < 0 ? "early" : "late";
           const rec = Math.round(st.avg_offset_ms);
           adviceEl.innerHTML =
-            "Average <strong>" + absOff.toFixed(1) + "ms " + dir + "</strong> (median " +
-            (st.median_offset_ms >= 0 ? "+" : "") + st.median_offset_ms.toFixed(1) + "ms). " +
-            "Suggested local offset: <strong>" + (rec >= 0 ? "+" : "") + rec + "ms</strong>.";
+            "<strong>" + absOff.toFixed(1) + "ms " + dir + "</strong> · local offset <strong>" + (rec >= 0 ? "+" : "") + rec + "ms</strong>";
         }
 
         document.getElementById("timing-stats").innerHTML =

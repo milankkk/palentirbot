@@ -1207,25 +1207,23 @@ kbd,
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 13px;
-  border: 1.5px solid var(--border);
+  gap: 8px;
+  padding: 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
   background: var(--subtle-bg-2);
   color: var(--text);
   cursor: pointer;
   text-align: left;
   font-family: inherit;
-  transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s, opacity 0.14s;
+  transition: border-color 0.1s, background 0.1s;
 }
 .theme-card:hover {
-  transform: translateY(-2px);
   border-color: var(--border-hover);
-  box-shadow: var(--shadow-card);
+  background: var(--hover-bg);
 }
 .theme-card.active {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft-2);
 }
 .theme-card.locked {
   opacity: 0.8;
@@ -1632,11 +1630,138 @@ kbd,
 }
 .anl-kbd {
   display: inline-block;
-  padding: 1px 6px;
-  border-radius: 5px;
-  font-size: 0.72rem;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.71rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   background: var(--kbd-bg);
   border: 1px solid var(--border);
   color: var(--text-dim);
+}
+
+/* ==========================================================================
+ * Unified Flat & Compact Utility Overrides (Site-Wide)
+ * Static controls: smaller buttons, crisp borders, no lift/glow/heavy shadows
+ * ========================================================================== */
+.nav-btn,
+.nav-links a,
+.back-btn,
+.osu-theme-btn,
+.osu-user-btn,
+.osu-login-btn {
+  padding: 5px 10px !important;
+  font-size: 0.8rem !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+  transition: background 0.1s, border-color 0.1s, color 0.1s !important;
+}
+.nav-btn:hover,
+.nav-links a:hover,
+.back-btn:hover,
+.osu-theme-btn:hover,
+.osu-user-btn:hover,
+.osu-login-btn:hover {
+  transform: none !important;
+  box-shadow: none !important;
+}
+.btn,
+.anl-btn {
+  padding: 6px 11px !important;
+  font-size: 0.8rem !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+  transition: background 0.1s, border-color 0.1s, color 0.1s, opacity 0.1s !important;
+}
+.btn-sm,
+.anl-btn.sm,
+.preset-btn,
+.tool-btn,
+.seg-btn,
+.chip-btn,
+.tab-btn,
+.anl-subtab {
+  padding: 4px 9px !important;
+  font-size: 0.77rem !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+  transition: background 0.1s, border-color 0.1s, color 0.1s !important;
+}
+.btn:hover,
+.anl-btn:hover,
+.preset-btn:hover,
+.tool-btn:hover,
+.seg-btn:hover,
+.chip-btn:hover,
+.tab-btn:hover,
+.anl-subtab:hover,
+.card:hover,
+.r-card:hover,
+.m-card:hover,
+.hl-card:hover,
+.square-card:hover,
+.square-card:hover .square-icon,
+.grid-card:hover,
+.theme-card:hover,
+.miss-item:hover {
+  transform: none !important;
+  box-shadow: none !important;
+  filter: none !important;
+}
+.btn-primary,
+.anl-btn.primary,
+.anl-subtab.active {
+  background: var(--accent) !important;
+  color: var(--on-accent) !important;
+  border-color: var(--accent) !important;
+}
+.btn-primary:hover:not(:disabled),
+.anl-btn.primary:hover:not(:disabled) {
+  opacity: 0.88;
+}
+.anl-panel,
+.panel,
+.controls,
+.account-card,
+.check-card,
+.preview-card,
+.status-card,
+.player-card,
+.info-card,
+.hud-sidebar,
+.deck,
+.canvas-shell,
+.square-card,
+.grid-card,
+.card,
+.r-card,
+.m-card,
+.hl-card,
+#miss-canvas {
+  box-shadow: none !important;
+}
+.osu-user-menu,
+.osu-theme-menu {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28) !important;
+  border-radius: 10px !important;
+}
+.anl-subnav {
+  padding: 3px !important;
+  border-radius: 8px !important;
+  gap: 4px !important;
+}
+.anl-panel {
+  border-radius: 10px !important;
+  padding: 14px !important;
+}
+.anl-meta-bar {
+  border-radius: 10px !important;
+  padding: 10px 14px !important;
+}
+.anl-dropzone {
+  border-radius: 10px !important;
+  padding: 20px 16px !important;
+}
+.anl-input,
+.anl-select {
+  border-radius: 6px !important;
 }

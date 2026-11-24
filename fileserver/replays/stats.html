@@ -278,7 +278,7 @@
       border-radius: var(--radius);
     }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=3">
+  <link rel="stylesheet" href="/themes.css?v=4">
 </head>
 <body>
   <div class="wrap">
@@ -286,7 +286,7 @@
       <div class="brand">
         <div>
           <div class="brand-title" style="background:linear-gradient(135deg,var(--accent),var(--accent-2));-webkit-background-clip:text;background-clip:text;color:transparent;">Stats</div>
-          <div class="brand-sub" id="updated-sub">Loading active archive snapshot…</div>
+          <div class="brand-sub" id="updated-sub">Loading…</div>
         </div>
       </div>
       <div class="nav-actions">
@@ -303,8 +303,7 @@
 
     <section id="highlights-wrap" style="display:none;">
       <div class="section-title">
-        <span>Archive Highlights</span>
-        <span class="hint">Click any card to open watch page</span>
+        <span>Highlights</span>
       </div>
       <div class="highlights-grid" id="highlights-grid"></div>
     </section>
@@ -313,7 +312,6 @@
       <div class="panel">
         <div class="section-title">
           <span>Top Players</span>
-          <span class="hint">Click a player to filter gallery</span>
         </div>
         <div class="bar-list" id="players-list"></div>
       </div>
@@ -321,15 +319,14 @@
       <div style="display:flex;flex-direction:column;gap:18px;">
         <div class="panel">
           <div class="section-title">
-            <span>Mod Popularity</span>
-            <span class="hint">Click a mod to filter</span>
+            <span>Mods</span>
           </div>
           <div class="bar-list" id="mods-list"></div>
         </div>
 
         <div class="panel">
           <div class="section-title">
-            <span>Star Rating Distribution</span>
+            <span>Star Rating</span>
           </div>
           <div class="hist" id="sr-hist"></div>
         </div>
@@ -337,7 +334,7 @@
     </section>
 
     <div class="empty-state" id="empty-state" style="display:none;">
-      No active replays are currently stored. Render a replay in Discord to populate live stats!
+      No active replays.
     </div>
   </div>
 
@@ -386,7 +383,7 @@
         }
         const replays = data.replays;
         const retDays = data.retention_days || 7;
-        sub.textContent = replays.length + " active replays • " + retDays + "-day retention window";
+        sub.textContent = replays.length + " replays · " + retDays + "d retention";
 
         document.getElementById("random-btn").onclick = () => {
           const pick = replays[Math.floor(Math.random() * replays.length)];
@@ -403,14 +400,14 @@
         const uniquePlayers = new Set(replays.map((r) => (r.player || "Unknown").toLowerCase())).size;
 
         const kpis = [
-          { label: "Active Replays", val: String(replays.length), sub: uniquePlayers + " unique players" },
-          { label: "Total Runtime", val: fmtRuntime(data.total_duration), sub: "Avg " + fmtRuntime(data.total_duration / replays.length) + " / replay" },
-          { label: "Storage Used", val: fmtBytes(data.total_bytes), sub: "Avg " + fmtBytes(data.total_bytes / replays.length) + " / video" },
-          { label: "Star Rating", val: avgStars + "★", sub: "Peak " + maxStars + "★" },
+          { label: "Replays", val: String(replays.length), sub: uniquePlayers + " players" },
+          { label: "Runtime", val: fmtRuntime(data.total_duration), sub: "Avg " + fmtRuntime(data.total_duration / replays.length) },
+          { label: "Storage", val: fmtBytes(data.total_bytes), sub: "Avg " + fmtBytes(data.total_bytes / replays.length) },
+          { label: "Stars", val: avgStars + "★", sub: "Max " + maxStars + "★" },
           ppList.length
-            ? { label: "Highest PP", val: Math.round(Math.max(...ppList)) + "pp", sub: ppList.length + " plays with PP data" }
-            : { label: "Average Accuracy", val: avgAcc, sub: "Across " + accList.length + " replays" },
-          { label: "Retention", val: retDays + " Days", sub: "Atomic bundle cleanup" },
+            ? { label: "Best PP", val: Math.round(Math.max(...ppList)) + "pp", sub: ppList.length + " plays" }
+            : { label: "Avg Acc", val: avgAcc, sub: accList.length + " plays" },
+          { label: "Retention", val: retDays + "d", sub: "Auto-cleanup" },
         ];
 
         const kpiGrid = document.getElementById("kpi-grid");
@@ -597,6 +594,6 @@
       }
     })();
   </script>
-  <script src="/render-shared.js?v=7"></script>
+  <script src="/render-shared.js?v=8"></script>
 </body>
 </html>

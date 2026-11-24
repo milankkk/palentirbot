@@ -305,14 +305,13 @@
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=3">
+  <link rel="stylesheet" href="/themes.css?v=4">
 </head>
 <body>
   <div class="wrap">
     <header class="header">
       <div class="title-area">
-        <h1 class="page-title">Render Config</h1>
-        <div class="sub-line">Web render defaults and site appearance.</div>
+        <h1 class="page-title">Config</h1>
       </div>
       <nav class="nav-actions">
         <a class="nav-btn" href="/">Gallery</a>
@@ -328,8 +327,8 @@
       <div class="account-info">
         <img class="account-avatar" id="acct-avatar" src="" alt="">
         <div>
-          <div class="account-title" id="acct-title">Checking osu! session…</div>
-          <div class="account-sub" id="acct-sub">Sign in with osu! for 900p60 / 1080p60 renders and extra themes.</div>
+          <div class="account-title" id="acct-title">osu! Account</div>
+          <div class="account-sub" id="acct-sub">Log in for 900p60, 1080p60 &amp; themes.</div>
         </div>
       </div>
       <div class="btn-row" id="acct-actions"></div>
@@ -338,8 +337,8 @@
     <!-- Site Appearance & Themes -->
     <section class="panel" id="theme-panel">
       <div class="panel-head">
-        <h2>Site Appearance &amp; Themes</h2>
-        <span class="hint" id="theme-panel-hint">Nord Dark &amp; Light free &middot; Log in with osu! for 5 more</span>
+        <h2>Themes</h2>
+        <span class="hint" id="theme-panel-hint">Nord free &middot; 5 more with osu! login</span>
       </div>
       <div class="theme-gallery-grid" id="theme-gallery-grid"></div>
       <div class="theme-gallery-foot" id="theme-gallery-foot"></div>
@@ -349,17 +348,11 @@
     <section class="check-card">
       <label class="check-row">
         <input id="chk-save-config" type="checkbox" checked>
-        <span>
-          <strong>Save config for future renders</strong>
-          <small>Remember your render settings for next time.</small>
-        </span>
+        <span><strong>Save config for future renders</strong></span>
       </label>
       <label class="check-row">
         <input id="chk-skip-settings" type="checkbox">
-        <span>
-          <strong>Skip settings on next render</strong>
-          <small>Start rendering right away when you drop a .osr file.</small>
-        </span>
+        <span><strong>Skip settings on .osr drop</strong></span>
       </label>
     </section>
 
@@ -380,14 +373,14 @@
           <select class="select" id="set-skin"></select>
         </div>
         <div class="field">
-          <label for="set-resolution">Render Quality <span class="val" id="val-res-badge" style="color:var(--text-muted);font-family:inherit;font-size:0.72rem;">720p60</span></label>
+          <label for="set-resolution">Quality <span class="val" id="val-res-badge" style="color:var(--text-muted);font-family:inherit;font-size:0.72rem;">720p60</span></label>
           <select class="select" id="set-resolution" disabled aria-disabled="true">
-            <option value="1080p" id="opt-res-1080p" disabled>Full HD (1080p 60fps — Log in with osu!)</option>
-            <option value="900p" id="opt-res-900p" disabled>High Quality (900p 60fps — Log in with osu!)</option>
-            <option value="720p" selected>Standard (720p 60fps — 1280&times;720)</option>
+            <option value="1080p" id="opt-res-1080p" disabled>1080p60 (osu! login)</option>
+            <option value="900p" id="opt-res-900p" disabled>900p60 (osu! login)</option>
+            <option value="720p" selected>720p60</option>
           </select>
-          <span class="hint" id="hint-res">Log in with osu! above to unlock 900p60 &amp; 1080p60.</span>
-          <div class="res-warn" id="warn-res-1080p" role="note">&#9888; 1080p60 takes noticeably longer to render than 900p60 or 720p60.</div>
+          <span class="hint" id="hint-res">Log in with osu! for 900p60 &amp; 1080p60.</span>
+          <div class="res-warn" id="warn-res-1080p" role="note">1080p60 takes longer to render.</div>
         </div>
         <div class="field">
           <label for="set-dim">Background Dim <span class="val" id="val-dim">75%</span></label>
@@ -487,34 +480,34 @@
     <!-- Custom Danser JSON Import/Export -->
     <section class="panel">
       <div class="panel-head">
-        <h2>Advanced Danser JSON</h2>
-        <span class="hint">Optional danser .json override</span>
+        <h2>Danser JSON</h2>
+        <span class="hint">Optional override</span>
       </div>
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
-        <span class="json-status" id="json-status">No custom Danser JSON imported.</span>
+        <span class="json-status" id="json-status">No custom JSON.</span>
         <div class="btn-row">
           <button class="btn btn-sm" id="import-json-btn" type="button">Import .json</button>
           <input id="import-json-input" type="file" accept=".json,application/json" hidden>
-          <button class="btn btn-sm" id="export-json-btn" type="button">Export Config</button>
-          <button class="btn btn-sm btn-danger" id="clear-json-btn" type="button" style="display:none;">Remove Imported JSON</button>
+          <button class="btn btn-sm" id="export-json-btn" type="button">Export</button>
+          <button class="btn btn-sm btn-danger" id="clear-json-btn" type="button" style="display:none;">Remove JSON</button>
         </div>
       </div>
     </section>
 
     <div class="footer-bar">
       <div class="btn-row">
-        <button class="btn btn-danger" id="reset-btn" type="button">Reset to Defaults</button>
+        <button class="btn btn-danger" id="reset-btn" type="button">Reset</button>
       </div>
       <div class="btn-row">
-        <a class="btn" href="/render">Go to Render &rarr;</a>
-        <button class="btn btn-primary" id="save-btn" type="button">Save Config</button>
+        <a class="btn" href="/render">Render &rarr;</a>
+        <button class="btn btn-primary" id="save-btn" type="button">Save</button>
       </div>
     </div>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="/render-shared.js?v=7"></script>
+  <script src="/render-shared.js?v=8"></script>
   <script>
     (function () {
       const Shared = window.OsuRenderShared;

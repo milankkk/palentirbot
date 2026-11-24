@@ -765,7 +765,7 @@
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=3">
+  <link rel="stylesheet" href="/themes.css?v=4">
 </head>
 <body>
   <div class="wrap">
@@ -867,7 +867,7 @@
           </div>
           <h1 class="replay-title" id="replay-title">{{$mapTitle | html}}{{if $pp}}<span class="title-pp">{{printf "%.0f" (float64 $pp)}}pp</span>{{end}}</h1>
           <div class="sub-line" id="sub-line">
-{{- if $player }}            <span>Played by <a href="/?player={{$player | urlquery | html}}">{{$player | html}}</a></span>{{end}}
+{{- if $player }}            <span><a href="/?player={{$player | urlquery | html}}">{{$player | html}}</a></span>{{end}}
             <span id="uploaded-rel"></span>
           </div>
         </div>
@@ -881,11 +881,11 @@
           <a class="btn btn-primary" href="{{$mp4Path | html}}" download="{{$slug | html}}.mp4">Download MP4</a>
 
           <div class="split-btn">
-            <button id="copy-watch-btn" type="button" title="Copy clean watch link">Copy Link</button>
-            <button id="copy-time-btn" type="button" title="Copy link at current timestamp (Shift+C)">@ Time</button>
+            <button id="copy-watch-btn" type="button" title="Copy watch link">Copy Link</button>
+            <button id="copy-time-btn" type="button" title="Copy link at timestamp (Shift+C)">@ Time</button>
           </div>
 
-          <button class="btn" id="copy-mp4-btn" type="button" title="Copy direct MP4 URL">Copy MP4</button>
+          <button class="btn" id="copy-mp4-btn" type="button" title="Copy MP4 URL">Copy MP4</button>
 
 {{- if $beatmap }}
           <div class="split-btn">
@@ -906,7 +906,7 @@
     <section class="more-section" id="more-section">
       <div class="more-head">
         <h2 id="more-heading">More Replays</h2>
-        <a href="/">Browse all &rarr;</a>
+        <a href="/">All &rarr;</a>
       </div>
       <div class="more-grid" id="more-grid"></div>
     </section>
@@ -1590,6 +1590,6 @@
       }, true);
     })();
   </script>
-  <script src="/render-shared.js?v=7"></script>
+  <script src="/render-shared.js?v=8"></script>
 </body>
 </html>

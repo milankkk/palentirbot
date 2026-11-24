@@ -350,7 +350,7 @@
       vertical-align: middle;
     }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=3">
+  <link rel="stylesheet" href="/themes.css?v=4">
 </head>
 <body>
   <div class="anl-wrap">
@@ -375,18 +375,15 @@
     <!-- Centered Fresh Session Loader -->
     <section class="loader-shell" id="loader-shell">
       <div class="anl-panel loader-card">
-        <div>
-          <div class="loader-heading">Analyze Misses</div>
-          <div class="loader-sub">Upload a .osr file or paste an osu! score URL to inspect all misses and sliderbreaks.</div>
-        </div>
+        <div class="loader-heading">Open Replay</div>
         <div class="anl-dropzone" id="miss-dropzone">
           <input type="file" id="miss-file-input" accept=".osr" hidden>
-          <div style="font-size:0.96rem;font-weight:800;margin-bottom:4px;">Drop a .osr file here or click to browse</div>
-          <div style="font-size:0.8rem;color:var(--text-muted);">Max 5 MB · osu!standard</div>
+          <div style="font-size:0.9rem;font-weight:700;">Drop .osr file or click to browse</div>
+          <div style="font-size:0.76rem;color:var(--text-muted);margin-top:3px;">osu!standard · max 5 MB</div>
         </div>
         <form class="anl-input-row" id="miss-score-form">
-          <input type="text" id="miss-score-input" class="anl-input" placeholder="https://osu.ppy.sh/scores/..." autocomplete="off">
-          <button type="submit" class="anl-btn primary" id="miss-score-btn">Load Score</button>
+          <input type="text" id="miss-score-input" class="anl-input" placeholder="Score URL (https://osu.ppy.sh/scores/...)" autocomplete="off">
+          <button type="submit" class="anl-btn primary" id="miss-score-btn">Load</button>
         </form>
         <div class="anl-status" id="loader-status"></div>
       </div>
@@ -410,9 +407,8 @@
 
       <!-- Zero-Miss Banner -->
       <section class="fc-banner" id="fc-banner">
-        <div style="font-size:1.2rem;font-weight:800;margin-bottom:6px;">No Misses or Sliderbreaks</div>
-        <div style="font-size:0.86rem;margin-bottom:14px;">This replay has no detected misses or sliderbreaks.</div>
-        <a class="anl-btn primary" id="fc-replay-link" href="/analyzer/replay">Watch in Replay Analyzer</a>
+        <div style="font-size:1.1rem;font-weight:800;margin-bottom:10px;">No misses or sliderbreaks.</div>
+        <a class="anl-btn primary" id="fc-replay-link" href="/analyzer/replay">Open in Replay</a>
       </section>
 
       <!-- Filters & View Switch -->
@@ -491,7 +487,7 @@
     </div>
   </div>
 
-  <script src="/render-shared.js?v=7"></script>
+  <script src="/render-shared.js?v=8"></script>
   <script src="/analyzer-shared.js?v=2"></script>
   <script>
     (function () {

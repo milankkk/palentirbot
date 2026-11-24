@@ -1,5 +1,5 @@
 //! Replay frame decoder, hit/miss/sliderbreak simulator, MissAnalyzer verdict engine,
-//! hit-error/UR/alternation statistics, Circleguard-lite diagnostics, and difficulty strains.
+//! hit-error/UR/alternation statistics, frame/input diagnostics, and difficulty strains.
 
 use osu_db::Replay;
 use serde::Serialize;
