@@ -276,7 +276,7 @@ pub fn analyze_osr_with_beatmap(
         .map_err(|e| format!("Failed to parse beatmap .osu file: {e}"))?;
 
     let sim = simulate_replay_with_config(&map, &raw_replay, &lazer_cfg, Some(&osr_bytes));
-    let mut strains = compute_strain_timeline(osu_bytes, mods_bits);
+    let mut strains = compute_strain_timeline(osu_bytes, mods_bits, &map);
 
     let slim = ReplaySlim::from(raw_replay);
     let legacy_mods = GameModsLegacy::from_bits(mods_bits);
@@ -1102,5 +1102,166 @@ SliderTickRate:1
 
         let fi = fail::detect_osr_fail_for_render(&osr, SAMPLE_OSU.as_bytes()).unwrap();
         assert_eq!(fi.kind, FailKind::None);
+    }
+
+    #[test]
+    fn test_physical_key_separation_and_hold_frametime_strain_fixes() {
+        // Beatmap with a 30s intro, 6 circles, and 2 long sliders so we simultaneously verify:
+        // 1. K1 (bit 4|1=5) and K2 (bit 8|2=10) never trigger/double-count M1/M2 holds or clicks.
+        // 2. Long slider holds (450ms) do NOT create a 200ms+ peak in hold_histogram.
+        // 3. Frametimes > 20ms (24ms, 33ms, 45ms, 60ms->50ms+) appear in frametime_histogram (0..=50ms).
+        // 4. Strain timeline aligns to the 30s intro and reaches the end of the map even with 2.0x DT.
+        let osu = r"osu file format v14
+
+[General]
+AudioFilename: audio.mp3
+Mode: 0
+
+[Metadata]
+Title:DiagTest
+Artist:Tester
+Creator:Tester
+Version:Insane
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:8
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+120,192,30000,1,0,0:0:0:0:
+200,192,30500,1,0,0:0:0:0:
+280,192,31000,1,0,0:0:0:0:
+360,192,31500,1,0,0:0:0:0:
+440,192,32000,1,0,0:0:0:0:
+320,192,32500,1,0,0:0:0:0:
+150,192,33000,2,0,L|290:192,1,140
+350,192,34000,2,0,L|210:192,1,140
+256,192,36000,1,0,0:0:0:0:
+";
+        // Build replay with K1 (5), K2 (10), pure M1 (1), pure M2 (2), >20ms frametime deltas, and 450ms slider holds
+        let actions = vec![
+            Action { delta: 29990, x: 120.0, y: 192.0, z: 0.0 },
+            Action { delta: 10, x: 120.0, y: 192.0, z: 5.0 },  // 30000 K1 (5 = K1|M1)
+            Action { delta: 24, x: 120.0, y: 192.0, z: 5.0 },  // +24ms ft
+            Action { delta: 36, x: 120.0, y: 192.0, z: 0.0 },  // 30060 release K1 (60ms hold, +36ms ft)
+            Action { delta: 440, x: 200.0, y: 192.0, z: 10.0 }, // 30500 K2 (10 = K2|M2)
+            Action { delta: 33, x: 200.0, y: 192.0, z: 10.0 }, // +33ms ft
+            Action { delta: 27, x: 200.0, y: 192.0, z: 0.0 },  // 30560 release K2 (60ms hold)
+            Action { delta: 440, x: 280.0, y: 192.0, z: 5.0 },  // 31000 K1
+            Action { delta: 45, x: 280.0, y: 192.0, z: 5.0 },  // +45ms ft
+            Action { delta: 15, x: 280.0, y: 192.0, z: 0.0 },  // 31060 release K1 (60ms hold)
+            Action { delta: 440, x: 360.0, y: 192.0, z: 10.0 }, // 31500 K2
+            Action { delta: 60, x: 360.0, y: 192.0, z: 0.0 },  // 31560 release K2 (+60ms ft -> 50ms+ bucket)
+            Action { delta: 440, x: 440.0, y: 192.0, z: 1.0 },  // 32000 pure M1
+            Action { delta: 60, x: 440.0, y: 192.0, z: 0.0 },  // 32060 release M1 (60ms)
+            Action { delta: 440, x: 320.0, y: 192.0, z: 2.0 },  // 32500 pure M2
+            Action { delta: 60, x: 320.0, y: 192.0, z: 0.0 },  // 32560 release M2 (60ms)
+            // Slider 1 at 33000..33500: hold K1 for 450ms
+            Action { delta: 440, x: 150.0, y: 192.0, z: 5.0 },
+            Action { delta: 450, x: 290.0, y: 192.0, z: 0.0 },
+            // Slider 2 at 34000..34500: hold K2 for 450ms
+            Action { delta: 550, x: 350.0, y: 192.0, z: 10.0 },
+            Action { delta: 450, x: 210.0, y: 192.0, z: 0.0 },
+            // Final circle at 36000
+            Action { delta: 1550, x: 256.0, y: 192.0, z: 5.0 },
+            Action { delta: 60, x: 256.0, y: 192.0, z: 0.0 },
+        ];
+        let osr = make_versioned_replay(20250401, 0, 9, 0, actions, None);
+        let res = analyze_osr_with_beatmap(
+            "666666666666666666666666".to_owned(),
+            osr,
+            "diag.osr".to_owned(),
+            osu.as_bytes(),
+            77777,
+            88888,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        // 1. Key discernment: 4 K1, 3 K2, 1 M1, 1 M2 (K1/K2 did NOT increment M1/M2!)
+        assert_eq!(res.payload.stats.k1_presses, 4);
+        assert_eq!(res.payload.stats.k2_presses, 3);
+        assert_eq!(res.payload.stats.m1_presses, 1);
+        assert_eq!(res.payload.stats.m2_presses, 1);
+
+        // 2. Hold histogram: 7 pure circle taps of 60ms each, ZERO 200ms+ slider-hold spike!
+        let hold_200 = res
+            .payload
+            .diagnostics
+            .hold_histogram
+            .iter()
+            .find(|b| b.ms == 200)
+            .unwrap()
+            .count;
+        let hold_60 = res
+            .payload
+            .diagnostics
+            .hold_histogram
+            .iter()
+            .find(|b| b.ms == 60)
+            .unwrap()
+            .count;
+        assert_eq!(hold_200, 0, "slider holds must not pile into 200ms bucket");
+        assert_eq!(hold_60, 7, "all 7 circle taps (no K1/M1 duplication) should land in 60ms bucket");
+        assert!((res.payload.diagnostics.avg_hold_ms - 60.0).abs() < 0.5);
+
+        // 3. Frametime histogram spans 0..=50ms and records >20ms frames
+        assert_eq!(res.payload.diagnostics.frametime_histogram.len(), 51);
+        assert!(res.payload.diagnostics.frametime_histogram[24].count >= 1);
+        assert!(res.payload.diagnostics.frametime_histogram[33].count >= 1);
+        assert!(res.payload.diagnostics.frametime_histogram[45].count >= 1);
+        assert!(res.payload.diagnostics.frametime_histogram[50].count >= 1);
+
+        // 4. Strain timeline starts around the 30s intro (NOT t=0) and spans to the end (~36000ms)
+        let first_nonzero = res
+            .payload
+            .strains
+            .iter()
+            .find(|s| s.total > 0.0)
+            .expect("should have non-zero strains");
+        let last_strain = res.payload.strains.last().unwrap();
+        assert!(
+            first_nonzero.time_ms >= 29500.0 && first_nonzero.time_ms <= 31000.0,
+            "first non-zero strain should align with 30s intro, got {}",
+            first_nonzero.time_ms
+        );
+        assert!(
+            last_strain.time_ms >= 35200.0 && last_strain.time_ms <= 36100.0,
+            "last strain should reach end of beatmap (~36000ms), got {}",
+            last_strain.time_ms
+        );
+
+        // Also check 2.0x lazer DT custom clock_rate strain alignment!
+        let lazer_cfg_2x = lazer::LazerRulesetConfig {
+            is_lazer: true,
+            custom_speed_rate: Some(2.0),
+            ..Default::default()
+        };
+        let map_2x =
+            beatmap::ParsedBeatmap::parse_with_lazer(osu.as_bytes(), beatmap::MOD_DT, &lazer_cfg_2x)
+                .unwrap();
+        let strains_2x = simulate::compute_strain_timeline(osu.as_bytes(), beatmap::MOD_DT, &map_2x);
+        let first_nz_2x = strains_2x.iter().find(|s| s.total > 0.0).unwrap();
+        let last_2x = strains_2x.last().unwrap();
+        assert!(
+            first_nz_2x.time_ms >= 29500.0 && first_nz_2x.time_ms <= 31200.0,
+            "2.0x DT first non-zero strain misaligned: {}",
+            first_nz_2x.time_ms
+        );
+        assert!(
+            last_2x.time_ms >= 35000.0 && last_2x.time_ms <= 36100.0,
+            "2.0x DT last strain misaligned: {}",
+            last_2x.time_ms
+        );
     }
 }

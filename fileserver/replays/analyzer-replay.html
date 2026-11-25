@@ -713,7 +713,7 @@
           <div class="tray-group">
             <div class="tray-heading">Visuals</div>
             <div class="tray-row">
-              <label class="opt-ctrl"><span>BG Dim</span><input type="range" class="anl-range" id="rng-dim" min="0" max="100" value="72"><span id="val-dim">72%</span></label>
+              <label class="opt-ctrl"><span>BG Dim</span><input type="range" class="anl-range" id="rng-dim" min="0" max="100" value="35"><span id="val-dim">35%</span></label>
               <label class="opt-ctrl"><span>Trail</span><input type="range" class="anl-range" id="rng-trail" min="0" max="600" step="20" value="220"><span id="val-trail">220ms</span></label>
               <label class="opt-ctrl">
                 <span>Style</span>
@@ -846,7 +846,7 @@
       let fallbackReady = false;
 
       const opts = {
-        bgDim: 0.72,
+        bgDim: 0.35,
         trailMs: 220,
         trailStyle: "glow",
         approach: true,
@@ -1166,6 +1166,14 @@
 
         document.getElementById("hud-grade").textContent = r.grade + " · " + modsTxt;
         document.getElementById("hud-alt-pct").textContent = "Alt " + analysis.stats.alternation_pct.toFixed(0) + "%";
+        const keyGridEl = document.querySelector(".key-overlay-grid");
+        if (keyGridEl) {
+          if (r.is_lazer && analysis.stats.k1_presses === 0 && analysis.stats.k2_presses === 0 && (analysis.stats.m1_presses > 0 || analysis.stats.m2_presses > 0)) {
+            keyGridEl.title = "osu!lazer .osr files only record Left/Right inputs (shown in M1/M2), not keyboard vs mouse";
+          } else {
+            keyGridEl.removeAttribute("title");
+          }
+        }
         document.getElementById("lm-ur").textContent = analysis.stats.ur.toFixed(1) + " / " + analysis.stats.cv_ur.toFixed(1);
         document.getElementById("lm-off").textContent =
           (analysis.stats.avg_offset_ms >= 0 ? "+" : "") + analysis.stats.avg_offset_ms.toFixed(1) + "ms";
@@ -1314,7 +1322,7 @@
         ctx.save();
         ctx.scale(dpr, dpr);
 
-        ctx.fillStyle = "#0b0e14";
+        ctx.fillStyle = "#232b3b";
         ctx.fillRect(0, 0, cssW, cssH);
 
         if (bgLoaded && bgImage && opts.bgDim < 0.995) {
@@ -1347,7 +1355,7 @@
         const toX = (ox) => offX + ox * scale;
         const toY = (oy) => offY + oy * scale;
 
-        ctx.strokeStyle = "rgba(226, 232, 240, 0.16)";
+        ctx.strokeStyle = "rgba(226, 232, 240, 0.28)";
         ctx.lineWidth = 1.25;
         ctx.strokeRect(offX, offY, pfW, pfH);
 
@@ -1358,9 +1366,6 @@
         const preempt = map.preempt_ms || 600;
         const fadeIn = map.fade_in_ms || 400;
         const rPx = (map.radius || 36.5) * scale;
-        const colors = (map.combo_colors && map.combo_colors.length)
-          ? map.combo_colors
-          : [[136, 192, 208], [163, 190, 140], [235, 203, 139], [180, 142, 173]];
 
         const firstVis = Math.max(0, A.lowerBound(objects, t - 420, (o) => o.end_time));
         const lastVis = A.upperBound(objects, t + preempt + 50, (o) => o.start_time);
@@ -1372,19 +1377,22 @@
             const cur = objects[i];
             if (cur.new_combo || prev.kind === "spinner" || cur.kind === "spinner") continue;
             if (t < cur.start_time - preempt || t > cur.start_time) continue;
-            const alpha = Math.min(1, (t - (cur.start_time - preempt)) / Math.max(1, fadeIn)) * 0.35;
+            const alpha = Math.min(1, (t - (cur.start_time - preempt)) / Math.max(1, fadeIn)) * 0.58;
             const ax = toX(prev.end_x), ay = toY(prev.end_y);
             const bx = toX(cur.x), by = toY(cur.y);
             const dist = Math.hypot(bx - ax, by - ay);
             if (dist < rPx * 2.1) continue;
             const ux = (bx - ax) / dist;
             const uy = (by - ay) / dist;
-            ctx.strokeStyle = `rgba(226, 232, 240, ${alpha.toFixed(3)})`;
-            ctx.lineWidth = Math.max(1.5, scale * 1.4);
             ctx.setLineDash([4, 9]);
             ctx.beginPath();
             ctx.moveTo(ax + ux * rPx * 1.15, ay + uy * rPx * 1.15);
             ctx.lineTo(bx - ux * rPx * 1.15, by - uy * rPx * 1.15);
+            ctx.strokeStyle = `rgba(10, 14, 22, ${(alpha * 0.75).toFixed(3)})`;
+            ctx.lineWidth = Math.max(3.0, scale * 2.6);
+            ctx.stroke();
+            ctx.strokeStyle = `rgba(241, 245, 249, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = Math.max(1.5, scale * 1.4);
             ctx.stroke();
           }
           ctx.restore();
@@ -1408,10 +1416,6 @@
           }
           if (alpha <= 0.01) continue;
 
-          const rgb = colors[obj.combo_color_idx % colors.length];
-          const colSoft = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(alpha * 0.38).toFixed(3)})`;
-          const colBright = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha.toFixed(3)})`;
-
           if (obj.kind === "spinner") {
             const dur = Math.max(1, obj.end_time - obj.start_time);
             const prog = Math.max(0, Math.min(1, (t - obj.start_time) / dur));
@@ -1420,13 +1424,19 @@
             ctx.save();
             ctx.beginPath();
             ctx.arc(scx, scy, spinR, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(136, 192, 208, ${(alpha * 0.8).toFixed(3)})`;
+            ctx.strokeStyle = `rgba(10, 14, 22, ${(alpha * 0.72).toFixed(3)})`;
+            ctx.lineWidth = 6;
+            ctx.stroke();
+            ctx.strokeStyle = `rgba(248, 250, 252, ${(alpha * 0.92).toFixed(3)})`;
             ctx.lineWidth = 3;
             ctx.stroke();
             ctx.beginPath();
             ctx.arc(scx, scy, 16, 0, Math.PI * 2);
-            ctx.fillStyle = `rgba(255, 255, 255, ${(alpha * 0.75).toFixed(3)})`;
+            ctx.fillStyle = `rgba(18, 22, 31, ${alpha.toFixed(3)})`;
             ctx.fill();
+            ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = 2.4;
+            ctx.stroke();
             ctx.restore();
             continue;
           }
@@ -1440,14 +1450,14 @@
             for (let k = 1; k < obj.curve.length; k++) {
               ctx.lineTo(toX(obj.curve[k].x), toY(obj.curve[k].y));
             }
-            ctx.strokeStyle = `rgba(241, 245, 249, ${(alpha * 0.76).toFixed(3)})`;
-            ctx.lineWidth = rPx * 2.02;
+            ctx.strokeStyle = `rgba(0, 0, 0, ${(alpha * 0.58).toFixed(3)})`;
+            ctx.lineWidth = rPx * 2.12;
             ctx.stroke();
-            ctx.strokeStyle = `rgba(20, 26, 38, ${(alpha * 0.78).toFixed(3)})`;
-            ctx.lineWidth = rPx * 1.80;
+            ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = rPx * 2.00;
             ctx.stroke();
-            ctx.strokeStyle = colSoft;
-            ctx.lineWidth = rPx * 1.72;
+            ctx.strokeStyle = `rgba(18, 22, 31, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = rPx * 1.76;
             ctx.stroke();
 
             if (obj.ticks && obj.ticks.length) {
@@ -1456,10 +1466,10 @@
                 if (t > tk.time + 30) continue;
                 const tx = toX(tk.x), ty = toY(tk.y);
                 ctx.beginPath();
-                ctx.arc(tx, ty, tk.is_repeat ? Math.max(4, rPx * 0.22) : Math.max(2.5, rPx * 0.11), 0, Math.PI * 2);
+                ctx.arc(tx, ty, tk.is_repeat ? Math.max(4.5, rPx * 0.23) : Math.max(2.6, rPx * 0.12), 0, Math.PI * 2);
                 ctx.fillStyle = tk.is_repeat
                   ? `rgba(251, 191, 36, ${alpha.toFixed(3)})`
-                  : `rgba(248, 250, 252, ${(alpha * 0.85).toFixed(3)})`;
+                  : `rgba(255, 255, 255, ${(alpha * 0.92).toFixed(3)})`;
                 ctx.fill();
               }
             }
@@ -1467,7 +1477,7 @@
 
             if (t <= obj.start_time + 120) {
               const headAlpha = t > obj.start_time ? Math.max(0, 1 - (t - obj.start_time) / 120) : alpha;
-              drawHitCircle(ctx, toX(obj.x), toY(obj.y), rPx, rgb, obj.combo_number, headAlpha, opts.hitboxes);
+              drawHitCircle(ctx, toX(obj.x), toY(obj.y), rPx, obj.combo_number, headAlpha, opts.hitboxes);
             }
 
             if (t >= obj.start_time && t <= obj.end_time) {
@@ -1478,8 +1488,8 @@
 
               ctx.beginPath();
               ctx.arc(bx, by, tracking ? rPx * 2.15 : rPx * 1.15, 0, Math.PI * 2);
-              ctx.strokeStyle = tracking ? "rgba(255, 255, 255, 0.86)" : "rgba(255, 255, 255, 0.3)";
-              ctx.lineWidth = tracking ? 2.4 : 1.4;
+              ctx.strokeStyle = tracking ? "rgba(255, 255, 255, 0.92)" : "rgba(255, 255, 255, 0.4)";
+              ctx.lineWidth = tracking ? 2.4 : 1.5;
               ctx.stroke();
               if (tracking) {
                 ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
@@ -1488,10 +1498,10 @@
 
               ctx.beginPath();
               ctx.arc(bx, by, rPx * 0.92, 0, Math.PI * 2);
-              ctx.fillStyle = colSoft;
+              ctx.fillStyle = "rgba(18, 22, 31, 0.96)";
               ctx.fill();
               ctx.strokeStyle = "#ffffff";
-              ctx.lineWidth = Math.max(2, rPx * 0.1);
+              ctx.lineWidth = Math.max(2.2, rPx * 0.11);
               ctx.stroke();
             }
           } else {
@@ -1499,7 +1509,7 @@
             const hitPop = (hit && hit.judgment !== "miss" && t > obj.start_time)
               ? 1 + Math.min(0.28, ((t - obj.start_time) / 200) * 0.28)
               : 1;
-            drawHitCircle(ctx, toX(obj.x), toY(obj.y), rPx * hitPop, rgb, obj.combo_number, alpha, opts.hitboxes);
+            drawHitCircle(ctx, toX(obj.x), toY(obj.y), rPx * hitPop, obj.combo_number, alpha, opts.hitboxes);
           }
 
           if (opts.approach && t <= obj.start_time) {
@@ -1507,8 +1517,11 @@
             const arPx = rPx * (1 + frac * 2.3);
             ctx.beginPath();
             ctx.arc(toX(obj.x), toY(obj.y), arPx, 0, Math.PI * 2);
-            ctx.strokeStyle = colBright;
-            ctx.lineWidth = Math.max(1.8, rPx * 0.08);
+            ctx.strokeStyle = `rgba(0, 0, 0, ${(alpha * 0.45).toFixed(3)})`;
+            ctx.lineWidth = Math.max(3.6, rPx * 0.14);
+            ctx.stroke();
+            ctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.92).toFixed(3)})`;
+            ctx.lineWidth = Math.max(1.8, rPx * 0.085);
             ctx.stroke();
           }
         }
@@ -1548,15 +1561,18 @@
           return "248, 113, 113";
         }
 
-        function drawHitX(x, y, halfSize, rgba, width) {
+        function drawHitX(x, y, halfSize, rgba, width, alphaVal) {
           ctx.beginPath();
           ctx.moveTo(x - halfSize, y - halfSize);
           ctx.lineTo(x + halfSize, y + halfSize);
           ctx.moveTo(x + halfSize, y - halfSize);
           ctx.lineTo(x - halfSize, y + halfSize);
+          ctx.lineCap = "round";
+          ctx.strokeStyle = `rgba(10, 14, 22, ${((alphaVal != null ? alphaVal : 1) * 0.72).toFixed(3)})`;
+          ctx.lineWidth = width + 2.0;
+          ctx.stroke();
           ctx.strokeStyle = rgba;
           ctx.lineWidth = width;
-          ctx.lineCap = "round";
           ctx.stroke();
         }
 
@@ -1573,7 +1589,7 @@
             const ca = Math.max(0, 1 - age / 460);
             if (ca <= 0.02) continue;
             const rgbStr = hitColorRgb(clickJudg[i] || "miss");
-            drawHitX(toX(c.x), toY(c.y), xHalf, `rgba(${rgbStr}, ${ca.toFixed(3)})`, xW);
+            drawHitX(toX(c.x), toY(c.y), xHalf, `rgba(${rgbStr}, ${ca.toFixed(3)})`, xW, ca);
           }
 
           // Pure unclicked misses also show a red X on the missed object (skip if a miss click is already right there)
@@ -1600,7 +1616,7 @@
               }
             }
             if (!hasNearbyClick) {
-              drawHitX(toX(obj.x), toY(obj.y), xHalf + 1.2, `rgba(248, 113, 113, ${ma.toFixed(3)})`, xW);
+              drawHitX(toX(obj.x), toY(obj.y), xHalf + 1.2, `rgba(248, 113, 113, ${ma.toFixed(3)})`, xW, ma);
             }
           }
         }
@@ -1637,7 +1653,7 @@
               strokeCol = A.getHitWindowColor((ft0 + ft1) * 0.5 - nearestObjT, map, true);
               ctx.globalAlpha = frac * 0.92;
             } else if (opts.trailStyle === "keys") {
-              const k = frames.k[i];
+              const k = A.normalizeKeys(frames.k[i]);
               if (k & A.KEY_K1) strokeCol = "#38d6ff";
               else if (k & A.KEY_K2) strokeCol = "#c084fc";
               else if (k & A.KEY_M1) strokeCol = "#4ade80";
@@ -1683,6 +1699,9 @@
         ctx.arc(curX, curY, curR, 0, Math.PI * 2);
         ctx.fillStyle = anyKeyHeld ? "rgba(255, 255, 255, 0.24)" : "rgba(56, 214, 255, 0.16)";
         ctx.fill();
+        ctx.lineWidth = 4.2;
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.65)";
+        ctx.stroke();
         ctx.lineWidth = 2.4;
         ctx.strokeStyle = "#ffffff";
         ctx.stroke();
@@ -1720,17 +1739,17 @@
         return curState;
       }
 
-      function drawHitCircle(ctx, x, y, r, rgb, comboNum, alpha, showHitbox) {
+      function drawHitCircle(ctx, x, y, r, comboNum, alpha, showHitbox) {
         ctx.save();
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
-        const grad = ctx.createRadialGradient(x - r * 0.22, y - r * 0.22, r * 0.08, x, y, r);
-        grad.addColorStop(0, `rgba(${Math.min(255, rgb[0] + 45)}, ${Math.min(255, rgb[1] + 45)}, ${Math.min(255, rgb[2] + 45)}, ${(alpha * 0.92).toFixed(3)})`);
-        grad.addColorStop(1, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(alpha * 0.86).toFixed(3)})`);
-        ctx.fillStyle = grad;
+        ctx.fillStyle = `rgba(18, 22, 31, ${alpha.toFixed(3)})`;
         ctx.fill();
-        ctx.lineWidth = Math.max(2, r * 0.11);
-        ctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.94).toFixed(3)})`;
+        ctx.lineWidth = Math.max(4.2, r * 0.19);
+        ctx.strokeStyle = `rgba(0, 0, 0, ${(alpha * 0.58).toFixed(3)})`;
+        ctx.stroke();
+        ctx.lineWidth = Math.max(2.3, r * 0.125);
+        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
         ctx.stroke();
 
         if (showHitbox) {
@@ -1747,8 +1766,6 @@
           ctx.font = `800 ${Math.max(11, Math.round(r * 0.72))}px 'Segoe UI', system-ui, sans-serif`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillStyle = `rgba(15, 23, 42, ${(alpha * 0.55).toFixed(3)})`;
-          ctx.fillText(String(comboNum), x + 1, y + 1.5);
           ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
           ctx.fillText(String(comboNum), x, y);
         }
@@ -1760,7 +1777,7 @@
       // =====================================================================
       function renderRightHud(curState) {
         if (!analysis || !curState) return;
-        const k = curState.keys;
+        const k = A.normalizeKeys(curState.keys);
         document.getElementById("key-k1").classList.toggle("pressed", Boolean(k & A.KEY_K1));
         document.getElementById("key-k2").classList.toggle("pressed", Boolean(k & A.KEY_K2));
         document.getElementById("key-m1").classList.toggle("pressed", Boolean(k & A.KEY_M1));
@@ -1817,15 +1834,20 @@
         const i0 = Math.max(0, A.lowerBound(tArr, tStart) - 1);
         const i1 = Math.min(tArr.length - 1, A.upperBound(tArr, currentTimeMs));
         const lanes = [
-          { bit: A.KEY_K1, col: "#38d6ff", y: 5 },
-          { bit: A.KEY_K2, col: "#c084fc", y: 17 },
-          { bit: A.KEY_M1, col: "#4ade80", y: 29 },
-          { bit: A.KEY_M2, col: "#fbbf24", y: 41 },
+          { bit: A.KEY_K1, col: "#38d6ff", lbl: "K1", y: 5 },
+          { bit: A.KEY_K2, col: "#c084fc", lbl: "K2", y: 17 },
+          { bit: A.KEY_M1, col: "#4ade80", lbl: "M1", y: 29 },
+          { bit: A.KEY_M2, col: "#fbbf24", lbl: "M2", y: 41 },
         ];
         const laneH = 7;
 
+        ctx.fillStyle = "rgba(255, 255, 255, 0.03)";
+        for (let l = 0; l < lanes.length; l++) {
+          ctx.fillRect(0, lanes[l].y, cssW, laneH);
+        }
+
         for (let i = i0; i < i1; i++) {
-          const k = frames.k[i];
+          const k = A.normalizeKeys(frames.k[i]);
           if (!k) continue;
           const x0 = Math.max(0, ((tArr[i] - tStart) / winMs) * cssW);
           const nextT = Math.min(currentTimeMs, tArr[i + 1]);
@@ -1837,6 +1859,15 @@
               ctx.fillRect(x0, lanes[l].y, w, laneH);
             }
           }
+        }
+        ctx.font = "700 8px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        for (let l = 0; l < lanes.length; l++) {
+          ctx.fillStyle = "rgba(17, 22, 32, 0.72)";
+          ctx.fillRect(1, lanes[l].y - 1, 15, laneH + 2);
+          ctx.fillStyle = lanes[l].col;
+          ctx.fillText(lanes[l].lbl, 3, lanes[l].y + laneH * 0.5 + 0.5);
         }
         ctx.fillStyle = "rgba(255,255,255,0.45)";
         ctx.fillRect(cssW - 2, 0, 2, cssH);
@@ -1862,23 +1893,26 @@
         const dur = Math.max(1, analysis.replay.duration_ms);
         const strains = analysis.strains;
         const maxS = analysis._prepared.maxStrain || 1;
+        const clampX = (ms) => Math.max(0, Math.min(cssW, (ms / dur) * cssW));
 
         if (strains && strains.length >= 2) {
+          const firstX = clampX(strains[0].time_ms);
+          const lastX = clampX(strains[strains.length - 1].time_ms);
           ctx.beginPath();
-          ctx.moveTo(0, cssH);
+          ctx.moveTo(firstX, cssH);
           for (let i = 0; i < strains.length; i++) {
-            const x = (strains[i].time_ms / dur) * cssW;
+            const x = clampX(strains[i].time_ms);
             const y = cssH - (strains[i].total / maxS) * (cssH * 0.78) - 2;
             ctx.lineTo(x, y);
           }
-          ctx.lineTo(cssW, cssH);
+          ctx.lineTo(lastX, cssH);
           ctx.closePath();
           ctx.fillStyle = "rgba(136, 192, 208, 0.22)";
           ctx.fill();
 
           ctx.beginPath();
           for (let i = 0; i < strains.length; i++) {
-            const x = (strains[i].time_ms / dur) * cssW;
+            const x = clampX(strains[i].time_ms);
             const y = cssH - (strains[i].aim / maxS) * (cssH * 0.78) - 2;
             if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
           }
@@ -1888,7 +1922,7 @@
 
           ctx.beginPath();
           for (let i = 0; i < strains.length; i++) {
-            const x = (strains[i].time_ms / dur) * cssW;
+            const x = clampX(strains[i].time_ms);
             const y = cssH - (strains[i].speed / maxS) * (cssH * 0.78) - 2;
             if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
           }
@@ -2147,7 +2181,33 @@
         });
       }
 
-      function drawHistogram(canvasId, buckets, barColor, labelMax) {
+      const histHoverState = {};
+      function bindHistogramHover(canvasId) {
+        const canvas = document.getElementById(canvasId);
+        if (!canvas || canvas._histBound) return;
+        canvas._histBound = true;
+        canvas.addEventListener("pointermove", (e) => {
+          const st = histHoverState[canvasId];
+          if (!st || !st.buckets || !st.buckets.length) return;
+          const rect = canvas.getBoundingClientRect();
+          const x = e.clientX - rect.left;
+          const frac = (x - st.padL) / Math.max(1, st.plotW);
+          const idx = Math.floor(frac * st.buckets.length);
+          const nextIdx = (idx >= 0 && idx < st.buckets.length) ? idx : -1;
+          if (st.hoverIdx !== nextIdx) {
+            st.hoverIdx = nextIdx;
+            drawHistogram(canvasId, st.buckets, st.barColor, st.cfg);
+          }
+        });
+        canvas.addEventListener("pointerleave", () => {
+          const st = histHoverState[canvasId];
+          if (!st || st.hoverIdx === -1) return;
+          st.hoverIdx = -1;
+          drawHistogram(canvasId, st.buckets, st.barColor, st.cfg);
+        });
+      }
+
+      function drawHistogram(canvasId, buckets, barColor, cfg) {
         const canvas = document.getElementById(canvasId);
         if (!canvas) return;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -2161,6 +2221,12 @@
         ctx.fillStyle = "#111620";
         ctx.fillRect(0, 0, cssW, cssH);
 
+        const logScale = Boolean(cfg && cfg.logScale);
+        const overflowLast = Boolean(cfg && cfg.overflowLast);
+        const stepMs = (cfg && cfg.stepMs) || 1;
+        const unitLabel = (cfg && cfg.unitLabel) || "items";
+        const ticks = (cfg && cfg.ticks) || [0, 20, 40];
+
         if (!buckets || !buckets.length) {
           ctx.fillStyle = "#94a3b8";
           ctx.font = "600 12px sans-serif";
@@ -2169,29 +2235,93 @@
           ctx.restore();
           return;
         }
-        let maxC = 1;
-        for (let i = 0; i < buckets.length; i++) if (buckets[i].count > maxC) maxC = buckets[i].count;
-        const padL = 10, padR = 10, padT = 12, padB = 22;
+        let maxC = 0;
+        let totalC = 0;
+        for (let i = 0; i < buckets.length; i++) {
+          if (buckets[i].count > maxC) maxC = buckets[i].count;
+          totalC += buckets[i].count;
+        }
+        if (maxC <= 0) {
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "600 12px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("Not enough data", cssW * 0.5, cssH * 0.5);
+          ctx.restore();
+          return;
+        }
+
+        const padL = 12, padR = 12, padT = 18, padB = 22;
         const plotW = cssW - padL - padR;
         const plotH = cssH - padT - padB;
-        const barW = Math.max(2, plotW / buckets.length - 1);
+        const prevHover = histHoverState[canvasId] ? histHoverState[canvasId].hoverIdx : -1;
+        histHoverState[canvasId] = { buckets, barColor, cfg, padL, plotW, hoverIdx: prevHover };
+        bindHistogramHover(canvasId);
+
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+        ctx.lineWidth = 1;
+        for (let g = 1; g <= 3; g++) {
+          const gy = Math.round(padT + (plotH * g) / 4) + 0.5;
+          ctx.beginPath();
+          ctx.moveTo(padL, gy);
+          ctx.lineTo(padL + plotW, gy);
+          ctx.stroke();
+        }
+
+        const slotW = plotW / buckets.length;
+        const barW = Math.max(2, slotW - 1);
+        const logDenom = Math.log1p(maxC);
 
         for (let i = 0; i < buckets.length; i++) {
           const b = buckets[i];
-          const h = (b.count / maxC) * plotH;
-          const x = padL + (i / buckets.length) * plotW;
-          ctx.fillStyle = barColor;
+          if (b.count <= 0) continue;
+          const norm = logScale ? (Math.log1p(b.count) / logDenom) : (b.count / maxC);
+          const h = Math.max(2, norm * plotH);
+          const x = padL + i * slotW;
+          ctx.fillStyle = (i === prevHover) ? "#f8fafc" : barColor;
           ctx.fillRect(x, padT + plotH - h, barW, h);
         }
 
+        const lastMs = buckets[buckets.length - 1].ms || 1;
         ctx.fillStyle = "#94a3b8";
         ctx.font = "600 10px ui-monospace, monospace";
-        ctx.textAlign = "left";
-        ctx.fillText("0ms", padL, cssH - 6);
-        ctx.textAlign = "center";
-        ctx.fillText(Math.round(labelMax / 2) + "ms", cssW * 0.5, cssH - 6);
-        ctx.textAlign = "right";
-        ctx.fillText(labelMax + "ms+", cssW - padR, cssH - 6);
+        ctx.textBaseline = "alphabetic";
+        for (let ti = 0; ti < ticks.length; ti++) {
+          const tv = ticks[ti];
+          const frac = Math.max(0, Math.min(1, tv / lastMs));
+          const tx = padL + frac * plotW;
+          ctx.textAlign = ti === 0 ? "left" : (ti === ticks.length - 1 ? "right" : "center");
+          const suffix = (ti === ticks.length - 1 && overflowLast) ? "ms+" : "ms";
+          ctx.fillText(tv + suffix, tx, cssH - 6);
+        }
+
+        if (prevHover >= 0 && prevHover < buckets.length) {
+          const hb = buckets[prevHover];
+          const pct = totalC > 0 ? ((hb.count / totalC) * 100).toFixed(1) : "0.0";
+          const isLast = prevHover === buckets.length - 1;
+          const rangeTxt = isLast && overflowLast
+            ? (hb.ms + "ms+")
+            : (stepMs > 1 ? (hb.ms + "–" + (hb.ms + stepMs) + "ms") : (hb.ms + "ms"));
+          const tipTxt = rangeTxt + " · " + hb.count.toLocaleString() + " " + unitLabel + " (" + pct + "%)";
+          ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+          const tw = ctx.measureText(tipTxt).width + 12;
+          const barCx = padL + (prevHover + 0.5) * slotW;
+          const bx = Math.max(padL, Math.min(cssW - padR - tw, barCx - tw * 0.5));
+          ctx.fillStyle = "rgba(11, 15, 23, 0.94)";
+          ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+          ctx.lineWidth = 1;
+          ctx.fillRect(bx, 2, tw, 15);
+          ctx.strokeRect(bx, 2, tw, 15);
+          ctx.fillStyle = "#f1f5f9";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(tipTxt, bx + 6, 9.5);
+        } else if (logScale) {
+          ctx.fillStyle = "rgba(148, 163, 184, 0.72)";
+          ctx.font = "600 9.5px ui-monospace, monospace";
+          ctx.textAlign = "right";
+          ctx.textBaseline = "top";
+          ctx.fillText("log scale", cssW - padR, 4);
+        }
         ctx.restore();
       }
 
@@ -2219,10 +2349,25 @@
         document.getElementById("diag-hold-stats").innerHTML =
           '<span class="stat-pill">Avg Hold <strong>' + d.avg_hold_ms.toFixed(1) + 'ms</strong></span>' +
           '<span class="stat-pill">Min Hold <strong>' + d.min_hold_ms.toFixed(1) + 'ms</strong></span>' +
-          '<span class="stat-pill">Short (&lt;25ms) <strong>' + d.short_hold_count + '</strong></span>';
+          '<span class="stat-pill">Short (&lt;20ms) <strong>' + d.short_hold_count + '</strong></span>';
 
-        drawHistogram("ft-canvas", d.frametime_histogram, "#38d6ff", 40);
-        drawHistogram("hold-canvas", d.hold_histogram, "#c084fc", 200);
+        const ftMaxMs = d.frametime_histogram && d.frametime_histogram.length
+          ? d.frametime_histogram[d.frametime_histogram.length - 1].ms
+          : 50;
+        drawHistogram("ft-canvas", d.frametime_histogram, "#38d6ff", {
+          logScale: true,
+          overflowLast: true,
+          stepMs: 1,
+          unitLabel: "frames",
+          ticks: ftMaxMs >= 50 ? [0, 10, 20, 30, 40, 50] : [0, 10, 20, 30, 40],
+        });
+        drawHistogram("hold-canvas", d.hold_histogram, "#c084fc", {
+          logScale: false,
+          overflowLast: false,
+          stepMs: 5,
+          unitLabel: "taps",
+          ticks: [0, 50, 100, 150, 200],
+        });
       }
 
       function renderFrame() {

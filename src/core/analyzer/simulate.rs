@@ -207,13 +207,29 @@ pub fn decode_replay_frames_from_osr(replay: &Replay, osr_bytes: Option<&[u8]>) 
     decode_replay_frames(replay)
 }
 
-/// Detect rising-edge key presses matching osu! semantics (ignoring M1 while K1 held, M2 while K2 held).
-pub(crate) fn extract_clicks_and_holds(frames: &[ReplayFrame]) -> (Vec<ClickEvent>, Vec<f64>, [u32; 4], f64) {
+/// Convert raw osu! `.osr` key bitmask into physical pressed keys.
+/// In osu!stable, pressing K1 sets both `KEY_K1 | KEY_M1` (5) and pressing K2 sets `KEY_K2 | KEY_M2` (10).
+#[inline]
+pub fn normalize_physical_keys(raw: u8) -> u8 {
+    let k1 = raw & KEY_K1;
+    let k2 = raw & KEY_K2;
+    let m1 = if k1 != 0 { 0 } else { raw & KEY_M1 };
+    let m2 = if k2 != 0 { 0 } else { raw & KEY_M2 };
+    k1 | k2 | m1 | m2
+}
+
+pub(crate) type HoldSpan = (f64, f64);
+pub(crate) type ExtractedClicks = (Vec<ClickEvent>, Vec<HoldSpan>, [u32; 4], f64);
+
+/// Detect rising-edge key presses and physical hold spans `(press_time, release_time)`
+/// matching osu! semantics (ignoring M1 while K1 held, M2 while K2 held).
+pub(crate) fn extract_clicks_and_holds(frames: &[ReplayFrame]) -> ExtractedClicks {
     let mut clicks = Vec::with_capacity(frames.len() / 8);
-    let mut hold_durations: Vec<f64> = Vec::new();
+    let mut hold_spans: Vec<(f64, f64)> = Vec::new();
     let mut key_down_time: [Option<f64>; 4] = [None; 4];
     let mut counts: [u32; 4] = [0; 4]; // [M1, M2, K1, K2]
     let mut prev_keys: u8 = 0;
+    let mut prev_eff: u8 = 0;
 
     let mut prev_side: Option<u8> = None; // 0 = left (M1/K1), 1 = right (M2/K2)
     let mut alt_pairs: u32 = 0;
@@ -221,21 +237,28 @@ pub(crate) fn extract_clicks_and_holds(frames: &[ReplayFrame]) -> (Vec<ClickEven
 
     for (idx, f) in frames.iter().enumerate() {
         let cur = f.keys;
+        let cur_eff = normalize_physical_keys(cur);
         let rising = cur & !prev_keys;
-        let falling = prev_keys & !cur;
 
-        // Track hold times per physical key bit
+        // Track hold spans per canonical physical key bit so K1 (KEY_K1 | KEY_M1) does NOT double-record M1.
+        let eff_rising = cur_eff & !prev_eff;
+        let eff_falling = prev_eff & !cur_eff;
         for bit_i in 0..4u8 {
             let mask = 1u8 << bit_i;
-            if (rising & mask) != 0 {
-                key_down_time[bit_i as usize] = Some(f.time);
-            }
-            if (falling & mask) != 0 {
+            if (eff_falling & mask) != 0 {
                 if let Some(t0) = key_down_time[bit_i as usize].take() {
                     let dur = f.time - t0;
                     if dur > 0.0 && dur < 10_000.0 {
-                        hold_durations.push(dur);
+                        hold_spans.push((t0, f.time));
                     }
+                }
+            }
+            if (eff_rising & mask) != 0 {
+                // Guard against phantom M1/M2 start if K1/K2 just released while raw M1/M2 trailed by 1 frame.
+                let phantom_m1 = mask == KEY_M1 && (prev_keys & KEY_K1) != 0;
+                let phantom_m2 = mask == KEY_M2 && (prev_keys & KEY_K2) != 0;
+                if !phantom_m1 && !phantom_m2 {
+                    key_down_time[bit_i as usize] = Some(f.time);
                 }
             }
         }
@@ -297,6 +320,7 @@ pub(crate) fn extract_clicks_and_holds(frames: &[ReplayFrame]) -> (Vec<ClickEven
         }
 
         prev_keys = cur;
+        prev_eff = cur_eff;
     }
 
     let alternation_pct = if total_pairs > 0 {
@@ -305,7 +329,7 @@ pub(crate) fn extract_clicks_and_holds(frames: &[ReplayFrame]) -> (Vec<ClickEven
         0.0
     };
 
-    (clicks, hold_durations, counts, alternation_pct)
+    (clicks, hold_spans, counts, alternation_pct)
 }
 
 /// Linearly interpolate cursor position and active key state at exact timestamp `time_ms`.
@@ -346,7 +370,7 @@ pub fn simulate_replay_with_config(
     osr_bytes: Option<&[u8]>,
 ) -> SimulationOutput {
     let mut frames = decode_replay_frames_from_osr(replay, osr_bytes);
-    let (mut clicks, mut hold_durations, mut key_counts, mut alternation_pct) =
+    let (mut clicks, mut hold_spans, mut key_counts, mut alternation_pct) =
         extract_clicks_and_holds(&frames);
 
     let fail = detect_replay_fail_with_config(map, replay, &frames, &clicks, cfg);
@@ -361,7 +385,7 @@ pub fn simulate_replay_with_config(
         if frames.len() != orig_len {
             let (c, h, kc, alt) = extract_clicks_and_holds(&frames);
             clicks = c;
-            hold_durations = h;
+            hold_spans = h;
             key_counts = kc;
             alternation_pct = alt;
         }
@@ -767,7 +791,7 @@ pub fn simulate_replay_with_config(
     let (ur, avg_offset, median_offset) = compute_ur_and_offsets(&hit_errors);
     let cv_ur = ur / map.clock_rate;
 
-    let diagnostics = compute_diagnostics(&frames, &hold_durations, map);
+    let diagnostics = compute_diagnostics(&frames, &hold_spans, map);
 
     let stats = HitStats {
         count_300,
@@ -962,11 +986,11 @@ fn compute_ur_and_offsets(errors: &[f64]) -> (f64, f64, f64) {
 
 fn compute_diagnostics(
     frames: &[ReplayFrame],
-    hold_durations: &[f64],
+    hold_spans: &[(f64, f64)],
     map: &ParsedBeatmap,
 ) -> DiagnosticsSummary {
     let mut deltas: Vec<f64> = Vec::with_capacity(frames.len());
-    let mut ft_counts = [0u32; 41]; // 0..=40ms buckets
+    let mut ft_counts = [0u32; 51]; // 0..=50ms buckets (50 = 50ms+)
     let mut teleports: u32 = 0;
 
     let first_obj_t = map.objects.first().map_or(0.0, |o| o.start_time);
@@ -979,7 +1003,7 @@ fn compute_diagnostics(
         if dt > 0.0 && w[0].time >= first_obj_t && w[1].time <= last_obj_t && !in_break(w[0].time) {
             if dt <= 100.0 {
                 deltas.push(dt);
-                let bucket = (dt.round() as usize).min(40);
+                let bucket = (dt.round() as usize).min(50);
                 ft_counts[bucket] += 1;
             }
             if dt <= 12.0 {
@@ -1002,11 +1026,63 @@ fn compute_diagnostics(
     let scaled_avg_ft = avg_ft / map.clock_rate;
     let timewarp_flagged = deltas.len() >= 100 && scaled_avg_ft > 0.0 && scaled_avg_ft < 12.5;
 
-    let mut hold_buckets = [0u32; 41]; // 0..=200ms in 5ms steps
+    // Exclude slider & spinner holds from tap hold-time analytics so intentional holds never create
+    // a giant 200ms+ artificial spike or inflate average tap hold time.
+    let hold_objects: Vec<(f64, f64)> = map
+        .objects
+        .iter()
+        .filter(|o| matches!(o.kind, HitObjectKind::Slider | HitObjectKind::Spinner))
+        .map(|o| (o.start_time, o.end_time))
+        .collect();
+    let hit50 = map.hit_window_50.max(120.0);
+    let is_slider_or_spinner_hold = |t0: f64, t1: f64| -> bool {
+        if hold_objects.is_empty() {
+            return false;
+        }
+        // Check nearby slider/spinner objects whose start_time is around [t0 - 10s, t1]
+        let idx = hold_objects.partition_point(|&(s_start, _)| s_start < t0 - hit50);
+        // Check a few objects before idx in case a long slider/spinner started earlier and is still active
+        let scan_start = idx.saturating_sub(4);
+        for &(s_start, s_end) in &hold_objects[scan_start..] {
+            if s_start > t1 {
+                break;
+            }
+            if (t0 >= s_start - hit50 && t0 <= s_end + 50.0)
+                || (t0 < s_start && t1 > s_start + 50.0)
+            {
+                return true;
+            }
+        }
+        false
+    };
+
+    let clock_rate = map.clock_rate.max(0.1);
+    let mut circle_holds_ms: Vec<f64> = Vec::with_capacity(hold_spans.len());
+    let mut fallback_holds_ms: Vec<f64> = Vec::new();
+    for &(t0, t1) in hold_spans {
+        if t1 <= t0 || t0 < first_obj_t - 500.0 || t0 > last_obj_t + 500.0 || in_break(t0) {
+            continue;
+        }
+        let dur_real = (t1 - t0) / clock_rate;
+        if dur_real <= 0.0 || dur_real > 250.0 {
+            continue;
+        }
+        fallback_holds_ms.push(dur_real);
+        if !is_slider_or_spinner_hold(t0, t1) {
+            circle_holds_ms.push(dur_real);
+        }
+    }
+    let tap_holds = if circle_holds_ms.len() >= 5 {
+        &circle_holds_ms
+    } else {
+        &fallback_holds_ms
+    };
+
+    let mut hold_buckets = [0u32; 41]; // 0..=200ms in 5ms steps (no overflow clamp into bucket 40)
     let mut short_holds: u32 = 0;
     let mut min_hold = f64::INFINITY;
     let mut hold_sum = 0.0f64;
-    for &h in hold_durations {
+    for &h in tap_holds {
         hold_sum += h;
         if h < min_hold {
             min_hold = h;
@@ -1014,13 +1090,15 @@ fn compute_diagnostics(
         if h < 20.0 {
             short_holds += 1;
         }
-        let b = ((h / 5.0).floor() as usize).min(40);
-        hold_buckets[b] += 1;
+        let b = (h / 5.0).floor() as usize;
+        if b < hold_buckets.len() {
+            hold_buckets[b] += 1;
+        }
     }
-    let avg_hold = if hold_durations.is_empty() {
+    let avg_hold = if tap_holds.is_empty() {
         0.0
     } else {
-        hold_sum / hold_durations.len() as f64
+        hold_sum / tap_holds.len() as f64
     };
     if !min_hold.is_finite() {
         min_hold = 0.0;
@@ -1059,12 +1137,14 @@ fn compute_diagnostics(
     }
 }
 
-pub fn compute_strain_timeline(osu_bytes: &[u8], mods: u32) -> Vec<StrainPoint> {
+pub fn compute_strain_timeline(osu_bytes: &[u8], mods: u32, map: &ParsedBeatmap) -> Vec<StrainPoint> {
     let Ok(rosu_map) = rosu_pp_2025::Beatmap::from_bytes(osu_bytes) else {
         return Vec::new();
     };
+    let clock_rate = map.clock_rate.max(0.1);
     let strains = rosu_pp_2025::Difficulty::new()
         .mods(mods)
+        .clock_rate(clock_rate)
         .strains(&rosu_map);
     let rosu_pp_2025::any::Strains::Osu(osu) = strains else {
         return Vec::new();
@@ -1075,18 +1155,44 @@ pub fn compute_strain_timeline(osu_bytes: &[u8], mods: u32) -> Vec<StrainPoint> 
         return Vec::new();
     }
 
+    // rosu-pp starts strain sections at `ceil((second_obj_start_time / clock_rate) / SECTION_LEN) * SECTION_LEN`
+    // rather than t = 0, so include that exact intro offset to align the heatmap to actual beatmap time.
     let section_ms = rosu_pp_2025::osu::OsuStrains::SECTION_LEN;
-    let clock_rate = if (mods & (super::beatmap::MOD_DT | super::beatmap::MOD_NC)) != 0 {
-        1.5
-    } else if (mods & super::beatmap::MOD_HT) != 0 {
-        0.75
-    } else {
-        1.0
-    };
+    let first_obj_t = map.objects.first().map_or(0.0, |o| o.start_time);
+    let last_obj_end = map.objects.last().map_or(first_obj_t, |o| o.end_time).max(first_obj_t);
+    let first_diff_t = map
+        .objects
+        .get(1)
+        .or_else(|| map.objects.first())
+        .map_or(0.0, |o| o.start_time);
+    let section_end_0 = ((first_diff_t / clock_rate) / section_ms).ceil() * section_ms;
 
-    // Downsample to at most 180 points for smooth, tiny scrubber graph
+    // Downsample to at most 180 points for smooth, compact scrubber graph
     let step = (n / 180).max(1);
-    let mut out = Vec::with_capacity((n / step) + 1);
+    let mut out = Vec::with_capacity((n / step) + 3);
+
+    let first_pt_t = ((section_end_0 - 0.5 * section_ms) * clock_rate)
+        .clamp(first_obj_t, last_obj_end)
+        .round();
+    if first_pt_t > first_obj_t + 1.0 {
+        out.push(StrainPoint {
+            time_ms: first_obj_t.round(),
+            aim: 0.0,
+            speed: 0.0,
+            total: 0.0,
+        });
+    } else if first_pt_t > 0.0 {
+        let lead_in = (first_pt_t - section_ms * clock_rate).max(0.0).round();
+        if lead_in < first_pt_t {
+            out.push(StrainPoint {
+                time_ms: lead_in,
+                aim: 0.0,
+                speed: 0.0,
+                total: 0.0,
+            });
+        }
+    }
+
     let mut i = 0;
     while i < n {
         let end = (i + step).min(n);
@@ -1100,16 +1206,35 @@ pub fn compute_strain_timeline(osu_bytes: &[u8], mods: u32) -> Vec<StrainPoint> 
                 spd_max = osu.speed[j];
             }
         }
-        // rosu-pp strain section length is in real/gameplay time; map back to beatmap time
-        let time_ms = (i as f64) * section_ms * clock_rate;
+        let mid_idx = ((i + end - 1) as f64) * 0.5;
+        let time_ms = ((section_end_0 + (mid_idx - 0.5) * section_ms) * clock_rate)
+            .clamp(first_obj_t, last_obj_end)
+            .round();
         out.push(StrainPoint {
-            time_ms: time_ms.round(),
+            time_ms,
             aim: round2_f32(aim_max as f32),
             speed: round2_f32(spd_max as f32),
             total: round2_f32((aim_max + spd_max) as f32),
         });
         i = end;
     }
+
+    if let Some(last) = out.last() {
+        if last.total > 0.0 {
+            let taper_t = (last.time_ms + section_ms * clock_rate)
+                .min(last_obj_end)
+                .round();
+            if taper_t > last.time_ms {
+                out.push(StrainPoint {
+                    time_ms: taper_t,
+                    aim: 0.0,
+                    speed: 0.0,
+                    total: 0.0,
+                });
+            }
+        }
+    }
+
     out
 }
 

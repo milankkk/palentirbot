@@ -8,6 +8,17 @@
   const KEY_K1 = 4;
   const KEY_K2 = 8;
 
+  // In osu!stable .osr frames, pressing K1 sets K1|M1 (5) and pressing K2 sets K2|M2 (10).
+  // Normalize to the actual physical pressed keys so keyboard presses never light up mouse keys.
+  function normalizeKeys(raw) {
+    const k = raw | 0;
+    const k1 = k & KEY_K1;
+    const k2 = k & KEY_K2;
+    const m1 = k1 ? 0 : (k & KEY_M1);
+    const m2 = k2 ? 0 : (k & KEY_M2);
+    return k1 | k2 | m1 | m2;
+  }
+
   const sessionMemCache = new Map();
 
   function escapeHtml(s) {
@@ -137,7 +148,7 @@
     const pM1 = new Uint32Array(clickLen + 1);
     const pM2 = new Uint32Array(clickLen + 1);
     for (let i = 0; i < clickLen; i++) {
-      const b = clicks[i].pressed || 0;
+      const b = normalizeKeys(clicks[i].pressed || 0);
       pK1[i + 1] = pK1[i] + ((b & KEY_K1) ? 1 : 0);
       pK2[i + 1] = pK2[i] + ((b & KEY_K2) ? 1 : 0);
       pM1[i + 1] = pM1[i] + ((b & KEY_M1) ? 1 : 0);
@@ -666,7 +677,8 @@
       ctx.stroke();
 
       if (!options.compact && Math.abs(dt) <= map.hit_window_50 * 1.4) {
-        const keyTxt = (c.pressed & KEY_K1) ? "K1" : (c.pressed & KEY_K2) ? "K2" : (c.pressed & KEY_M1) ? "M1" : "M2";
+        const nb = normalizeKeys(c.pressed);
+        const keyTxt = (nb & KEY_K1) ? "K1" : (nb & KEY_K2) ? "K2" : (nb & KEY_M1) ? "M1" : "M2";
         ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
         ctx.textAlign = "left";
         ctx.textBaseline = "bottom";
@@ -831,6 +843,7 @@
     KEY_M2,
     KEY_K1,
     KEY_K2,
+    normalizeKeys,
     escapeHtml,
     formatTimeMs,
     getVerdictMeta,
