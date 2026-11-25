@@ -1,6 +1,7 @@
 //! Native Rust osu! Replay & Miss Analyzer shared by Discord and Web endpoints.
 
 pub mod beatmap;
+pub mod fail;
 pub mod render_png;
 pub mod simulate;
 
@@ -28,6 +29,7 @@ use crate::{
 
 use self::{
     beatmap::{BreakPeriod, HitObject, ParsedBeatmap},
+    fail::FailKind,
     render_png::{render_miss_png, MissRenderOptions},
     simulate::{
         compute_strain_timeline, simulate_replay, ClickEvent, DiagnosticsSummary, HitResult,
@@ -54,6 +56,10 @@ pub struct ReplaySummary {
     pub is_lazer: bool,
     pub clock_rate: f64,
     pub duration_ms: f64,
+    pub map_duration_ms: f64,
+    pub fail_kind: FailKind,
+    pub fail_time_ms: Option<f64>,
+    pub fail_display_time_ms: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -268,7 +274,7 @@ pub fn analyze_osr_with_beatmap(
         .map_err(|e| format!("Failed to parse beatmap .osu file: {e}"))?;
 
     let sim = simulate_replay(&map, &raw_replay);
-    let strains = compute_strain_timeline(osu_bytes, mods_bits);
+    let mut strains = compute_strain_timeline(osu_bytes, mods_bits);
 
     let slim = ReplaySlim::from(raw_replay);
     let legacy_mods = GameModsLegacy::from_bits(mods_bits);
@@ -277,7 +283,12 @@ pub fn analyze_osr_with_beatmap(
     } else {
         legacy_mods.to_string()
     };
-    let grade_str = match slim.grade {
+    let effective_grade = if sim.fail.kind == FailKind::NormalFail {
+        Grade::F
+    } else {
+        slim.grade
+    };
+    let grade_str = match effective_grade {
         Grade::XH => "SSH",
         Grade::X => "SS",
         Grade::SH => "SH",
@@ -291,7 +302,33 @@ pub fn analyze_osr_with_beatmap(
 
     let last_obj_ms = map.objects.last().map_or(0.0, |o| o.end_time);
     let last_frame_ms = sim.frames.last().map_or(0.0, |f| f.time);
-    let duration_ms = last_obj_ms.max(last_frame_ms).max(1000.0);
+    let map_duration_ms = last_obj_ms.max(last_frame_ms).max(1000.0);
+    let duration_ms = if sim.fail.kind == FailKind::NormalFail {
+        sim.fail
+            .cutoff_time_ms
+            .unwrap_or(last_frame_ms)
+            .max(1000.0)
+            .min(map_duration_ms)
+    } else {
+        map_duration_ms
+    };
+    let fail_time_ms = sim.fail.fail_time_ms.map(|t| (t * 10.0).round() / 10.0);
+    let fail_display_time_ms = fail_time_ms.map(|t| ((t / map.clock_rate) * 10.0).round() / 10.0);
+
+    // On NormalFail, trim strain graph and unreached tail objects (keeping approaching notes within
+    // preempt_ms so the playfield right before death looks authentic, while preserving indices).
+    let mut payload_objects = map.objects.clone();
+    if sim.fail.kind == FailKind::NormalFail {
+        strains.retain(|s| s.time_ms <= duration_ms + 400.0);
+        let max_hit_idx = sim.hits.iter().map(|h| h.object_index).max().unwrap_or(0);
+        let keep_horizon = duration_ms + map.preempt_ms;
+        while payload_objects
+            .last()
+            .is_some_and(|o| o.start_time > keep_horizon && o.index > max_hit_idx)
+        {
+            payload_objects.pop();
+        }
+    }
 
     let mut packed_t = Vec::with_capacity(sim.frames.len());
     let mut packed_x = Vec::with_capacity(sim.frames.len());
@@ -341,6 +378,10 @@ pub fn analyze_osr_with_beatmap(
             is_lazer,
             clock_rate: map.clock_rate,
             duration_ms,
+            map_duration_ms,
+            fail_kind: sim.fail.kind,
+            fail_time_ms,
+            fail_display_time_ms,
         },
         beatmap: BeatmapSummary {
             map_id: eff_map_id,
@@ -366,7 +407,7 @@ pub fn analyze_osr_with_beatmap(
             bg_url,
             audio_url,
         },
-        objects: map.objects.clone(),
+        objects: payload_objects,
         frames: PackedFrames {
             t: packed_t,
             x: packed_x,

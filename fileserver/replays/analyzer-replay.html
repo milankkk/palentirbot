@@ -93,12 +93,70 @@
 
     .stage-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 244px;
-      gap: 16px;
+      grid-template-columns: 40px minmax(0, 1fr) 244px;
+      gap: 12px;
       align-items: stretch;
+    }
+    .vol-rail {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 4px;
+      border-radius: 12px;
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      user-select: none;
+    }
+    .vol-val {
+      font-size: 0.66rem;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text-dim);
+      line-height: 1;
+    }
+    .vol-slider-v {
+      flex: 1;
+      min-height: 120px;
+      width: 20px;
+      margin: 0;
+      cursor: pointer;
+      accent-color: var(--accent);
+      writing-mode: vertical-lr;
+      direction: rtl;
+    }
+    .vol-mute-btn {
+      padding: 3px 5px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--subtle-bg);
+      color: var(--text-muted);
+      font-size: 0.64rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      line-height: 1.1;
+    }
+    .vol-mute-btn.muted {
+      color: #fca5a5;
+      border-color: rgba(248, 113, 113, 0.45);
+      background: rgba(248, 113, 113, 0.12);
     }
     @media (max-width: 980px) {
       .stage-grid { grid-template-columns: 1fr; }
+      .vol-rail {
+        flex-direction: row;
+        padding: 8px 12px;
+      }
+      .vol-slider-v {
+        writing-mode: horizontal-tb;
+        direction: ltr;
+        min-height: 0;
+        height: 18px;
+        width: 100%;
+      }
     }
 
     .canvas-shell {
@@ -443,6 +501,24 @@
       color: var(--text-dim);
     }
     .stat-pill strong { color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .fail-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      background: rgba(248, 113, 113, 0.14);
+      color: #fca5a5;
+    }
+    .fail-badge.multi {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: rgba(251, 191, 36, 0.14);
+      color: #fcd34d;
+    }
 
     .alt-bar {
       height: 10px;
@@ -535,8 +611,14 @@
         </div>
       </div>
 
-      <!-- Main Stage + Right Key/Hit HUD -->
+      <!-- Left Vertical Volume + Main Stage + Right Key/Hit HUD -->
       <div class="stage-grid">
+        <div class="vol-rail" title="Volume">
+          <span class="vol-val" id="val-vol">45%</span>
+          <input type="range" class="vol-slider-v" id="rng-vol" min="0" max="100" value="45" aria-label="Volume">
+          <button type="button" class="vol-mute-btn" id="btn-mute" title="Mute / Unmute">Vol</button>
+        </div>
+
         <div class="canvas-shell" id="canvas-shell">
           <canvas id="playfield-canvas"></canvas>
           <div class="stage-hud-tl">
@@ -636,7 +718,7 @@
               <label class="opt-ctrl">
                 <span>Style</span>
                 <select class="anl-select" id="sel-trail-style">
-                  <option value="glow" selected>Classic</option>
+                  <option value="glow" selected>Yellow Line</option>
                   <option value="window">Hit-Window</option>
                   <option value="keys">Key State</option>
                 </select>
@@ -647,7 +729,7 @@
               <label class="opt-ctrl"><input type="checkbox" id="chk-clicks" checked> Hit Markers</label>
               <label class="opt-ctrl"><input type="checkbox" id="chk-hitboxes"> Hitboxes</label>
               <label class="opt-ctrl"><input type="checkbox" id="chk-follow" checked> Follow Points</label>
-              <label class="opt-ctrl"><input type="checkbox" id="chk-judgments" checked> Judgments</label>
+              <label class="opt-ctrl"><input type="checkbox" id="chk-judgments"> Judgments</label>
             </div>
           </div>
 
@@ -656,7 +738,6 @@
             <div class="tray-row">
               <label class="opt-ctrl"><input type="checkbox" id="chk-audio" checked> Beatmap Music</label>
               <label class="opt-ctrl"><input type="checkbox" id="chk-hitsounds" checked> Hitsounds</label>
-              <label class="opt-ctrl"><span>Volume</span><input type="range" class="anl-range" id="rng-vol" min="0" max="100" value="45"><span id="val-vol">45%</span></label>
             </div>
             <div class="shortcuts-line">
               <span><span class="anl-kbd">Space</span> Play/Pause</span>
@@ -772,10 +853,11 @@
         clicks: true,
         hitboxes: false,
         follow: true,
-        judgments: true,
+        judgments: false,
         audio: true,
         hitsounds: true,
         volume: 0.45,
+        lastNonZeroVol: 45,
         stepMode: "frame",
       };
 
@@ -1025,6 +1107,31 @@
 
       function loadAnalysis(payload, initOpts) {
         analysis = A.prepareAnalysis(payload);
+        // Map each click to its hit judgment so hitmarker X colors match the hit result.
+        const clickJudgments = new Array(analysis.clicks.length).fill("miss");
+        for (let i = 0; i < analysis.hits.length; i++) {
+          const h = analysis.hits[i];
+          if (h.click_x == null || h.click_y == null || h.hit_error_ms == null) continue;
+          const targetT = h.time + h.hit_error_ms;
+          const startIdx = Math.max(0, A.lowerBound(analysis.clicks, targetT - 5, (c) => c.time));
+          const endIdx = Math.min(analysis.clicks.length, A.upperBound(analysis.clicks, targetT + 5, (c) => c.time));
+          let bestCi = -1;
+          let bestScore = Infinity;
+          for (let ci = startIdx; ci < endIdx; ci++) {
+            const c = analysis.clicks[ci];
+            const dist = Math.hypot(c.x - h.click_x, c.y - h.click_y);
+            const dt = Math.abs(c.time - targetT);
+            if (dist <= 2.0 && dt <= 5.0) {
+              const sc = dt + dist;
+              if (sc < bestScore) {
+                bestScore = sc;
+                bestCi = ci;
+              }
+            }
+          }
+          if (bestCi >= 0) clickJudgments[bestCi] = h.judgment;
+        }
+        analysis._clickJudgments = clickJudgments;
         A.initAnalyzerNav(analysis.session_id);
         A.updateUrlParams({ id: analysis.session_id });
 
@@ -1042,11 +1149,18 @@
         const r = analysis.replay;
         const b = analysis.beatmap;
         const modsTxt = r.mods === "NM" ? "NM" : "+" + r.mods;
+        let failBadgeHtml = "";
+        if (r.fail_kind === "normal_fail" && r.fail_display_time_ms != null) {
+          failBadgeHtml = ' <span class="fail-badge">Failed @ ' + A.escapeHtml(A.formatTimeMs(r.fail_display_time_ms, false)) + "</span>";
+        } else if (r.fail_kind === "multiplayer_fail" && r.fail_display_time_ms != null) {
+          failBadgeHtml = ' <span class="fail-badge multi">Multi Fail @ ' + A.escapeHtml(A.formatTimeMs(r.fail_display_time_ms, false)) + "</span>";
+        }
         document.getElementById("meta-title").textContent = b.full_title;
         document.getElementById("meta-sub").innerHTML =
           "<span><strong>" + A.escapeHtml(r.player) + "</strong></span>" +
           "<span>· " + A.escapeHtml(modsTxt) + "</span>" +
           "<span>· <strong>" + A.escapeHtml(r.grade) + "</strong> (" + r.accuracy.toFixed(2) + "%)</span>" +
+          failBadgeHtml +
           "<span>· CS " + b.cs.toFixed(1) + " / AR " + b.ar.toFixed(1) + " / OD " + b.od.toFixed(1) + "</span>" +
           (b.beatmap_url ? '<a href="' + A.escapeHtml(b.beatmap_url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:none;font-weight:700;">Beatmap ↗</a>' : "");
 
@@ -1426,29 +1540,68 @@
           }
         }
 
+        function hitColorRgb(judgment) {
+          if (judgment === "hit300") return "56, 214, 255";
+          if (judgment === "hit100") return "74, 222, 128";
+          if (judgment === "hit50") return "251, 191, 36";
+          if (judgment === "sliderbreak") return "251, 146, 60";
+          return "248, 113, 113";
+        }
+
+        function drawHitX(x, y, halfSize, rgba, width) {
+          ctx.beginPath();
+          ctx.moveTo(x - halfSize, y - halfSize);
+          ctx.lineTo(x + halfSize, y + halfSize);
+          ctx.moveTo(x + halfSize, y - halfSize);
+          ctx.lineTo(x - halfSize, y + halfSize);
+          ctx.strokeStyle = rgba;
+          ctx.lineWidth = width;
+          ctx.lineCap = "round";
+          ctx.stroke();
+        }
+
         if (opts.clicks) {
           const clicks = analysis.clicks;
+          const clickJudg = analysis._clickJudgments || [];
           const cStart = A.lowerBound(clicks, t - 460, (c) => c.time);
           const cEnd = A.upperBound(clicks, t, (c) => c.time);
+          const xHalf = Math.max(4.5, Math.min(7.5, 5.8 * scale));
+          const xW = Math.max(1.8, Math.min(2.6, 2.1 * scale));
           for (let i = cStart; i < cEnd; i++) {
             const c = clicks[i];
             const age = t - c.time;
             const ca = Math.max(0, 1 - age / 460);
-            const cx = toX(c.x), cy = toY(c.y);
-            const keyCol = (c.pressed & A.KEY_K1) ? "56, 214, 255"
-              : (c.pressed & A.KEY_K2) ? "192, 132, 252"
-              : (c.pressed & A.KEY_M1) ? "74, 222, 128"
-              : "251, 191, 36";
-            const ringR = 5 + (age / 460) * 11;
-            ctx.beginPath();
-            ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(${keyCol}, ${(ca * 0.9).toFixed(3)})`;
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.arc(cx, cy, 2.3, 0, Math.PI * 2);
-            ctx.fillStyle = `rgba(${keyCol}, ${ca.toFixed(3)})`;
-            ctx.fill();
+            if (ca <= 0.02) continue;
+            const rgbStr = hitColorRgb(clickJudg[i] || "miss");
+            drawHitX(toX(c.x), toY(c.y), xHalf, `rgba(${rgbStr}, ${ca.toFixed(3)})`, xW);
+          }
+
+          // Pure unclicked misses also show a red X on the missed object (skip if a miss click is already right there)
+          const hits = analysis.hits;
+          const mStart = A.lowerBound(hits, t - 460, (h) => h.time);
+          const mEnd = A.upperBound(hits, t, (h) => h.time);
+          const nearRad = (map.radius || 36) * 1.4;
+          const win50 = map.hit_window_50 || 150;
+          for (let i = mStart; i < mEnd; i++) {
+            const h = hits[i];
+            if (h.judgment !== "miss" || h.click_x != null) continue;
+            const obj = objects[h.object_index];
+            if (!obj) continue;
+            const age = t - h.time;
+            const ma = Math.max(0, 1 - age / 460);
+            if (ma <= 0.02) continue;
+            let hasNearbyClick = false;
+            const nc0 = A.lowerBound(clicks, h.time - win50, (c) => c.time);
+            const nc1 = A.upperBound(clicks, h.time + win50, (c) => c.time);
+            for (let ci = nc0; ci < nc1; ci++) {
+              if (Math.hypot(clicks[ci].x - obj.x, clicks[ci].y - obj.y) <= nearRad) {
+                hasNearbyClick = true;
+                break;
+              }
+            }
+            if (!hasNearbyClick) {
+              drawHitX(toX(obj.x), toY(obj.y), xHalf + 1.2, `rgba(248, 113, 113, ${ma.toFixed(3)})`, xW);
+            }
           }
         }
 
@@ -1470,6 +1623,7 @@
             }
           }
 
+          const thinW = Math.max(1.2, Math.min(2.2, 1.8 * scale));
           for (let i = fStart; i < fEnd; i++) {
             const ft0 = frames.t[i], ft1 = frames.t[i + 1];
             const frac = Math.max(0, Math.min(1, (ft1 - t0) / Math.max(1, opts.trailMs)));
@@ -1489,16 +1643,16 @@
               else if (k & A.KEY_M1) strokeCol = "#4ade80";
               else if (k & A.KEY_M2) strokeCol = "#fbbf24";
               else strokeCol = "#94a3b8";
-              ctx.globalAlpha = frac * 0.85;
+              ctx.globalAlpha = frac * 0.88;
             } else {
-              strokeCol = "#38d6ff";
-              ctx.globalAlpha = frac * 0.72;
+              strokeCol = "#facc15";
+              ctx.globalAlpha = frac * 0.92;
             }
             ctx.beginPath();
             ctx.moveTo(ax, ay);
             ctx.lineTo(bx, by);
             ctx.strokeStyle = strokeCol;
-            ctx.lineWidth = Math.max(1.5, frac * 8.5 * Math.min(1.4, scale));
+            ctx.lineWidth = thinW;
             ctx.stroke();
           }
           ctx.restore();
@@ -1537,6 +1691,30 @@
         ctx.fillStyle = "#ff4d6d";
         ctx.fill();
         ctx.restore();
+
+        // Compact fail indicator when paused/reached death on a normal failed replay
+        const rMeta = analysis.replay;
+        if (rMeta.fail_kind === "normal_fail" && rMeta.fail_time_ms != null && t >= rMeta.fail_time_ms - 40) {
+          const disp = rMeta.fail_display_time_ms != null ? rMeta.fail_display_time_ms : rMeta.fail_time_ms;
+          const failLabel = "FAILED @ " + A.formatTimeMs(disp, false);
+          ctx.save();
+          ctx.font = "700 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+          const tw = ctx.measureText(failLabel).width + 20;
+          const bx = (cssW - tw) * 0.5;
+          const by = 12;
+          ctx.fillStyle = "rgba(18, 22, 31, 0.88)";
+          ctx.strokeStyle = "rgba(248, 113, 113, 0.75)";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, tw, 24, 6);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#fca5a5";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(failLabel, cssW * 0.5, by + 12);
+          ctx.restore();
+        }
 
         ctx.restore();
         return curState;
@@ -1741,6 +1919,27 @@
           ctx.beginPath();
           ctx.arc(x, 5, 3, 0, Math.PI * 2);
           ctx.fill();
+        }
+
+        const rFail = analysis.replay;
+        if (rFail.fail_time_ms != null && (rFail.fail_kind === "normal_fail" || rFail.fail_kind === "multiplayer_fail")) {
+          const isNormal = rFail.fail_kind === "normal_fail";
+          const fx = Math.max(2, Math.min(cssW - 2, (rFail.fail_time_ms / dur) * cssW));
+          ctx.save();
+          ctx.strokeStyle = isNormal ? "#ef4444" : "#fbbf24";
+          ctx.lineWidth = 2;
+          if (!isNormal) ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(fx, 0);
+          ctx.lineTo(fx, cssH);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.font = "800 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.fillStyle = isNormal ? "#fca5a5" : "#fcd34d";
+          ctx.textAlign = fx > cssW - 42 ? "right" : "left";
+          ctx.textBaseline = "top";
+          ctx.fillText("FAIL", fx > cssW - 42 ? fx - 4 : fx + 4, 3);
+          ctx.restore();
         }
 
         ctx.fillStyle = "#ffffff";
@@ -2088,11 +2287,15 @@
         scrubberTip.style.left = Math.max(36, Math.min(rect.width - 36, e.clientX - rect.left)) + "px";
         let label = A.formatTimeMs(hoverMs, false);
         const tol = analysis.replay.duration_ms * 0.012;
-        for (let i = 0; i < analysis.misses.length; i++) {
-          if (Math.abs(analysis.misses[i].time - hoverMs) <= tol) {
-            const vm = A.getVerdictMeta(analysis.misses[i].verdict, analysis.misses[i].is_sliderbreak);
-            label += " · #" + (i + 1) + " " + vm.label;
-            break;
+        if (analysis.replay.fail_time_ms != null && Math.abs(analysis.replay.fail_time_ms - hoverMs) <= tol * 1.4) {
+          label += analysis.replay.fail_kind === "multiplayer_fail" ? " · Multi Fail" : " · Failed";
+        } else {
+          for (let i = 0; i < analysis.misses.length; i++) {
+            if (Math.abs(analysis.misses[i].time - hoverMs) <= tol) {
+              const vm = A.getVerdictMeta(analysis.misses[i].verdict, analysis.misses[i].is_sliderbreak);
+              label += " · #" + (i + 1) + " " + vm.label;
+              break;
+            }
           }
         }
         scrubberTip.textContent = label;
@@ -2149,10 +2352,22 @@
         else stopMusicPlayback();
       });
       document.getElementById("chk-hitsounds").addEventListener("change", (e) => { opts.hitsounds = e.target.checked; });
-      document.getElementById("rng-vol").addEventListener("input", (e) => {
-        opts.volume = Number(e.target.value) / 100;
-        document.getElementById("val-vol").textContent = e.target.value + "%";
+      const volSlider = document.getElementById("rng-vol");
+      const volValEl = document.getElementById("val-vol");
+      const muteBtn = document.getElementById("btn-mute");
+      function applyVolumePct(pct) {
+        const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+        if (clamped > 0) opts.lastNonZeroVol = clamped;
+        opts.volume = clamped / 100;
+        volSlider.value = String(clamped);
+        volValEl.textContent = clamped + "%";
+        muteBtn.classList.toggle("muted", clamped === 0);
+        muteBtn.textContent = clamped === 0 ? "Off" : "Vol";
         updateMusicVolume();
+      }
+      volSlider.addEventListener("input", (e) => applyVolumePct(e.target.value));
+      muteBtn.addEventListener("click", () => {
+        applyVolumePct(opts.volume > 0 ? 0 : (opts.lastNonZeroVol || 45));
       });
 
       document.querySelectorAll(".tab-btn").forEach((btn) => {

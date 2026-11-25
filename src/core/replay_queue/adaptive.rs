@@ -152,23 +152,69 @@ pub(crate) fn compute_adaptive_render_plan(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GameplayFailPatch {
+    pub ignore_fails_in_replays: bool,
+    pub hide_results_screen: bool,
+}
+
 #[cfg(test)]
 pub(crate) fn build_danser_spatch(
     plan: Option<&AdaptiveRenderPlan>,
     low_vram_nvenc: bool,
 ) -> Option<String> {
-    build_danser_spatch_with_quality(plan, low_vram_nvenc, None)
+    build_danser_spatch_with_options(plan, low_vram_nvenc, None, None)
 }
 
+#[cfg(test)]
 pub(crate) fn build_danser_spatch_with_quality(
     plan: Option<&AdaptiveRenderPlan>,
     low_vram_nvenc: bool,
     forced_quality: Option<crate::core::settings::RenderQuality>,
 ) -> Option<String> {
-    let Some(p) = plan else {
-        if !low_vram_nvenc && forced_quality.is_none() {
-            return None;
-        }
+    build_danser_spatch_with_options(plan, low_vram_nvenc, forced_quality, None)
+}
+
+pub(crate) fn build_danser_spatch_with_options(
+    plan: Option<&AdaptiveRenderPlan>,
+    low_vram_nvenc: bool,
+    forced_quality: Option<crate::core::settings::RenderQuality>,
+    gameplay_fail: Option<GameplayFailPatch>,
+) -> Option<String> {
+    let mut root = serde_json::Map::new();
+
+    if let Some(p) = plan {
+        let add_opts = if low_vram_nvenc {
+            format!(
+                "-movflags +faststart -maxrate {}k -bufsize {}k",
+                p.maxrate_kbps, p.bufsize_kbps
+            )
+        } else {
+            format!(
+                "-movflags +faststart -maxrate {}k -bufsize {}k -bf 3 -b_ref_mode middle -spatial_aq 1 -temporal_aq 1 -aq-strength 6 -rc-lookahead 20",
+                p.maxrate_kbps, p.bufsize_kbps
+            )
+        };
+        root.insert(
+            "Recording".to_owned(),
+            serde_json::json!({
+                "FrameWidth": p.width,
+                "FrameHeight": p.height,
+                "FPS": p.fps,
+                "Encoder": "h264_nvenc",
+                "AudioCodec": "aac",
+                "h264_nvenc": {
+                    "RateControl": "vbr",
+                    "Bitrate": format!("{}k", p.video_kbps),
+                    "Preset": if low_vram_nvenc { "p4" } else { "p5" },
+                    "AdditionalOptions": add_opts,
+                },
+                "aac": {
+                    "Bitrate": format!("{}k", p.audio_kbps),
+                },
+            }),
+        );
+    } else if low_vram_nvenc || forced_quality.is_some() {
         let mut recording = serde_json::Map::new();
         if let Some(quality) = forced_quality {
             let (w, h, fps) = quality.dimensions();
@@ -186,38 +232,26 @@ pub(crate) fn build_danser_spatch_with_quality(
                 }),
             );
         }
-        return Some(serde_json::json!({ "Recording": recording }).to_string());
-    };
-    let add_opts = if low_vram_nvenc {
-        format!(
-            "-movflags +faststart -maxrate {}k -bufsize {}k",
-            p.maxrate_kbps, p.bufsize_kbps
-        )
-    } else {
-        format!(
-            "-movflags +faststart -maxrate {}k -bufsize {}k -bf 3 -b_ref_mode middle -spatial_aq 1 -temporal_aq 1 -aq-strength 6 -rc-lookahead 20",
-            p.maxrate_kbps, p.bufsize_kbps
-        )
-    };
-    let val = serde_json::json!({
-        "Recording": {
-            "FrameWidth": p.width,
-            "FrameHeight": p.height,
-            "FPS": p.fps,
-            "Encoder": "h264_nvenc",
-            "AudioCodec": "aac",
-            "h264_nvenc": {
-                "RateControl": "vbr",
-                "Bitrate": format!("{}k", p.video_kbps),
-                "Preset": if low_vram_nvenc { "p4" } else { "p5" },
-                "AdditionalOptions": add_opts,
-            },
-            "aac": {
-                "Bitrate": format!("{}k", p.audio_kbps),
-            },
+        root.insert("Recording".to_owned(), serde_json::Value::Object(recording));
+    }
+
+    if let Some(gp) = gameplay_fail {
+        let mut gameplay = serde_json::Map::new();
+        gameplay.insert(
+            "IgnoreFailsInReplays".to_owned(),
+            serde_json::Value::Bool(gp.ignore_fails_in_replays),
+        );
+        if gp.hide_results_screen {
+            gameplay.insert("ShowResultsScreen".to_owned(), serde_json::Value::Bool(false));
         }
-    });
-    Some(val.to_string())
+        root.insert("Gameplay".to_owned(), serde_json::Value::Object(gameplay));
+    }
+
+    if root.is_empty() {
+        None
+    } else {
+        Some(serde_json::Value::Object(root).to_string())
+    }
 }
 
 async fn probe_mp4_duration_secs(
@@ -525,5 +559,35 @@ mod tests {
         assert_eq!(v10["Recording"]["FrameWidth"], 1920);
         assert_eq!(v10["Recording"]["FrameHeight"], 1080);
         assert_eq!(v10["Recording"]["FPS"], 60);
+
+        let nf_patch = build_danser_spatch_with_options(
+            None,
+            false,
+            None,
+            Some(GameplayFailPatch {
+                ignore_fails_in_replays: false,
+                hide_results_screen: true,
+            }),
+        )
+        .unwrap();
+        let vnf: serde_json::Value = serde_json::from_str(&nf_patch).unwrap();
+        assert_eq!(vnf["Gameplay"]["IgnoreFailsInReplays"], false);
+        assert_eq!(vnf["Gameplay"]["ShowResultsScreen"], false);
+        assert!(vnf.get("Recording").is_none());
+
+        let mp_patch = build_danser_spatch_with_options(
+            Some(&plan),
+            false,
+            None,
+            Some(GameplayFailPatch {
+                ignore_fails_in_replays: true,
+                hide_results_screen: false,
+            }),
+        )
+        .unwrap();
+        let vmp: serde_json::Value = serde_json::from_str(&mp_patch).unwrap();
+        assert_eq!(vmp["Gameplay"]["IgnoreFailsInReplays"], true);
+        assert!(vmp["Gameplay"].get("ShowResultsScreen").is_none());
+        assert_eq!(vmp["Recording"]["FrameWidth"], 1920);
     }
 }

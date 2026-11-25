@@ -33,8 +33,8 @@ use crate::{
     },
     core::{
         analyzer::{
-            analyze_osr_bytes, analyze_score_ref, get_cached_session, public_analyzer_base_url,
-            render_png::format_timestamp_ms, CachedAnalysis,
+            analyze_osr_bytes, analyze_score_ref, fail::FailKind, get_cached_session,
+            public_analyzer_base_url, render_png::format_timestamp_ms, CachedAnalysis,
         },
         commands::checks::check_authority_with_perms,
         events::interaction::spawn_interaction_component_expiry,
@@ -709,11 +709,25 @@ fn build_miss_embed_and_components(
         format!("+{}", p.replay.mods)
     };
 
+    let fail_tag = match (p.replay.fail_kind, p.replay.fail_display_time_ms) {
+        (FailKind::NormalFail, Some(t)) => format!(" · Failed @ `{}`", format_timestamp_ms(t)),
+        (FailKind::MultiplayerFail, Some(t)) => {
+            format!(" · Multi Fail @ `{}` (continued)", format_timestamp_ms(t))
+        }
+        _ => String::new(),
+    };
+
     if p.misses.is_empty() {
+        let status_line = match (p.replay.fail_kind, p.replay.fail_display_time_ms) {
+            (FailKind::NormalFail, Some(t)) => {
+                format!("No misses recorded before fail at `{}`.", format_timestamp_ms(t))
+            }
+            _ => "✅ **No misses or sliderbreaks detected!**".to_owned(),
+        };
         let desc = format!(
             "**{}**\n\
-             `{}` · `{mods_display}` · **{}** · `{:.2}%` · `{}/{}/{}/0`\n\n\
-             ✅ **No misses or sliderbreaks detected!**\n\
+             `{}` · `{mods_display}` · **{}** · `{:.2}%` · `{}/{}/{}/0`{fail_tag}\n\n\
+             {status_line}\n\
              UR: `{:.2}` (cvUR `{:.2}`) · Avg Offset: `{:+.1}ms` · Alt: `{:.1}%`",
             p.beatmap.full_title,
             p.replay.player,
@@ -727,8 +741,13 @@ fn build_miss_embed_and_components(
             p.stats.avg_offset_ms,
             p.stats.alternation_pct,
         );
+        let title = if p.replay.fail_kind == FailKind::NormalFail {
+            "Miss Analyzer — Failed Replay"
+        } else {
+            "Miss Analyzer — Clean Play"
+        };
         let embed = EmbedBuilder::new()
-            .title("Miss Analyzer — Clean Play")
+            .title(title)
             .description(desc)
             .build();
         let row = action_row(vec![link_button("▶ Open Replay Analyzer", replay_url)]);
@@ -753,7 +772,7 @@ fn build_miss_embed_and_components(
 
     let desc = format!(
         "**{}**\n\
-         `{}` · `{mods_display}` · **{}** (`{:.2}%`) · UR `{:.2}` (cvUR `{:.2}`)\n\
+         `{}` · `{mods_display}` · **{}** (`{:.2}%`) · UR `{:.2}` (cvUR `{:.2}`){fail_tag}\n\
          **{kind_lbl} {} / {}** @ `{}` · Verdict: **{}** ({click_info})\n\
          *{}*",
         p.beatmap.full_title,

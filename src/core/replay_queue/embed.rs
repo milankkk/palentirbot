@@ -13,7 +13,13 @@ use twilight_model::{
 };
 
 use crate::{
-    core::{BotConfig, Context},
+    core::{
+        analyzer::{
+            fail::{FailInfo, FailKind},
+            render_png::format_timestamp_ms,
+        },
+        BotConfig, Context,
+    },
     util::{
         builder::{text_select_row, EmbedBuilder, MessageBuilder},
         str::truncate_with_ellipsis,
@@ -40,6 +46,7 @@ pub(crate) fn build_replay_info_embed(
     map_id: u32,
     title_result: &TitleResult,
     adaptive_plan: Option<&AdaptiveRenderPlan>,
+    fail_info: Option<&FailInfo>,
 ) -> ReplayInfoEmbed {
     use crate::util::numbers::with_comma_int;
 
@@ -98,7 +105,16 @@ pub(crate) fn build_replay_info_embed(
 
     let embed_title = truncate_with_ellipsis(&title_result.title, 256, "...").into_owned();
 
-    let footer_text = match adaptive_plan {
+    let fail_suffix = match fail_info {
+        Some(fi) if fi.kind == FailKind::NormalFail => fi
+            .fail_time_ms
+            .map(|t| format!(" • Failed @ {}", format_timestamp_ms(t / fi.clock_rate))),
+        Some(fi) if fi.kind == FailKind::MultiplayerFail => fi
+            .fail_time_ms
+            .map(|t| format!(" • Multi Fail @ {}", format_timestamp_ms(t / fi.clock_rate))),
+        _ => None,
+    };
+    let mut footer_text = match adaptive_plan {
         Some(plan) => format!(
             "Played • Adaptive {}p{} ({:.1} Mbps)",
             plan.height,
@@ -107,6 +123,9 @@ pub(crate) fn build_replay_info_embed(
         ),
         None => "Played".to_owned(),
     };
+    if let Some(suf) = fail_suffix {
+        footer_text.push_str(&suf);
+    }
 
     let mut embed_builder = EmbedBuilder::new()
         .color(0x96DFE3)
@@ -265,7 +284,7 @@ pub(crate) async fn analyze_replay_for_info(
         "There was an error while analyzing the replay file.".to_owned()
     })?;
 
-    Ok(build_replay_info_embed(replay, map_id, &title_result, None))
+    Ok(build_replay_info_embed(replay, map_id, &title_result, None, None))
 }
 
 pub(crate) fn pp_version_label(id: &str) -> Option<&'static str> {

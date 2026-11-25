@@ -16,7 +16,12 @@ use twilight_model::{
 };
 
 use crate::{
-    core::{BotConfig, Context, ReplayStatus},
+    core::{
+        analyzer::fail::{
+            compute_normal_fail_render_end_secs, detect_osr_fail_for_render, FailInfo, FailKind,
+        },
+        BotConfig, Context, ReplayStatus,
+    },
     util::{
         builder::{action_row, link_button, MessageBuilder},
         ChannelExt, MessageExt,
@@ -35,14 +40,15 @@ pub(crate) use super::{
 
 use super::{
     adaptive::{
-        adaptive_discord_max_mb, build_danser_spatch_with_quality, clamp_oversized_mp4,
-        compute_adaptive_render_plan, estimate_rendered_duration_secs,
+        adaptive_discord_max_mb, build_danser_spatch_with_options, clamp_oversized_mp4,
+        compute_adaptive_render_plan, estimate_rendered_duration_secs, GameplayFailPatch,
     },
     cache::{build_render_cache_key, CachedRender},
     danser::{
         cleanup_danser_intermediate, cleanup_danser_outputs, run_cancellable, run_danser_attempt,
         should_retry_low_vram, DanserAttemptOutcome,
     },
+    data::TimePoints,
     embed::build_replay_info_embed,
     mapset::{
         resolve_and_ensure_beatmap, sweep_stale_temp_dirs, BeatmapResolveError, ResolvedBeatmap,
@@ -149,7 +155,7 @@ async fn process_single_replay(
         force_rerender,
         skip_info_embed,
         path,
-        replay,
+        mut replay,
         time_points,
         user,
         title: _,
@@ -273,11 +279,40 @@ async fn process_single_replay(
         eyre::bail!("replay path `{path:?}` has an unexpected form");
     };
 
+    let osr_bytes: Arc<[u8]> = match tokio::fs::read(&path).await {
+        Ok(b) => Arc::from(b),
+        Err(err) => {
+            let err = Report::from(err).wrap_err("failed to read queued .osr file");
+            warn!("{err:?}");
+            report_render_error(
+                &ctx,
+                input_channel,
+                web.as_deref(),
+                "Failed to read the queued replay file.",
+            )
+            .await;
+            return Err(err);
+        }
+    };
+    let osu_bytes: Arc<[u8]> = Arc::from(osu_bytes);
+
+    let fail_info: Option<FailInfo> = {
+        let osr_clone = Arc::clone(&osr_bytes);
+        let osu_clone = Arc::clone(&osu_bytes);
+        tokio::task::spawn_blocking(move || detect_osr_fail_for_render(&osr_clone, &osu_clone))
+            .await
+            .ok()
+            .flatten()
+    };
+    if fail_info.is_some_and(|f| f.kind == FailKind::NormalFail) {
+        replay.grade = Grade::F;
+    }
+
     let title_for_display = format!("{mapset_title} [{map_version}]");
     let title_result = match create_title(
         &replay,
         osu_path,
-        Arc::from(osu_bytes),
+        Arc::clone(&osu_bytes),
         &title_for_display,
         is_lazer,
         !skip_info_embed,
@@ -321,28 +356,64 @@ async fn process_single_replay(
         .await;
     }
 
-    let osr_bytes = match tokio::fs::read(&path).await {
-        Ok(b) => b,
-        Err(err) => {
-            let err = Report::from(err).wrap_err("failed to read queued .osr file for cache key");
-            warn!("{err:?}");
-            report_render_error(
-                &ctx,
-                input_channel,
-                web.as_deref(),
-                "Failed to read the queued replay file.",
+    // Distinguish normal solo fails from multiplayer fails for Danser rendering:
+    // - NormalFail: enable Danser fail handling (`IgnoreFailsInReplays: false`, hide results screen)
+    //   and cap `-end` shortly after the fail timestamp (when user did not override `end`).
+    // - MultiplayerFail: force `IgnoreFailsInReplays: true` and keep full beatmap length so the
+    //   player's continuation after failing renders all the way to the end.
+    let (effective_time_points, gameplay_fail_patch) = match fail_info {
+        Some(fi) if fi.kind == FailKind::NormalFail => {
+            let auto_end = compute_normal_fail_render_end_secs(
+                &fi,
+                title_result.map_last_obj_ms,
+                time_points.start,
+                time_points.end,
+            );
+            let eff_end = if time_points.end > 0 {
+                time_points.end
+            } else {
+                auto_end.unwrap_or(0)
+            };
+            info!(
+                fail_ms = ?fi.fail_time_ms,
+                auto_end_secs = ?auto_end,
+                effective_end_secs = eff_end,
+                "Detected normal solo fail; limiting Danser render to fail point"
+            );
+            (
+                TimePoints {
+                    start: time_points.start,
+                    end: eff_end,
+                },
+                Some(GameplayFailPatch {
+                    ignore_fails_in_replays: false,
+                    hide_results_screen: true,
+                }),
             )
-            .await;
-            return Err(err);
         }
+        Some(fi) if fi.kind == FailKind::MultiplayerFail => {
+            info!(
+                fail_ms = ?fi.fail_time_ms,
+                "Detected multiplayer fail continuation; forcing full-map Danser render"
+            );
+            (
+                time_points,
+                Some(GameplayFailPatch {
+                    ignore_fails_in_replays: true,
+                    hide_results_screen: false,
+                }),
+            )
+        }
+        _ => (time_points, None),
     };
+
     let cache_key = build_render_cache_key(
         &osr_bytes,
         beatmap_hash.unwrap_or(""),
         &settings_bytes,
         effective_quality,
-        time_points.start,
-        time_points.end,
+        effective_time_points.start,
+        effective_time_points.end,
         pitch,
         skin.as_deref(),
         effective_skip_intro,
@@ -380,8 +451,8 @@ async fn process_single_replay(
                 title_result.map_first_obj_ms,
                 title_result.map_last_obj_ms,
                 replay.mods,
-                time_points.start,
-                time_points.end,
+                effective_time_points.start,
+                effective_time_points.end,
                 effective_skip_intro,
             );
             let adaptive_plan = compute_adaptive_render_plan(
@@ -458,10 +529,11 @@ async fn process_single_replay(
             let mut actual_loaded_skin: Option<String> = None;
             for attempt in 1..=2u8 {
                 let low_vram_nvenc = attempt == 2;
-                let spatch_owned = build_danser_spatch_with_quality(
+                let spatch_owned = build_danser_spatch_with_options(
                     adaptive_plan.as_ref(),
                     low_vram_nvenc,
                     forced_quality_patch,
+                    gameplay_fail_patch,
                 );
                 let attempt_outcome = run_danser_attempt(
                     &ctx,
@@ -470,7 +542,7 @@ async fn process_single_replay(
                     &canonical_path,
                     &settings,
                     filename,
-                    &time_points,
+                    &effective_time_points,
                     pitch,
                     effective_skin_override.as_deref(),
                     effective_skip_intro,
@@ -756,6 +828,8 @@ async fn process_single_replay(
                 "skin": resolved_skin,
                 "is_lazer": is_lazer,
                 "play_timestamp": replay.timestamp,
+                "fail_kind": fail_info.map(|f| f.kind.as_str()).unwrap_or("none"),
+                "fail_time_ms": fail_info.and_then(|f| f.fail_time_ms).and_then(finite_opt),
             })
             .to_string();
 
@@ -900,7 +974,13 @@ async fn process_single_replay(
 
         let mut link_row_for_msg = Some(link_buttons_row);
         if !skip_info_embed {
-            let info = build_replay_info_embed(&replay, map_id, &title_result, adaptive_plan.as_ref());
+            let info = build_replay_info_embed(
+                &replay,
+                map_id,
+                &title_result,
+                adaptive_plan.as_ref(),
+                fail_info.as_ref(),
+            );
             let row = link_row_for_msg.take().expect("link row present");
             let (components, expiry_components) = match info.pp_select_row {
                 Some(pp_row) => (vec![pp_row, row.clone()], Some(vec![row])),

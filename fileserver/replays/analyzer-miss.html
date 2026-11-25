@@ -105,6 +105,24 @@
       letter-spacing: 0.05em;
       color: var(--text-muted);
     }
+    .fail-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      background: rgba(248, 113, 113, 0.14);
+      color: #fca5a5;
+    }
+    .fail-badge.multi {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: rgba(251, 191, 36, 0.14);
+      color: #fcd34d;
+    }
     .sum-v {
       font-size: 1.2rem;
       font-weight: 900;
@@ -407,7 +425,7 @@
 
       <!-- Zero-Miss Banner -->
       <section class="fc-banner" id="fc-banner">
-        <div style="font-size:1.1rem;font-weight:800;margin-bottom:10px;">No misses or sliderbreaks.</div>
+        <div id="fc-banner-title" style="font-size:1.1rem;font-weight:800;margin-bottom:10px;">No misses or sliderbreaks.</div>
         <a class="anl-btn primary" id="fc-replay-link" href="/analyzer/replay">Open in Replay</a>
       </section>
 
@@ -798,11 +816,19 @@
         badge.textContent = String(missCount);
         badge.style.display = "inline-block";
 
+        let failBadgeHtml = "";
+        if (r.fail_kind === "normal_fail" && r.fail_display_time_ms != null) {
+          failBadgeHtml = ' <span class="fail-badge">Failed @ ' + A.escapeHtml(A.formatTimeMs(r.fail_display_time_ms, false)) + "</span>";
+        } else if (r.fail_kind === "multiplayer_fail" && r.fail_display_time_ms != null) {
+          failBadgeHtml = ' <span class="fail-badge multi">Multi Fail @ ' + A.escapeHtml(A.formatTimeMs(r.fail_display_time_ms, false)) + "</span>";
+        }
+
         document.getElementById("meta-title").textContent = b.full_title;
         document.getElementById("meta-sub").innerHTML =
           "<span><strong>" + A.escapeHtml(r.player) + "</strong></span>" +
           "<span>· " + A.escapeHtml(modsTxt) + "</span>" +
           "<span>· <strong>" + A.escapeHtml(r.grade) + "</strong> (" + r.accuracy.toFixed(2) + "%)</span>" +
+          failBadgeHtml +
           "<span>· CS " + b.cs.toFixed(1) + " / AR " + b.ar.toFixed(1) + " / OD " + b.od.toFixed(1) + "</span>";
 
         const replayHref = "/analyzer/replay?id=" + encodeURIComponent(analysis.session_id);
@@ -815,6 +841,12 @@
         computeFiltered();
 
         const hasMisses = missCount > 0;
+        const fcBannerTitle = document.getElementById("fc-banner-title");
+        if (fcBannerTitle) {
+          fcBannerTitle.textContent = (r.fail_kind === "normal_fail" && r.fail_display_time_ms != null)
+            ? ("No misses recorded before fail @ " + A.formatTimeMs(r.fail_display_time_ms, false) + ".")
+            : "No misses or sliderbreaks.";
+        }
         document.getElementById("fc-banner").classList.toggle("show", !hasMisses);
         document.getElementById("toolbar-row").style.display = hasMisses ? "flex" : "none";
         inspectorGrid.classList.toggle("hidden", !hasMisses || viewMode === "grid");

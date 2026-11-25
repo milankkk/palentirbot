@@ -4,7 +4,10 @@
 use osu_db::Replay;
 use serde::Serialize;
 
-use super::beatmap::{HitObject, HitObjectKind, ParsedBeatmap, Point};
+use super::{
+    beatmap::{HitObject, HitObjectKind, ParsedBeatmap, Point},
+    fail::{detect_replay_fail, FailInfo, FailKind},
+};
 
 pub const KEY_M1: u8 = 1;
 pub const KEY_M2: u8 = 2;
@@ -150,6 +153,7 @@ pub struct SimulationOutput {
     pub misses: Vec<MissRecord>,
     pub stats: HitStats,
     pub diagnostics: DiagnosticsSummary,
+    pub fail: FailInfo,
 }
 
 pub fn decode_replay_frames(replay: &Replay) -> Vec<ReplayFrame> {
@@ -167,6 +171,16 @@ pub fn decode_replay_frames(replay: &Replay) -> Vec<ReplayFrame> {
             continue;
         }
         let bits = (act.z as u32 & 0x0f) as u8;
+        // osu!stable writes 1-2 leading intro-skip sentinel frames at (256, -500) before the
+        // negative seek frame; keep accumulating `cur_time` above but do not emit them as real
+        // cursor samples (otherwise sorting puts a y=-500 spike inside the playfield timeline).
+        if frames.is_empty()
+            && bits == 0
+            && (act.x - 256.0).abs() < 0.01
+            && (act.y + 500.0).abs() < 0.01
+        {
+            continue;
+        }
         frames.push(ReplayFrame {
             time: cur_time,
             x: act.x,
@@ -180,7 +194,7 @@ pub fn decode_replay_frames(replay: &Replay) -> Vec<ReplayFrame> {
 }
 
 /// Detect rising-edge key presses matching osu! semantics (ignoring M1 while K1 held, M2 while K2 held).
-fn extract_clicks_and_holds(frames: &[ReplayFrame]) -> (Vec<ClickEvent>, Vec<f64>, [u32; 4], f64) {
+pub(crate) fn extract_clicks_and_holds(frames: &[ReplayFrame]) -> (Vec<ClickEvent>, Vec<f64>, [u32; 4], f64) {
     let mut clicks = Vec::with_capacity(frames.len() / 8);
     let mut hold_durations: Vec<f64> = Vec::new();
     let mut key_down_time: [Option<f64>; 4] = [None; 4];
@@ -306,8 +320,30 @@ pub fn interpolate_cursor(frames: &[ReplayFrame], time_ms: f64) -> (Point, u8) {
 }
 
 pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput {
-    let frames = decode_replay_frames(replay);
-    let (clicks, hold_durations, key_counts, alternation_pct) = extract_clicks_and_holds(&frames);
+    let mut frames = decode_replay_frames(replay);
+    let (mut clicks, mut hold_durations, mut key_counts, mut alternation_pct) =
+        extract_clicks_and_holds(&frames);
+
+    let fail = detect_replay_fail(map, replay, &frames, &clicks);
+    let normal_fail_cutoff = if fail.kind == FailKind::NormalFail {
+        let cutoff = fail
+            .cutoff_time_ms
+            .unwrap_or_else(|| frames.last().map_or(0.0, |f| f.time));
+        // Trim any post-fail trailing frames (e.g. fail-animation cursor drift) so playback,
+        // cursor trails, miss snapshots, click stats, and frametime diagnostics stay clean.
+        let orig_len = frames.len();
+        frames.retain(|f| f.time <= cutoff + 20.0);
+        if frames.len() != orig_len {
+            let (c, h, kc, alt) = extract_clicks_and_holds(&frames);
+            clicks = c;
+            hold_durations = h;
+            key_counts = kc;
+            alternation_pct = alt;
+        }
+        Some(cutoff)
+    } else {
+        None
+    };
 
     let last_frame_time = frames.last().map_or(0.0, |f| f.time);
     let radius = map.radius;
@@ -342,8 +378,15 @@ pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput
     let mut prev_obj_missed = false;
 
     for obj in &map.objects {
-        if last_frame_time > 0.0 && obj.start_time - hit50 > last_frame_time + 500.0 {
-            // Replay ended early (fail/quit) — stop recording phantom misses after replay end
+        if let Some(cutoff) = normal_fail_cutoff {
+            if fail.max_objects.is_some_and(|max_o| obj.index >= max_o) {
+                break;
+            }
+            if obj.start_time > cutoff + 15.0 {
+                break;
+            }
+        } else if last_frame_time > 0.0 && obj.start_time > last_frame_time + 250.0 {
+            // Truncated non-fail replay (e.g. NF/RX cut short) — stop fabricating misses after replay end
             break;
         }
 
@@ -441,6 +484,14 @@ pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput
                     });
                     prev_obj_missed = false;
                 } else {
+                    if let Some(cutoff) = normal_fail_cutoff {
+                        // On a NormalFail, if this circle wasn't early-missed and its late hit
+                        // window hadn't even closed before death, the player died before it could
+                        // miss — stop cleanly instead of emitting a post-fail phantom miss.
+                        if early_miss_click.is_none() && obj.start_time + hit50 > cutoff + 30.0 {
+                            break;
+                        }
+                    }
                     if let Some(ci) = early_miss_click {
                         click_used[ci] = true;
                     }
@@ -494,13 +545,18 @@ pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput
                     head_click_xy = Some((c.x, c.y));
                     hit_errors.push(err);
                 } else {
+                    if let Some(cutoff) = normal_fail_cutoff {
+                        if obj.start_time + hit50 > cutoff + 30.0 {
+                            break;
+                        }
+                    }
                     // Missed slider head = sliderbreak at head!
                     slider_broke_at = Some((obj.start_time, obj_pos, "Missed slider head"));
                 }
 
-                // Evaluate slider ticks & repeats
+                // Evaluate slider ticks & repeats (skip ticks occurring after a NormalFail cutoff)
                 let mut tracking = head_hit;
-                let mut parts_total: u32 = 1 + obj.ticks.len() as u32 + 1; // head + ticks/repeats + tail
+                let mut parts_total: u32 = 1; // head
                 let mut parts_hit: u32 = u32::from(head_hit);
 
                 if head_hit {
@@ -511,6 +567,10 @@ pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput
                 }
 
                 for tick in &obj.ticks {
+                    if normal_fail_cutoff.is_some_and(|cutoff| tick.time > cutoff + 15.0) {
+                        break;
+                    }
+                    parts_total += 1;
                     let (cur_pt, keys) = interpolate_cursor(&frames, tick.time);
                     let any_key = (keys & (KEY_M1 | KEY_M2 | KEY_K1 | KEY_K2)) != 0;
                     let tick_pt = Point::new(tick.x, tick.y);
@@ -539,20 +599,23 @@ pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput
                     }
                 }
 
-                // Slider end check (36ms classic leniency)
+                // Slider end check (36ms classic leniency; skip if slider tail lies past NormalFail cutoff)
                 let tail_check_t = (obj.end_time - 36.0).max(obj.start_time + (obj.end_time - obj.start_time) * 0.5);
-                let tail_pos = obj.slider_pos_at_time(tail_check_t);
-                let (cur_tail, tail_keys) = interpolate_cursor(&frames, tail_check_t);
-                let tail_held = (tail_keys & (KEY_M1 | KEY_M2 | KEY_K1 | KEY_K2)) != 0;
-                let tail_in = if tracking {
-                    cur_tail.dist_sq(tail_pos) <= follow_radius_sq
-                } else {
-                    cur_tail.dist_sq(tail_pos) <= radius_sq
-                };
-                if tail_held && tail_in {
-                    parts_hit += 1;
-                    combo += 1;
-                    max_combo = max_combo.max(combo);
+                if normal_fail_cutoff.is_none_or(|cutoff| tail_check_t <= cutoff + 15.0) {
+                    parts_total += 1;
+                    let tail_pos = obj.slider_pos_at_time(tail_check_t);
+                    let (cur_tail, tail_keys) = interpolate_cursor(&frames, tail_check_t);
+                    let tail_held = (tail_keys & (KEY_M1 | KEY_M2 | KEY_K1 | KEY_K2)) != 0;
+                    let tail_in = if tracking {
+                        cur_tail.dist_sq(tail_pos) <= follow_radius_sq
+                    } else {
+                        cur_tail.dist_sq(tail_pos) <= radius_sq
+                    };
+                    if tail_held && tail_in {
+                        parts_hit += 1;
+                        combo += 1;
+                        max_combo = max_combo.max(combo);
+                    }
                 }
                 if parts_total == 0 {
                     parts_total = 1;
@@ -659,6 +722,7 @@ pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput
         misses,
         stats,
         diagnostics,
+        fail,
     }
 }
 
