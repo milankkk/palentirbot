@@ -606,6 +606,9 @@
           <div class="anl-meta-sub" id="meta-sub"></div>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+          <select class="anl-select" id="sel-skin" title="Replay skin (visuals &amp; hitsounds)" style="max-width:210px;">
+            <option value="">Analyzer Default</option>
+          </select>
           <a class="anl-btn sm primary" id="open-miss-btn" href="/analyzer/miss">Inspect Misses</a>
           <button type="button" class="anl-btn sm" id="new-session-btn">New Replay</button>
         </div>
@@ -718,7 +721,8 @@
               <label class="opt-ctrl">
                 <span>Style</span>
                 <select class="anl-select" id="sel-trail-style">
-                  <option value="glow" selected>Yellow Line</option>
+                  <option value="auto" selected>Auto (Skin / Yellow)</option>
+                  <option value="glow">Yellow Line</option>
                   <option value="window">Hit-Window</option>
                   <option value="keys">Key State</option>
                 </select>
@@ -738,6 +742,7 @@
             <div class="tray-row">
               <label class="opt-ctrl"><input type="checkbox" id="chk-audio" checked> Beatmap Music</label>
               <label class="opt-ctrl"><input type="checkbox" id="chk-hitsounds" checked> Hitsounds</label>
+              <label class="opt-ctrl"><span>HS Vol</span><input type="range" class="anl-range" id="rng-hs-vol" min="0" max="100" value="80"><span id="val-hs-vol">80%</span></label>
             </div>
             <div class="shortcuts-line">
               <span><span class="anl-kbd">Space</span> Play/Pause</span>
@@ -845,10 +850,16 @@
       let useFallbackAudio = false;
       let fallbackReady = false;
 
+      const SKIN_STORAGE_KEY = "osu_analyzer_replay_skin";
+      const SILENT_SOUND = Symbol("silent");
+      const skinCache = new Map();
+      let activeSkin = null;
+      let skinLoadSeq = 0;
+
       const opts = {
         bgDim: 0.35,
         trailMs: 220,
-        trailStyle: "glow",
+        trailStyle: "auto",
         approach: true,
         clicks: true,
         hitboxes: false,
@@ -856,9 +867,11 @@
         judgments: false,
         audio: true,
         hitsounds: true,
+        hsVolume: 0.80,
         volume: 0.45,
         lastNonZeroVol: 45,
         stepMode: "frame",
+        skinId: "",
       };
 
       // DOM refs
@@ -1038,25 +1051,305 @@
         }
       }
 
+      // =====================================================================
+      // Replay Skin Loader & Real Skin Hitsound Engine
+      // =====================================================================
+      const SAMPLE_SET_NAMES = { 1: "normal", 2: "soft", 3: "drum" };
+
+      function loadSkinImage(assetRef) {
+        if (!assetRef || !assetRef.url) return Promise.resolve(null);
+        return new Promise((resolve) => {
+          const img = new Image();
+          img.crossOrigin = "anonymous";
+          img.onload = () => {
+            const nw = img.naturalWidth || 0;
+            const nh = img.naturalHeight || 0;
+            const scaleDiv = assetRef.is_2x ? 2 : 1;
+            resolve({
+              img,
+              is2x: Boolean(assetRef.is_2x),
+              nw,
+              nh,
+              lw: nw / scaleDiv,
+              lh: nh / scaleDiv,
+              blank: nw <= 1 && nh <= 1,
+            });
+          };
+          img.onerror = () => resolve(null);
+          img.src = assetRef.url;
+        });
+      }
+
+      async function decodeSkinSounds(skinState) {
+        if (!skinState || !skinState.rawSounds) return;
+        const ctx = ensureAudioCtx();
+        if (!ctx) return;
+        const tasks = [];
+        for (const [key, arrBuf] of Object.entries(skinState.rawSounds)) {
+          if (skinState.sounds[key] !== undefined) continue;
+          if (!arrBuf || arrBuf.byteLength < 64) {
+            skinState.sounds[key] = SILENT_SOUND;
+            continue;
+          }
+          tasks.push(
+            ctx.decodeAudioData(arrBuf.slice(0))
+              .then((decoded) => {
+                skinState.sounds[key] = decoded;
+              })
+              .catch(() => {
+                // Dummy/silent WAVs in osu! skins intentionally fail decode; keep silent instead of fallback.
+                skinState.sounds[key] = SILENT_SOUND;
+              })
+          );
+        }
+        if (tasks.length) await Promise.all(tasks);
+      }
+
+      function getTintedSprite(skinState, key, spriteObj, rgb) {
+        if (!spriteObj || spriteObj.blank || !spriteObj.img) return null;
+        const cacheKey = key + ":" + rgb[0] + "," + rgb[1] + "," + rgb[2];
+        if (skinState.tintCache.has(cacheKey)) return skinState.tintCache.get(cacheKey);
+        const c = document.createElement("canvas");
+        c.width = spriteObj.nw;
+        c.height = spriteObj.nh;
+        const octx = c.getContext("2d");
+        octx.drawImage(spriteObj.img, 0, 0);
+        octx.globalCompositeOperation = "source-in";
+        octx.fillStyle = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+        octx.fillRect(0, 0, c.width, c.height);
+        octx.globalCompositeOperation = "multiply";
+        octx.drawImage(spriteObj.img, 0, 0);
+        octx.globalCompositeOperation = "destination-in";
+        octx.drawImage(spriteObj.img, 0, 0);
+        const wrapped = { img: c, lw: spriteObj.lw, lh: spriteObj.lh, nw: spriteObj.nw, nh: spriteObj.nh, blank: false };
+        skinState.tintCache.set(cacheKey, wrapped);
+        return wrapped;
+      }
+
+      async function selectReplaySkin(skinId, persist) {
+        const id = String(skinId || "");
+        opts.skinId = id;
+        const selEl = document.getElementById("sel-skin");
+        if (selEl && selEl.value !== id) selEl.value = id;
+        if (persist) {
+          try {
+            if (id) localStorage.setItem(SKIN_STORAGE_KEY, id);
+            else localStorage.removeItem(SKIN_STORAGE_KEY);
+          } catch (_) {}
+        }
+
+        const mySeq = ++skinLoadSeq;
+        if (!id) {
+          activeSkin = null;
+          if (audioStatusNote.textContent.startsWith("Loading skin")) audioStatusNote.textContent = "";
+          if (analysis) renderFrame();
+          return;
+        }
+
+        if (skinCache.has(id)) {
+          activeSkin = skinCache.get(id);
+          decodeSkinSounds(activeSkin).catch(() => {});
+          if (audioStatusNote.textContent.startsWith("Loading skin")) audioStatusNote.textContent = "";
+          if (analysis) renderFrame();
+          return;
+        }
+
+        audioStatusNote.textContent = "Loading skin…";
+        try {
+          const res = await fetch("/api/analyzer/skin-manifest?skin=" + encodeURIComponent(id), {
+            credentials: "same-origin",
+          });
+          const data = await res.json().catch(() => null);
+          if (mySeq !== skinLoadSeq) return;
+          if (!res.ok || !data || !data.ok || !data.skin) {
+            throw new Error((data && data.error) || "Failed to load skin.");
+          }
+          const m = data.skin;
+          const spriteKeys = [
+            "hitcircle", "hitcircleoverlay", "approachcircle",
+            "cursor", "cursormiddle", "cursortrail",
+            "sliderb", "sliderfollowcircle", "reversearrow",
+            "sliderscorepoint", "followpoint",
+            "hit0", "hit50", "hit100", "hit300",
+          ];
+          const sprites = {};
+          const imgJobs = spriteKeys.map((k) =>
+            loadSkinImage(m.sprites && m.sprites[k]).then((resImg) => { sprites[k] = resImg; })
+          );
+          const digits = {};
+          const digitMap = (m.sprites && m.sprites.digits) || {};
+          for (let d = 0; d <= 9; d++) {
+            const dk = String(d);
+            imgJobs.push(loadSkinImage(digitMap[dk]).then((resImg) => { digits[dk] = resImg; }));
+          }
+
+          const rawSounds = {};
+          const soundUrls = m.sounds || {};
+          const sndJobs = Object.entries(soundUrls).map(([k, url]) =>
+            fetch(url, { credentials: "same-origin" })
+              .then((r) => (r.ok ? r.arrayBuffer() : null))
+              .then((buf) => { rawSounds[k] = buf; })
+              .catch(() => { rawSounds[k] = null; })
+          );
+
+          await Promise.all(imgJobs);
+          if (mySeq !== skinLoadSeq) return;
+
+          const skinState = {
+            id: m.id,
+            label: m.label,
+            general: m.general || {},
+            colours: m.colours || { combos: [] },
+            fonts: m.fonts || { hit_circle_prefix: "default", hit_circle_overlap: -2 },
+            sprites,
+            digits,
+            rawSounds,
+            sounds: {},
+            tintCache: new Map(),
+          };
+          skinCache.set(id, skinState);
+          activeSkin = skinState;
+          if (analysis) renderFrame();
+
+          await Promise.all(sndJobs);
+          if (mySeq !== skinLoadSeq) return;
+          if (audioCtx) await decodeSkinSounds(skinState);
+          if (audioStatusNote.textContent.startsWith("Loading skin")) audioStatusNote.textContent = "";
+        } catch (err) {
+          if (mySeq !== skinLoadSeq) return;
+          activeSkin = null;
+          audioStatusNote.textContent = "Skin load failed";
+          if (analysis) renderFrame();
+        }
+      }
+
+      async function initSkinList() {
+        const selEl = document.getElementById("sel-skin");
+        if (!selEl) return;
+        let saved = "";
+        try { saved = localStorage.getItem(SKIN_STORAGE_KEY) || ""; } catch (_) {}
+        try {
+          const res = await fetch("/api/analyzer/skins", { credentials: "same-origin" });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || !data.ok || !Array.isArray(data.skins)) return;
+          selEl.innerHTML = '<option value="">Analyzer Default</option>';
+          for (let i = 0; i < data.skins.length; i++) {
+            const sk = data.skins[i];
+            const baseLbl = sk.label || sk.id;
+            const iniLbl = (sk.ini_name || "").trim();
+            const opt = document.createElement("option");
+            opt.value = sk.id;
+            if (iniLbl && iniLbl.toLowerCase() !== baseLbl.toLowerCase() && !baseLbl.toLowerCase().includes(iniLbl.toLowerCase())) {
+              opt.textContent = baseLbl + " (" + iniLbl + ")";
+            } else {
+              opt.textContent = baseLbl;
+            }
+            if (sk.author) opt.title = (iniLbl || baseLbl) + " · by " + sk.author;
+            selEl.appendChild(opt);
+          }
+          if (saved && [...selEl.options].some((o) => o.value === saved)) {
+            selEl.value = saved;
+            selectReplaySkin(saved, false);
+          }
+        } catch (_) {}
+      }
+
+      function playDecodedBuffer(buf, volScale) {
+        if (!buf || buf === SILENT_SOUND) return false;
+        const ctx = ensureAudioCtx();
+        if (!ctx) return false;
+        const finalVol = Math.min(1.0, opts.volume * opts.hsVolume * volScale);
+        if (finalVol <= 0.002) return true;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const gain = ctx.createGain();
+        gain.gain.value = finalVol;
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(ctx.currentTime);
+        return true;
+      }
+
+      function playSkinEvent(ev) {
+        if (!activeSkin) return false;
+        const sounds = activeSkin.sounds;
+        const setName = SAMPLE_SET_NAMES[ev.sampleSet] || "normal";
+        const addName = SAMPLE_SET_NAMES[ev.additionSet] || setName;
+        const vol = Math.max(0.08, Math.min(1.0, ev.vol || 1.0));
+
+        if (ev.kind === "combobreak") {
+          const cb = sounds["combobreak"];
+          if (cb === SILENT_SOUND) return true;
+          if (cb) return playDecodedBuffer(cb, 0.85);
+          return false;
+        }
+        if (ev.kind === "slidertick") {
+          const k = setName + "-slidertick";
+          const buf = sounds[k] !== undefined ? sounds[k] : sounds["normal-slidertick"];
+          if (buf === SILENT_SOUND) return true;
+          if (buf) return playDecodedBuffer(buf, vol * 0.78);
+          return false;
+        }
+
+        // Standard hit: always hitnormal + active addition bits (2=whistle, 4=finish, 8=clap)
+        const normKey = setName + "-hitnormal";
+        const normBuf = sounds[normKey] !== undefined ? sounds[normKey] : sounds["normal-hitnormal"];
+        let playedAny = false;
+        if (normBuf === SILENT_SOUND) {
+          playedAny = true;
+        } else if (normBuf) {
+          playedAny = playDecodedBuffer(normBuf, vol * 0.85) || playedAny;
+        }
+
+        const hs = ev.hitSound || 0;
+        const additions = [
+          [2, "hitwhistle"],
+          [4, "hitfinish"],
+          [8, "hitclap"],
+        ];
+        for (let i = 0; i < additions.length; i++) {
+          if (hs & additions[i][0]) {
+            const ak = addName + "-" + additions[i][1];
+            const abuf = sounds[ak] !== undefined ? sounds[ak] : sounds["normal-" + additions[i][1]];
+            if (abuf && abuf !== SILENT_SOUND) {
+              playedAny = playDecodedBuffer(abuf, vol * 0.82) || playedAny;
+            }
+          }
+        }
+        return playedAny;
+      }
+
       function playSynthHitsound(kind) {
-        if (!opts.hitsounds || opts.volume <= 0.005) return;
+        if (!opts.hitsounds || opts.volume <= 0.005 || opts.hsVolume <= 0.005) return;
         const ctx = ensureAudioCtx();
         if (!ctx) return;
         const now = ctx.currentTime;
         const gain = ctx.createGain();
-        const vol = opts.volume * 0.24;
+        const vol = opts.volume * opts.hsVolume * 0.28;
         gain.connect(ctx.destination);
 
-        if (kind === "miss" || kind === "sliderbreak") {
+        if (kind === "miss" || kind === "sliderbreak" || kind === "combobreak") {
           const osc = ctx.createOscillator();
           osc.type = "sine";
-          osc.frequency.setValueAtTime(kind === "miss" ? 175 : 230, now);
+          osc.frequency.setValueAtTime(kind === "sliderbreak" ? 230 : 175, now);
           osc.frequency.exponentialRampToValueAtTime(80, now + 0.085);
           gain.gain.setValueAtTime(vol * 0.7, now);
           gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.095);
           osc.connect(gain);
           osc.start(now);
           osc.stop(now + 0.1);
+          return;
+        }
+        if (kind === "slidertick") {
+          const osc = ctx.createOscillator();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(1050, now);
+          osc.frequency.exponentialRampToValueAtTime(640, now + 0.02);
+          gain.gain.setValueAtTime(vol * 0.42, now);
+          gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.024);
+          osc.connect(gain);
+          osc.start(now);
+          osc.stop(now + 0.026);
           return;
         }
 
@@ -1071,14 +1364,121 @@
         osc.stop(now + 0.05);
       }
 
+      function buildSoundEvents(anl) {
+        const events = [];
+        const objects = anl.objects || [];
+        const hits = anl.hits || [];
+        let prevCombo = 0;
+
+        for (let i = 0; i < hits.length; i++) {
+          const h = hits[i];
+          const obj = objects[h.object_index];
+          if (!obj) {
+            prevCombo = h.combo_after || 0;
+            continue;
+          }
+          const sSet = obj.sample_set || 1;
+          const aSet = obj.addition_set || sSet;
+          const vol = (obj.sample_volume || 100) / 100;
+
+          if (h.judgment === "miss") {
+            if (prevCombo >= 20) {
+              events.push({ time: h.time, kind: "combobreak", vol: 1.0, judgment: "miss" });
+            } else {
+              events.push({ time: h.time, kind: "synth_only", vol: 0.7, judgment: "miss" });
+            }
+          } else {
+            const hitT = h.hit_error_ms != null ? h.time + h.hit_error_ms : h.time;
+            const headSound = (obj.edge_sounds && obj.edge_sounds.length) ? obj.edge_sounds[0] : (obj.hit_sound || 0);
+            events.push({
+              time: hitT,
+              kind: "hit",
+              sampleSet: sSet,
+              additionSet: aSet,
+              hitSound: headSound,
+              vol,
+              judgment: h.judgment,
+            });
+
+            if (h.judgment === "sliderbreak" && prevCombo >= 20) {
+              events.push({ time: obj.start_time + 15, kind: "combobreak", vol: 1.0, judgment: "sliderbreak" });
+            }
+
+            if (obj.kind === "slider" && h.judgment !== "sliderbreak") {
+              const ticks = obj.ticks || [];
+              let repeatIdx = 1;
+              for (let ti = 0; ti < ticks.length; ti++) {
+                const tk = ticks[ti];
+                if (tk.is_repeat) {
+                  const repSound = (obj.edge_sounds && obj.edge_sounds[repeatIdx] != null)
+                    ? obj.edge_sounds[repeatIdx]
+                    : (obj.hit_sound || 0);
+                  repeatIdx++;
+                  events.push({
+                    time: tk.time,
+                    kind: "hit",
+                    sampleSet: sSet,
+                    additionSet: aSet,
+                    hitSound: repSound,
+                    vol,
+                    judgment: "hit300",
+                  });
+                } else {
+                  events.push({
+                    time: tk.time,
+                    kind: "slidertick",
+                    sampleSet: sSet,
+                    additionSet: aSet,
+                    hitSound: 0,
+                    vol,
+                    judgment: "slidertick",
+                  });
+                }
+              }
+              const tailSound = (obj.edge_sounds && obj.edge_sounds.length > 1)
+                ? obj.edge_sounds[obj.edge_sounds.length - 1]
+                : (obj.hit_sound || 0);
+              events.push({
+                time: obj.end_time,
+                kind: "hit",
+                sampleSet: sSet,
+                additionSet: aSet,
+                hitSound: tailSound,
+                vol,
+                judgment: "hit300",
+              });
+            }
+          }
+          prevCombo = h.combo_after || 0;
+        }
+        events.sort((a, b) => a.time - b.time);
+        return events;
+      }
+
       function triggerHitsoundsInRange(prevT, nextT) {
-        if (!analysis || !opts.hitsounds || nextT <= prevT || nextT - prevT > 160) return;
-        const hits = analysis.hits;
-        const i0 = A.upperBound(hits, prevT, (h) => h.time);
-        const i1 = A.upperBound(hits, nextT, (h) => h.time);
+        if (!analysis || !opts.hitsounds || opts.volume <= 0.005 || opts.hsVolume <= 0.005) return;
+        if (nextT <= prevT || nextT - prevT > 160) return;
+        const events = analysis._soundEvents || [];
+        const i0 = A.upperBound(events, prevT, (e) => e.time);
+        const i1 = A.upperBound(events, nextT, (e) => e.time);
         let played = 0;
-        for (let i = i0; i < i1 && played < 4; i++) {
-          playSynthHitsound(hits[i].judgment);
+        for (let i = i0; i < i1 && played < 6; i++) {
+          const ev = events[i];
+          if (activeSkin) {
+            if (ev.kind === "synth_only") continue;
+            if (!playSkinEvent(ev)) {
+              if (ev.kind === "hit") playSynthHitsound(ev.judgment);
+              else if (ev.kind === "slidertick") playSynthHitsound("slidertick");
+            }
+          } else {
+            if (ev.kind === "combobreak" || ev.kind === "synth_only") {
+              playSynthHitsound(ev.judgment || "miss");
+            } else if (ev.kind === "slidertick") {
+              playSynthHitsound("slidertick");
+            } else {
+              playSynthHitsound(ev.judgment || "hit300");
+            }
+          }
           played++;
         }
       }
@@ -1132,6 +1532,7 @@
           if (bestCi >= 0) clickJudgments[bestCi] = h.judgment;
         }
         analysis._clickJudgments = clickJudgments;
+        analysis._soundEvents = buildSoundEvents(analysis);
         A.initAnalyzerNav(analysis.session_id);
         A.updateUrlParams({ id: analysis.session_id });
 
@@ -1222,6 +1623,7 @@
         lastRafTs = performance.now();
         if (playing) {
           ensureAudioCtx();
+          if (activeSkin) decodeSkinSounds(activeSkin).catch(() => {});
           if (currentTimeMs >= analysis.replay.duration_ms - 5) {
             currentTimeMs = 0;
           }
@@ -1370,7 +1772,15 @@
         const firstVis = Math.max(0, A.lowerBound(objects, t - 420, (o) => o.end_time));
         const lastVis = A.upperBound(objects, t + preempt + 50, (o) => o.start_time);
 
+        const skin = activeSkin;
+        const skinCombos = (skin && skin.colours && skin.colours.combos && skin.colours.combos.length)
+          ? skin.colours.combos
+          : ((map.combo_colors && map.combo_colors.length)
+            ? map.combo_colors
+            : [[136, 192, 208], [163, 190, 140], [235, 203, 139], [180, 142, 173]]);
+
         if (opts.follow && lastVis > firstVis) {
+          const fpSprite = skin && skin.sprites && skin.sprites.followpoint;
           ctx.save();
           for (let i = Math.max(1, firstVis); i < lastVis; i++) {
             const prev = objects[i - 1];
@@ -1384,16 +1794,37 @@
             if (dist < rPx * 2.1) continue;
             const ux = (bx - ax) / dist;
             const uy = (by - ay) / dist;
-            ctx.setLineDash([4, 9]);
-            ctx.beginPath();
-            ctx.moveTo(ax + ux * rPx * 1.15, ay + uy * rPx * 1.15);
-            ctx.lineTo(bx - ux * rPx * 1.15, by - uy * rPx * 1.15);
-            ctx.strokeStyle = `rgba(10, 14, 22, ${(alpha * 0.75).toFixed(3)})`;
-            ctx.lineWidth = Math.max(3.0, scale * 2.6);
-            ctx.stroke();
-            ctx.strokeStyle = `rgba(241, 245, 249, ${alpha.toFixed(3)})`;
-            ctx.lineWidth = Math.max(1.5, scale * 1.4);
-            ctx.stroke();
+
+            if (fpSprite && !fpSprite.blank) {
+              const ang = Math.atan2(by - ay, bx - ax);
+              const spacing = Math.max(18 * scale, 12);
+              const startD = rPx * 1.15;
+              const endD = dist - rPx * 1.15;
+              const fpW = fpSprite.lw * scale * 0.72;
+              const fpH = fpSprite.lh * scale * 0.72;
+              ctx.globalAlpha = alpha;
+              for (let d = startD + spacing * 0.5; d < endD; d += spacing) {
+                const px = ax + ux * d;
+                const py = ay + uy * d;
+                ctx.save();
+                ctx.translate(px, py);
+                ctx.rotate(ang);
+                ctx.drawImage(fpSprite.img, -fpW * 0.5, -fpH * 0.5, fpW, fpH);
+                ctx.restore();
+              }
+              ctx.globalAlpha = 1;
+            } else if (!fpSprite) {
+              ctx.setLineDash([4, 9]);
+              ctx.beginPath();
+              ctx.moveTo(ax + ux * rPx * 1.15, ay + uy * rPx * 1.15);
+              ctx.lineTo(bx - ux * rPx * 1.15, by - uy * rPx * 1.15);
+              ctx.strokeStyle = `rgba(10, 14, 22, ${(alpha * 0.75).toFixed(3)})`;
+              ctx.lineWidth = Math.max(3.0, scale * 2.6);
+              ctx.stroke();
+              ctx.strokeStyle = `rgba(241, 245, 249, ${alpha.toFixed(3)})`;
+              ctx.lineWidth = Math.max(1.5, scale * 1.4);
+              ctx.stroke();
+            }
           }
           ctx.restore();
         }
@@ -1415,6 +1846,8 @@
             alpha = Math.max(0, 1 - (t - obj.end_time) / 220);
           }
           if (alpha <= 0.01) continue;
+
+          const comboRgb = skinCombos[(obj.combo_color_idx || 0) % skinCombos.length];
 
           if (obj.kind === "spinner") {
             const dur = Math.max(1, obj.end_time - obj.start_time);
@@ -1450,34 +1883,81 @@
             for (let k = 1; k < obj.curve.length; k++) {
               ctx.lineTo(toX(obj.curve[k].x), toY(obj.curve[k].y));
             }
-            ctx.strokeStyle = `rgba(0, 0, 0, ${(alpha * 0.58).toFixed(3)})`;
-            ctx.lineWidth = rPx * 2.12;
-            ctx.stroke();
-            ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
-            ctx.lineWidth = rPx * 2.00;
-            ctx.stroke();
-            ctx.strokeStyle = `rgba(18, 22, 31, ${alpha.toFixed(3)})`;
-            ctx.lineWidth = rPx * 1.76;
-            ctx.stroke();
+            if (skin) {
+              const sb = (skin.colours && skin.colours.slider_border) || [255, 255, 255];
+              const st = (skin.colours && skin.colours.slider_track_override) || [
+                Math.round(comboRgb[0] * 0.24),
+                Math.round(comboRgb[1] * 0.24),
+                Math.round(comboRgb[2] * 0.24),
+              ];
+              ctx.strokeStyle = `rgba(${sb[0]}, ${sb[1]}, ${sb[2]}, ${(alpha * 0.94).toFixed(3)})`;
+              ctx.lineWidth = rPx * 2.00;
+              ctx.stroke();
+              ctx.strokeStyle = `rgba(${st[0]}, ${st[1]}, ${st[2]}, ${(alpha * 0.84).toFixed(3)})`;
+              ctx.lineWidth = rPx * 1.76;
+              ctx.stroke();
+            } else {
+              ctx.strokeStyle = `rgba(0, 0, 0, ${(alpha * 0.58).toFixed(3)})`;
+              ctx.lineWidth = rPx * 2.12;
+              ctx.stroke();
+              ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+              ctx.lineWidth = rPx * 2.00;
+              ctx.stroke();
+              ctx.strokeStyle = `rgba(18, 22, 31, ${alpha.toFixed(3)})`;
+              ctx.lineWidth = rPx * 1.76;
+              ctx.stroke();
+            }
 
             if (obj.ticks && obj.ticks.length) {
+              const tickSp = skin && skin.sprites && skin.sprites.sliderscorepoint;
+              const revSp = skin && skin.sprites && skin.sprites.reversearrow;
+              const objScale = rPx / 59.0;
+              const c0 = obj.curve[0];
+              const c1 = obj.curve[1];
+              const cLast = obj.curve[obj.curve.length - 1];
+              const cPrev = obj.curve[obj.curve.length - 2];
+
               for (let ti = 0; ti < obj.ticks.length; ti++) {
                 const tk = obj.ticks[ti];
                 if (t > tk.time + 30) continue;
                 const tx = toX(tk.x), ty = toY(tk.y);
-                ctx.beginPath();
-                ctx.arc(tx, ty, tk.is_repeat ? Math.max(4.5, rPx * 0.23) : Math.max(2.6, rPx * 0.12), 0, Math.PI * 2);
-                ctx.fillStyle = tk.is_repeat
-                  ? `rgba(251, 191, 36, ${alpha.toFixed(3)})`
-                  : `rgba(255, 255, 255, ${(alpha * 0.92).toFixed(3)})`;
-                ctx.fill();
+                if (tk.is_repeat && revSp && !revSp.blank) {
+                  const dEnd = Math.hypot(tk.x - cLast.x, tk.y - cLast.y);
+                  const dStart = Math.hypot(tk.x - c0.x, tk.y - c0.y);
+                  const ang = dEnd <= dStart
+                    ? Math.atan2(cPrev.y - cLast.y, cPrev.x - cLast.x)
+                    : Math.atan2(c1.y - c0.y, c1.x - c0.x);
+                  const pulse = 1 + 0.22 * (1 - ((Math.max(0, t) % 300) / 300));
+                  const rw = revSp.lw * objScale * pulse;
+                  const rh = revSp.lh * objScale * pulse;
+                  ctx.save();
+                  ctx.globalAlpha = alpha;
+                  ctx.translate(tx, ty);
+                  ctx.rotate(ang);
+                  ctx.drawImage(revSp.img, -rw * 0.5, -rh * 0.5, rw, rh);
+                  ctx.restore();
+                } else if (!tk.is_repeat && tickSp && !tickSp.blank) {
+                  const tw = tickSp.lw * objScale;
+                  const th = tickSp.lh * objScale;
+                  ctx.save();
+                  ctx.globalAlpha = alpha;
+                  ctx.drawImage(tickSp.img, tx - tw * 0.5, ty - th * 0.5, tw, th);
+                  ctx.restore();
+                } else if (!(tk.is_repeat && revSp && revSp.blank) && !(!tk.is_repeat && tickSp && tickSp.blank)) {
+                  ctx.beginPath();
+                  ctx.arc(tx, ty, tk.is_repeat ? Math.max(4.5, rPx * 0.23) : Math.max(2.6, rPx * 0.12), 0, Math.PI * 2);
+                  ctx.fillStyle = tk.is_repeat
+                    ? `rgba(251, 191, 36, ${alpha.toFixed(3)})`
+                    : `rgba(255, 255, 255, ${(alpha * 0.92).toFixed(3)})`;
+                  ctx.fill();
+                }
               }
             }
             ctx.restore();
 
             if (t <= obj.start_time + 120) {
               const headAlpha = t > obj.start_time ? Math.max(0, 1 - (t - obj.start_time) / 120) : alpha;
-              drawHitCircle(ctx, toX(obj.x), toY(obj.y), rPx, obj.combo_number, headAlpha, opts.hitboxes);
+              drawHitCircle(ctx, toX(obj.x), toY(obj.y), rPx, obj.combo_number, headAlpha, opts.hitboxes, skin, comboRgb);
             }
 
             if (t >= obj.start_time && t <= obj.end_time) {
@@ -1485,44 +1965,93 @@
               const bx = toX(ball.x), by = toY(ball.y);
               const curDist = Math.hypot(curState.x - ball.x, curState.y - ball.y);
               const tracking = anyKeyHeld && curDist <= (map.radius || 36.5) * 2.4;
+              const objScale = rPx / 59.0;
 
-              ctx.beginPath();
-              ctx.arc(bx, by, tracking ? rPx * 2.15 : rPx * 1.15, 0, Math.PI * 2);
-              ctx.strokeStyle = tracking ? "rgba(255, 255, 255, 0.92)" : "rgba(255, 255, 255, 0.4)";
-              ctx.lineWidth = tracking ? 2.4 : 1.5;
-              ctx.stroke();
-              if (tracking) {
-                ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
-                ctx.fill();
+              const followSp = skin && skin.sprites && skin.sprites.sliderfollowcircle;
+              if (tracking && followSp && !followSp.blank) {
+                const fw = followSp.lw * objScale;
+                const fh = followSp.lh * objScale;
+                ctx.save();
+                ctx.globalAlpha = 0.92;
+                ctx.drawImage(followSp.img, bx - fw * 0.5, by - fh * 0.5, fw, fh);
+                ctx.restore();
+              } else if (!followSp || !tracking) {
+                ctx.beginPath();
+                ctx.arc(bx, by, tracking ? rPx * 2.15 : rPx * 1.15, 0, Math.PI * 2);
+                ctx.strokeStyle = tracking ? "rgba(255, 255, 255, 0.92)" : "rgba(255, 255, 255, 0.36)";
+                ctx.lineWidth = tracking ? 2.4 : 1.5;
+                ctx.stroke();
+                if (tracking) {
+                  ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+                  ctx.fill();
+                }
               }
 
-              ctx.beginPath();
-              ctx.arc(bx, by, rPx * 0.92, 0, Math.PI * 2);
-              ctx.fillStyle = "rgba(18, 22, 31, 0.96)";
-              ctx.fill();
-              ctx.strokeStyle = "#ffffff";
-              ctx.lineWidth = Math.max(2.2, rPx * 0.11);
-              ctx.stroke();
+              const ballSp = skin && skin.sprites && skin.sprites.sliderb;
+              if (ballSp && !ballSp.blank) {
+                const ahead = A.sliderPosAtTime(obj, Math.min(obj.end_time, t + 8));
+                const behind = A.sliderPosAtTime(obj, Math.max(obj.start_time, t - 8));
+                const ang = (Math.hypot(ahead.x - behind.x, ahead.y - behind.y) > 0.01)
+                  ? Math.atan2(ahead.y - behind.y, ahead.x - behind.x)
+                  : 0;
+                const ballTint = (skin.colours && skin.colours.slider_ball)
+                  || ((skin.general && skin.general.allow_slider_ball_tint) ? comboRgb : null);
+                const drawSp = ballTint ? getTintedSprite(skin, "sliderb", ballSp, ballTint) : ballSp;
+                if (drawSp) {
+                  const bw = drawSp.lw * objScale;
+                  const bh = drawSp.lh * objScale;
+                  ctx.save();
+                  ctx.translate(bx, by);
+                  ctx.rotate(ang);
+                  if (skin.general && skin.general.slider_ball_flip && Math.cos(ang) < 0) {
+                    ctx.scale(1, -1);
+                  }
+                  ctx.drawImage(drawSp.img, -bw * 0.5, -bh * 0.5, bw, bh);
+                  ctx.restore();
+                }
+              } else if (!ballSp) {
+                ctx.beginPath();
+                ctx.arc(bx, by, rPx * 0.92, 0, Math.PI * 2);
+                ctx.fillStyle = "rgba(18, 22, 31, 0.96)";
+                ctx.fill();
+                ctx.strokeStyle = "#ffffff";
+                ctx.lineWidth = Math.max(2.2, rPx * 0.11);
+                ctx.stroke();
+              }
             }
           } else {
             const hit = prep.hitByObj.get(obj.index);
             const hitPop = (hit && hit.judgment !== "miss" && t > obj.start_time)
               ? 1 + Math.min(0.28, ((t - obj.start_time) / 200) * 0.28)
               : 1;
-            drawHitCircle(ctx, toX(obj.x), toY(obj.y), rPx * hitPop, obj.combo_number, alpha, opts.hitboxes);
+            drawHitCircle(ctx, toX(obj.x), toY(obj.y), rPx * hitPop, obj.combo_number, alpha, opts.hitboxes, skin, comboRgb);
           }
 
           if (opts.approach && t <= obj.start_time) {
             const frac = Math.max(0, Math.min(1, (obj.start_time - t) / Math.max(1, preempt)));
-            const arPx = rPx * (1 + frac * 2.3);
-            ctx.beginPath();
-            ctx.arc(toX(obj.x), toY(obj.y), arPx, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(0, 0, 0, ${(alpha * 0.45).toFixed(3)})`;
-            ctx.lineWidth = Math.max(3.6, rPx * 0.14);
-            ctx.stroke();
-            ctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.92).toFixed(3)})`;
-            ctx.lineWidth = Math.max(1.8, rPx * 0.085);
-            ctx.stroke();
+            const acSp = skin && skin.sprites && skin.sprites.approachcircle;
+            if (acSp && !acSp.blank) {
+              const tintedAc = getTintedSprite(skin, "approachcircle", acSp, comboRgb);
+              if (tintedAc) {
+                const acScale = (rPx / 59.0) * (1 + frac * 3.0);
+                const aw = tintedAc.lw * acScale;
+                const ah = tintedAc.lh * acScale;
+                ctx.save();
+                ctx.globalAlpha = Math.min(0.92, alpha * 1.1);
+                ctx.drawImage(tintedAc.img, toX(obj.x) - aw * 0.5, toY(obj.y) - ah * 0.5, aw, ah);
+                ctx.restore();
+              }
+            } else if (!acSp) {
+              const arPx = rPx * (1 + frac * 2.3);
+              ctx.beginPath();
+              ctx.arc(toX(obj.x), toY(obj.y), arPx, 0, Math.PI * 2);
+              ctx.strokeStyle = `rgba(0, 0, 0, ${(alpha * 0.45).toFixed(3)})`;
+              ctx.lineWidth = Math.max(3.6, rPx * 0.14);
+              ctx.stroke();
+              ctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.92).toFixed(3)})`;
+              ctx.lineWidth = Math.max(1.8, rPx * 0.085);
+              ctx.stroke();
+            }
           }
         }
 
@@ -1539,6 +2068,29 @@
             if (ja <= 0.02) continue;
             const jx = toX(obj.end_x);
             const jy = toY(obj.end_y) - (age / 520) * 14;
+
+            if (skin && skin.sprites) {
+              const spKey = h.judgment === "hit300" ? "hit300"
+                : h.judgment === "hit100" ? "hit100"
+                : h.judgment === "hit50" ? "hit50"
+                : (h.judgment === "miss" || h.judgment === "sliderbreak") ? "hit0"
+                : null;
+              const jSp = spKey ? skin.sprites[spKey] : null;
+              if (jSp) {
+                if (!jSp.blank) {
+                  const pop = age < 80 ? (0.78 + (age / 80) * 0.28) : 1.0;
+                  const jScale = scale * 0.72 * pop;
+                  const jw = jSp.lw * jScale;
+                  const jh = jSp.lh * jScale;
+                  ctx.save();
+                  ctx.globalAlpha = ja;
+                  ctx.drawImage(jSp.img, jx - jw * 0.5, jy - jh * 0.5, jw, jh);
+                  ctx.restore();
+                }
+                continue;
+              }
+            }
+
             let lbl = "300";
             let col = `rgba(56, 214, 255, ${(ja * 0.42).toFixed(3)})`;
             if (h.judgment === "hit100") { lbl = "100"; col = `rgba(74, 222, 128, ${ja.toFixed(3)})`; }
@@ -1622,56 +2174,94 @@
         }
 
         const frames = analysis.frames;
+        const useSkinTrail = opts.trailStyle === "auto" && skin && skin.sprites && skin.sprites.cursortrail;
         if (opts.trailMs > 0 && frames.t.length > 1) {
           const t0 = t - opts.trailMs;
           const fStart = Math.max(0, A.lowerBound(frames.t, t0) - 1);
           const fEnd = Math.min(frames.t.length - 1, A.upperBound(frames.t, t));
-          ctx.save();
-          ctx.lineCap = "round";
-          ctx.lineJoin = "round";
 
-          let nearestObjT = t;
-          if (opts.trailStyle === "window" && objects.length) {
-            const ni = Math.min(objects.length - 1, A.lowerBound(objects, t, (o) => o.start_time));
-            nearestObjT = objects[ni].start_time;
-            if (ni > 0 && Math.abs(objects[ni - 1].start_time - t) < Math.abs(nearestObjT - t)) {
-              nearestObjT = objects[ni - 1].start_time;
+          if (useSkinTrail) {
+            const trSp = skin.sprites.cursortrail;
+            if (!trSp.blank) {
+              const cScale = scale * 0.8;
+              const tw = trSp.lw * cScale;
+              const th = trSp.lh * cScale;
+              const stepPx = Math.max(2.5, Math.min(10, tw * 0.24));
+              ctx.save();
+              let carry = 0;
+              for (let i = fStart; i < fEnd; i++) {
+                const ft0 = frames.t[i], ft1 = frames.t[i + 1];
+                const ax = toX(frames.x[i]), ay = toY(frames.y[i]);
+                const bx = (ft1 > t) ? toX(curState.x) : toX(frames.x[i + 1]);
+                const by = (ft1 > t) ? toY(curState.y) : toY(frames.y[i + 1]);
+                const segEndT = Math.min(t, ft1);
+                const segLen = Math.hypot(bx - ax, by - ay);
+                if (segLen < 0.01) continue;
+                let d = carry;
+                while (d <= segLen) {
+                  const u = d / segLen;
+                  const ptT = ft0 + (segEndT - ft0) * u;
+                  const frac = Math.max(0, Math.min(1, (ptT - t0) / Math.max(1, opts.trailMs)));
+                  if (frac > 0.02) {
+                    const px = ax + (bx - ax) * u;
+                    const py = ay + (by - ay) * u;
+                    ctx.globalAlpha = frac * 0.78;
+                    ctx.drawImage(trSp.img, px - tw * 0.5, py - th * 0.5, tw, th);
+                  }
+                  d += stepPx;
+                }
+                carry = d - segLen;
+              }
+              ctx.restore();
             }
-          }
+          } else {
+            ctx.save();
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
 
-          const thinW = Math.max(1.2, Math.min(2.2, 1.8 * scale));
-          for (let i = fStart; i < fEnd; i++) {
-            const ft0 = frames.t[i], ft1 = frames.t[i + 1];
-            const frac = Math.max(0, Math.min(1, (ft1 - t0) / Math.max(1, opts.trailMs)));
-            if (frac <= 0.01) continue;
-            const ax = toX(frames.x[i]), ay = toY(frames.y[i]);
-            const bx = (ft1 > t) ? toX(curState.x) : toX(frames.x[i + 1]);
-            const by = (ft1 > t) ? toY(curState.y) : toY(frames.y[i + 1]);
-
-            let strokeCol;
-            if (opts.trailStyle === "window") {
-              strokeCol = A.getHitWindowColor((ft0 + ft1) * 0.5 - nearestObjT, map, true);
-              ctx.globalAlpha = frac * 0.92;
-            } else if (opts.trailStyle === "keys") {
-              const k = A.normalizeKeys(frames.k[i]);
-              if (k & A.KEY_K1) strokeCol = "#38d6ff";
-              else if (k & A.KEY_K2) strokeCol = "#c084fc";
-              else if (k & A.KEY_M1) strokeCol = "#4ade80";
-              else if (k & A.KEY_M2) strokeCol = "#fbbf24";
-              else strokeCol = "#94a3b8";
-              ctx.globalAlpha = frac * 0.88;
-            } else {
-              strokeCol = "#facc15";
-              ctx.globalAlpha = frac * 0.92;
+            let nearestObjT = t;
+            if (opts.trailStyle === "window" && objects.length) {
+              const ni = Math.min(objects.length - 1, A.lowerBound(objects, t, (o) => o.start_time));
+              nearestObjT = objects[ni].start_time;
+              if (ni > 0 && Math.abs(objects[ni - 1].start_time - t) < Math.abs(nearestObjT - t)) {
+                nearestObjT = objects[ni - 1].start_time;
+              }
             }
-            ctx.beginPath();
-            ctx.moveTo(ax, ay);
-            ctx.lineTo(bx, by);
-            ctx.strokeStyle = strokeCol;
-            ctx.lineWidth = thinW;
-            ctx.stroke();
+
+            const thinW = Math.max(1.2, Math.min(2.2, 1.8 * scale));
+            for (let i = fStart; i < fEnd; i++) {
+              const ft0 = frames.t[i], ft1 = frames.t[i + 1];
+              const frac = Math.max(0, Math.min(1, (ft1 - t0) / Math.max(1, opts.trailMs)));
+              if (frac <= 0.01) continue;
+              const ax = toX(frames.x[i]), ay = toY(frames.y[i]);
+              const bx = (ft1 > t) ? toX(curState.x) : toX(frames.x[i + 1]);
+              const by = (ft1 > t) ? toY(curState.y) : toY(frames.y[i + 1]);
+
+              let strokeCol;
+              if (opts.trailStyle === "window") {
+                strokeCol = A.getHitWindowColor((ft0 + ft1) * 0.5 - nearestObjT, map, true);
+                ctx.globalAlpha = frac * 0.92;
+              } else if (opts.trailStyle === "keys") {
+                const k = A.normalizeKeys(frames.k[i]);
+                if (k & A.KEY_K1) strokeCol = "#38d6ff";
+                else if (k & A.KEY_K2) strokeCol = "#c084fc";
+                else if (k & A.KEY_M1) strokeCol = "#4ade80";
+                else if (k & A.KEY_M2) strokeCol = "#fbbf24";
+                else strokeCol = "#94a3b8";
+                ctx.globalAlpha = frac * 0.88;
+              } else {
+                strokeCol = "#facc15";
+                ctx.globalAlpha = frac * 0.92;
+              }
+              ctx.beginPath();
+              ctx.moveTo(ax, ay);
+              ctx.lineTo(bx, by);
+              ctx.strokeStyle = strokeCol;
+              ctx.lineWidth = thinW;
+              ctx.stroke();
+            }
+            ctx.restore();
           }
-          ctx.restore();
         }
 
         if (!playing && curState.frameIdx + 1 < frames.t.length) {
@@ -1693,23 +2283,50 @@
 
         const curX = toX(curState.x);
         const curY = toY(curState.y);
-        const curR = (anyKeyHeld ? 12.5 : 10) * Math.max(0.75, Math.min(1.35, scale));
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(curX, curY, curR, 0, Math.PI * 2);
-        ctx.fillStyle = anyKeyHeld ? "rgba(255, 255, 255, 0.24)" : "rgba(56, 214, 255, 0.16)";
-        ctx.fill();
-        ctx.lineWidth = 4.2;
-        ctx.strokeStyle = "rgba(0, 0, 0, 0.65)";
-        ctx.stroke();
-        ctx.lineWidth = 2.4;
-        ctx.strokeStyle = "#ffffff";
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(curX, curY, 2.8, 0, Math.PI * 2);
-        ctx.fillStyle = "#ff4d6d";
-        ctx.fill();
-        ctx.restore();
+        const curSp = skin && skin.sprites && skin.sprites.cursor;
+        const midSp = skin && skin.sprites && skin.sprites.cursormiddle;
+        if (skin && (curSp || midSp)) {
+          const expandMult = (anyKeyHeld && skin.general && skin.general.cursor_expand) ? 1.3 : 1.0;
+          const cScale = scale * 0.8 * expandMult;
+          const centre = !skin.general || skin.general.cursor_centre !== false;
+          ctx.save();
+          if (curSp && !curSp.blank) {
+            const cw = curSp.lw * cScale;
+            const ch = curSp.lh * cScale;
+            ctx.save();
+            ctx.translate(curX, curY);
+            if (skin.general && skin.general.cursor_rotate) {
+              ctx.rotate((t * 0.0006) % (Math.PI * 2));
+            }
+            ctx.drawImage(curSp.img, centre ? -cw * 0.5 : 0, centre ? -ch * 0.5 : 0, cw, ch);
+            ctx.restore();
+          }
+          if (midSp && !midSp.blank) {
+            const mScale = scale * 0.8;
+            const mw = midSp.lw * mScale;
+            const mh = midSp.lh * mScale;
+            ctx.drawImage(midSp.img, curX - mw * 0.5, curY - mh * 0.5, mw, mh);
+          }
+          ctx.restore();
+        } else {
+          const curR = (anyKeyHeld ? 12.5 : 10) * Math.max(0.75, Math.min(1.35, scale));
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(curX, curY, curR, 0, Math.PI * 2);
+          ctx.fillStyle = anyKeyHeld ? "rgba(255, 255, 255, 0.24)" : "rgba(56, 214, 255, 0.16)";
+          ctx.fill();
+          ctx.lineWidth = 4.2;
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.65)";
+          ctx.stroke();
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = "#ffffff";
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(curX, curY, 2.8, 0, Math.PI * 2);
+          ctx.fillStyle = "#ff4d6d";
+          ctx.fill();
+          ctx.restore();
+        }
 
         // Compact fail indicator when paused/reached death on a normal failed replay
         const rMeta = analysis.replay;
@@ -1739,18 +2356,97 @@
         return curState;
       }
 
-      function drawHitCircle(ctx, x, y, r, comboNum, alpha, showHitbox) {
+      function drawSkinComboNumber(ctx, x, y, r, comboNum, alpha, skin) {
+        const str = String(comboNum);
+        const digitImgs = [];
+        for (let i = 0; i < str.length; i++) {
+          const sp = skin.digits && skin.digits[str[i]];
+          if (!sp) return false;
+          digitImgs.push(sp);
+        }
+        const digitScale = (r / 59.0) * 0.8;
+        const overlap = ((skin.fonts && skin.fonts.hit_circle_overlap) || 0) * digitScale;
+        let totalW = 0;
+        for (let i = 0; i < digitImgs.length; i++) {
+          totalW += digitImgs[i].lw * digitScale;
+          if (i > 0) totalW -= overlap;
+        }
         ctx.save();
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(18, 22, 31, ${alpha.toFixed(3)})`;
-        ctx.fill();
-        ctx.lineWidth = Math.max(4.2, r * 0.19);
-        ctx.strokeStyle = `rgba(0, 0, 0, ${(alpha * 0.58).toFixed(3)})`;
-        ctx.stroke();
-        ctx.lineWidth = Math.max(2.3, r * 0.125);
-        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
-        ctx.stroke();
+        ctx.globalAlpha = alpha;
+        let curX = x - totalW * 0.5;
+        for (let i = 0; i < digitImgs.length; i++) {
+          const sp = digitImgs[i];
+          const dw = sp.lw * digitScale;
+          const dh = sp.lh * digitScale;
+          if (!sp.blank) {
+            ctx.drawImage(sp.img, curX, y - dh * 0.5, dw, dh);
+          }
+          curX += dw - overlap;
+        }
+        ctx.restore();
+        return true;
+      }
+
+      function drawHitCircle(ctx, x, y, r, comboNum, alpha, showHitbox, skin, comboRgb) {
+        ctx.save();
+        if (skin && skin.sprites && (skin.sprites.hitcircle || skin.sprites.hitcircleoverlay)) {
+          const objScale = r / 59.0;
+          const hcSp = skin.sprites.hitcircle;
+          const ovSp = skin.sprites.hitcircleoverlay;
+          const ovAbove = !skin.general || skin.general.hit_circle_overlay_above_number !== false;
+
+          if (hcSp && !hcSp.blank) {
+            const tinted = getTintedSprite(skin, "hitcircle", hcSp, comboRgb || [136, 192, 208]);
+            if (tinted) {
+              const hw = tinted.lw * objScale;
+              const hh = tinted.lh * objScale;
+              ctx.globalAlpha = alpha;
+              ctx.drawImage(tinted.img, x - hw * 0.5, y - hh * 0.5, hw, hh);
+            }
+          }
+          if (!ovAbove && ovSp && !ovSp.blank) {
+            const ow = ovSp.lw * objScale;
+            const oh = ovSp.lh * objScale;
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(ovSp.img, x - ow * 0.5, y - oh * 0.5, ow, oh);
+          }
+          if (comboNum > 0) {
+            if (!drawSkinComboNumber(ctx, x, y, r, comboNum, alpha, skin)) {
+              ctx.globalAlpha = 1;
+              ctx.font = `800 ${Math.max(11, Math.round(r * 0.72))}px 'Segoe UI', system-ui, sans-serif`;
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+              ctx.fillText(String(comboNum), x, y);
+            }
+          }
+          if (ovAbove && ovSp && !ovSp.blank) {
+            const ow = ovSp.lw * objScale;
+            const oh = ovSp.lh * objScale;
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(ovSp.img, x - ow * 0.5, y - oh * 0.5, ow, oh);
+          }
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(18, 22, 31, ${alpha.toFixed(3)})`;
+          ctx.fill();
+          ctx.lineWidth = Math.max(4.2, r * 0.19);
+          ctx.strokeStyle = `rgba(0, 0, 0, ${(alpha * 0.58).toFixed(3)})`;
+          ctx.stroke();
+          ctx.lineWidth = Math.max(2.3, r * 0.125);
+          ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+          ctx.stroke();
+
+          if (comboNum > 0) {
+            ctx.font = `800 ${Math.max(11, Math.round(r * 0.72))}px 'Segoe UI', system-ui, sans-serif`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+            ctx.fillText(String(comboNum), x, y);
+          }
+        }
 
         if (showHitbox) {
           ctx.beginPath();
@@ -1760,14 +2456,6 @@
           ctx.setLineDash([4, 3]);
           ctx.stroke();
           ctx.setLineDash([]);
-        }
-
-        if (comboNum > 0) {
-          ctx.font = `800 ${Math.max(11, Math.round(r * 0.72))}px 'Segoe UI', system-ui, sans-serif`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
-          ctx.fillText(String(comboNum), x, y);
         }
         ctx.restore();
       }
@@ -2496,7 +3184,15 @@
         if (opts.audio && playing) startMusicFrom(currentTimeMs);
         else stopMusicPlayback();
       });
+      document.getElementById("sel-skin").addEventListener("change", (e) => {
+        ensureAudioCtx();
+        selectReplaySkin(e.target.value, true);
+      });
       document.getElementById("chk-hitsounds").addEventListener("change", (e) => { opts.hitsounds = e.target.checked; });
+      document.getElementById("rng-hs-vol").addEventListener("input", (e) => {
+        opts.hsVolume = Number(e.target.value) / 100;
+        document.getElementById("val-hs-vol").textContent = e.target.value + "%";
+      });
       const volSlider = document.getElementById("rng-vol");
       const volValEl = document.getElementById("val-vol");
       const muteBtn = document.getElementById("btn-mute");
@@ -2599,6 +3295,7 @@
       const qSpeed = params.get("speed") != null ? Number(params.get("speed")) : null;
       const qAutoplay = params.get("autoplay") === "1";
       A.initAnalyzerNav(qId || null);
+      initSkinList();
 
       if (qId) {
         setStatus("Loading replay…", "loading");

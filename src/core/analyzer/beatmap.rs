@@ -52,6 +52,8 @@ pub struct TimingPoint {
     pub time: f64,
     pub beat_length: f64,
     pub uninherited: bool,
+    pub sample_set: u8,
+    pub volume: u8,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -101,6 +103,17 @@ pub struct HitObject {
     /// Slider ticks and repeat points (excluding head & final end).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ticks: Vec<SliderTick>,
+    /// Hit sound bitmask (2=whistle, 4=finish, 8=clap; normal is always implied).
+    pub hit_sound: u8,
+    /// Primary sample set (1=normal, 2=soft, 3=drum).
+    pub sample_set: u8,
+    /// Addition sample set (1=normal, 2=soft, 3=drum).
+    pub addition_set: u8,
+    /// Sample volume 1..=100.
+    pub sample_volume: u8,
+    /// Per-edge slider hitsound bitmasks (head, repeats..., tail).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub edge_sounds: Vec<u8>,
 }
 
 impl HitObject {
@@ -199,6 +212,7 @@ impl ParsedBeatmap {
         let mut format_version = 14i32;
         let mut audio_filename = String::new();
         let mut background_filename: Option<String> = None;
+        let mut default_sample_set: u8 = 1; // 1=Normal, 2=Soft, 3=Drum
         let mut stack_leniency: f64 = 0.7;
         let mut title = String::new();
         let mut artist = String::new();
@@ -239,6 +253,13 @@ impl ParsedBeatmap {
                     if let Some((k, v)) = split_kv(line) {
                         match k {
                             "AudioFilename" => audio_filename = v.to_owned(),
+                            "SampleSet" => {
+                                default_sample_set = match v.trim().to_ascii_lowercase().as_str() {
+                                    "soft" => 2,
+                                    "drum" => 3,
+                                    _ => 1,
+                                };
+                            }
                             "StackLeniency" => {
                                 if let Ok(sl) = v.parse::<f64>() {
                                     if sl.is_finite() {
@@ -314,10 +335,21 @@ impl ParsedBeatmap {
                                 } else {
                                     bl > 0.0
                                 };
+                                let sample_set = parts
+                                    .get(3)
+                                    .and_then(|s| s.trim().parse::<u8>().ok())
+                                    .filter(|&v| v <= 3)
+                                    .unwrap_or(0);
+                                let volume = parts
+                                    .get(5)
+                                    .and_then(|s| s.trim().parse::<u8>().ok())
+                                    .map_or(100, |v| v.clamp(1, 100));
                                 timing_points.push(TimingPoint {
                                     time,
                                     beat_length: bl,
                                     uninherited,
+                                    sample_set,
+                                    volume,
                                 });
                             }
                         }
@@ -456,6 +488,12 @@ impl ParsedBeatmap {
                 combo_num += 1;
             }
 
+            let hit_sound = parts
+                .get(4)
+                .and_then(|s| s.trim().parse::<u8>().ok())
+                .unwrap_or(0);
+            let (tp_sample_set, tp_volume) =
+                sample_timing_at(&timing_points, start_time, default_sample_set);
             let index = objects.len();
 
             if (obj_type & 8) != 0 {
@@ -465,6 +503,8 @@ impl ParsedBeatmap {
                     .and_then(|s| s.trim().parse::<f64>().ok())
                     .unwrap_or(start_time + 1000.0)
                     .max(start_time);
+                let (sample_set, addition_set, sample_volume) =
+                    parse_hit_sample(parts.get(6).copied(), tp_sample_set, tp_volume);
                 objects.push(HitObject {
                     index,
                     kind: HitObjectKind::Spinner,
@@ -483,6 +523,11 @@ impl ParsedBeatmap {
                     curve: Vec::new(),
                     curve_cum_len: Vec::new(),
                     ticks: Vec::new(),
+                    hit_sound,
+                    sample_set,
+                    addition_set,
+                    sample_volume,
+                    edge_sounds: Vec::new(),
                 });
             } else if (obj_type & 2) != 0 && parts.len() >= 8 {
                 // Slider
@@ -498,6 +543,18 @@ impl ParsedBeatmap {
                 let px_per_beat = slider_multiplier * 100.0 * sv_mult;
                 let span_dur = ((pixel_length / px_per_beat) * beat_len).max(1.0);
                 let end_time = start_time + span_dur * f64::from(slides);
+
+                let edge_sounds: Vec<u8> = parts
+                    .get(8)
+                    .map(|s| {
+                        s.trim()
+                            .split('|')
+                            .filter_map(|p| p.trim().parse::<u8>().ok())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let (sample_set, addition_set, sample_volume) =
+                    parse_hit_sample(parts.get(10).copied(), tp_sample_set, tp_volume);
 
                 let (curve, curve_cum_len) = build_slider_curve(Point::new(x, y), curve_field, pixel_length as f32);
                 let curve_end = curve.last().copied().unwrap_or(Point::new(x, y));
@@ -525,6 +582,11 @@ impl ParsedBeatmap {
                     curve,
                     curve_cum_len,
                     ticks: Vec::new(),
+                    hit_sound: edge_sounds.first().copied().unwrap_or(hit_sound),
+                    sample_set,
+                    addition_set,
+                    sample_volume,
+                    edge_sounds,
                 };
 
                 // Compute slider ticks & repeat points
@@ -567,6 +629,8 @@ impl ParsedBeatmap {
                 objects.push(obj);
             } else {
                 // Hit circle
+                let (sample_set, addition_set, sample_volume) =
+                    parse_hit_sample(parts.get(5).copied(), tp_sample_set, tp_volume);
                 objects.push(HitObject {
                     index,
                     kind: HitObjectKind::Circle,
@@ -585,6 +649,11 @@ impl ParsedBeatmap {
                     curve: Vec::new(),
                     curve_cum_len: Vec::new(),
                     ticks: Vec::new(),
+                    hit_sound,
+                    sample_set,
+                    addition_set,
+                    sample_volume,
+                    edge_sounds: Vec::new(),
                 });
             }
         }
@@ -690,6 +759,46 @@ fn timing_at(points: &[TimingPoint], time: f64) -> (f64, f64) {
         }
     }
     (beat_length, sv_mult)
+}
+
+fn sample_timing_at(points: &[TimingPoint], time: f64, default_set: u8) -> (u8, u8) {
+    let mut sample_set = default_set;
+    let mut volume = 100u8;
+    for tp in points {
+        if tp.time > time + 1e-6 {
+            break;
+        }
+        if tp.sample_set > 0 {
+            sample_set = tp.sample_set;
+        }
+        if tp.volume > 0 {
+            volume = tp.volume;
+        }
+    }
+    (sample_set, volume)
+}
+
+fn parse_hit_sample(raw: Option<&str>, tp_set: u8, tp_vol: u8) -> (u8, u8, u8) {
+    let Some(s) = raw else {
+        return (tp_set, tp_set, tp_vol);
+    };
+    let parts: Vec<&str> = s.trim().split(':').collect();
+    let normal = parts
+        .first()
+        .and_then(|p| p.trim().parse::<u8>().ok())
+        .filter(|&v| (1..=3).contains(&v))
+        .unwrap_or(tp_set);
+    let addition = parts
+        .get(1)
+        .and_then(|p| p.trim().parse::<u8>().ok())
+        .filter(|&v| (1..=3).contains(&v))
+        .unwrap_or(normal);
+    let vol = parts
+        .get(3)
+        .and_then(|p| p.trim().parse::<u8>().ok())
+        .filter(|&v| v > 0)
+        .map_or(tp_vol, |v| v.clamp(1, 100));
+    (normal, addition, vol)
 }
 
 fn apply_stacking(

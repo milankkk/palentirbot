@@ -194,6 +194,7 @@ pub(crate) struct HttpResponse {
     pub set_cookies: Vec<String>,
     pub accept_ranges: bool,
     pub content_range: Option<String>,
+    pub cache_control: Option<&'static str>,
     pub body: Vec<u8>,
 }
 
@@ -207,6 +208,7 @@ impl HttpResponse {
             set_cookies: Vec::new(),
             accept_ranges: false,
             content_range: None,
+            cache_control: None,
             body,
         }
     }
@@ -219,6 +221,7 @@ impl HttpResponse {
             set_cookies: Vec::new(),
             accept_ranges: false,
             content_range: None,
+            cache_control: None,
             body,
         }
     }
@@ -231,6 +234,7 @@ impl HttpResponse {
             set_cookies,
             accept_ranges: false,
             content_range: None,
+            cache_control: None,
             body: Vec::new(),
         }
     }
@@ -385,13 +389,19 @@ async fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> Res
         431 => "Request Header Fields Too Large",
         _ => "Internal Server Error",
     };
+    let cache_headers = if let Some(cc) = resp.cache_control {
+        format!("Cache-Control: {cc}\r\n")
+    } else {
+        "Cache-Control: private, no-store, no-cache, must-revalidate\r\n\
+         Pragma: no-cache\r\n\
+         CDN-Cache-Control: no-store\r\n\
+         Cloudflare-CDN-Cache-Control: no-store\r\n"
+            .to_owned()
+    };
     let mut header = format!(
         "HTTP/1.1 {} {reason}\r\n\
          Content-Type: {}\r\n\
-         Cache-Control: private, no-store, no-cache, must-revalidate\r\n\
-         Pragma: no-cache\r\n\
-         CDN-Cache-Control: no-store\r\n\
-         Cloudflare-CDN-Cache-Control: no-store\r\n\
+         {cache_headers}\
          Content-Length: {}\r\n",
         resp.status,
         resp.content_type,
@@ -607,6 +617,15 @@ async fn route_request(
             } else {
                 HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Not found" }))
             }
+        }
+        ("GET", "/api/analyzer/skins") => {
+            crate::core::web_analyzer::handle_list_skins(&ctx).await
+        }
+        ("GET", "/api/analyzer/skin-manifest") => {
+            crate::core::web_analyzer::handle_get_skin_manifest(&ctx, &req.query).await
+        }
+        ("GET", "/api/analyzer/skin-asset") => {
+            crate::core::web_analyzer::handle_get_skin_asset(&ctx, &req.query).await
         }
         _ => HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Not found" })),
     }
@@ -1374,7 +1393,7 @@ fn sanitize_filename(name: &str) -> String {
     }
 }
 
-fn url_decode_display(s: &str) -> String {
+pub(crate) fn url_decode_display(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

@@ -8,6 +8,7 @@ use crate::{
     core::{
         analyzer::{
             analyze_osr_bytes, analyze_score_ref, get_cached_session, is_valid_session_id,
+            skin::{build_skin_manifest, get_query_param, list_installed_skins, read_skin_asset},
         },
         web_auth::passes_same_origin_check,
         web_render::{decode_base64_limited, HttpRequest, HttpResponse},
@@ -192,6 +193,65 @@ pub(crate) async fn handle_get_miss_png(
     match analysis.render_miss_png_by_index(idx, dark_mode) {
         Ok(png) => HttpResponse::bytes(200, "image/png", png),
         Err(err) => HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": err.to_string() })),
+    }
+}
+
+pub(crate) async fn handle_list_skins(ctx: &Context) -> HttpResponse {
+    let skins = list_installed_skins(ctx);
+    HttpResponse::json(
+        200,
+        &serde_json::json!({
+            "ok": true,
+            "skins": skins,
+        }),
+    )
+}
+
+pub(crate) async fn handle_get_skin_manifest(ctx: &Context, query: &str) -> HttpResponse {
+    let Some(skin_id) = get_query_param(query, "skin") else {
+        return HttpResponse::json(
+            400,
+            &serde_json::json!({ "ok": false, "error": "Missing skin parameter." }),
+        );
+    };
+    match build_skin_manifest(ctx, &skin_id) {
+        Ok(manifest) => {
+            let mut resp = HttpResponse::json(
+                200,
+                &serde_json::json!({
+                    "ok": true,
+                    "skin": manifest,
+                }),
+            );
+            resp.cache_control = Some("public, max-age=300");
+            resp
+        }
+        Err(msg) => HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": msg })),
+    }
+}
+
+pub(crate) async fn handle_get_skin_asset(ctx: &Context, query: &str) -> HttpResponse {
+    let Some(skin_id) = get_query_param(query, "skin") else {
+        return HttpResponse::json(
+            400,
+            &serde_json::json!({ "ok": false, "error": "Missing skin parameter." }),
+        );
+    };
+    let Some(file) = get_query_param(query, "file") else {
+        return HttpResponse::json(
+            400,
+            &serde_json::json!({ "ok": false, "error": "Missing file parameter." }),
+        );
+    };
+    match read_skin_asset(ctx, &skin_id, &file).await {
+        Ok((ct, bytes)) => {
+            let mut resp = HttpResponse::bytes(200, ct, bytes);
+            resp.cache_control = Some("public, max-age=3600");
+            resp
+        }
+        Err((status, msg)) => {
+            HttpResponse::json(status, &serde_json::json!({ "ok": false, "error": msg }))
+        }
     }
 }
 

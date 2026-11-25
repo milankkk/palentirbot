@@ -5,6 +5,7 @@ pub mod fail;
 pub mod lazer;
 pub mod render_png;
 pub mod simulate;
+pub mod skin;
 
 use std::{
     collections::HashMap,
