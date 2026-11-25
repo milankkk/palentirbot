@@ -93,7 +93,7 @@
 
     .stage-grid {
       display: grid;
-      grid-template-columns: 40px minmax(0, 1fr) 244px;
+      grid-template-columns: 40px minmax(0, 1fr) 260px;
       gap: 12px;
       align-items: stretch;
     }
@@ -203,20 +203,20 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 14px;
-      padding: 16px;
+      gap: 10px;
+      padding: 12px;
       border-radius: 16px;
       background: var(--panel-bg);
       border: 1px solid var(--border);
       box-shadow: var(--shadow-card);
     }
     .hud-sec-title {
-      font-size: 0.71rem;
+      font-size: 0.7rem;
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.06em;
       color: var(--text-muted);
-      margin-bottom: 8px;
+      margin-bottom: 6px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -224,22 +224,22 @@
     .key-overlay-grid {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
-      gap: 8px;
+      gap: 6px;
     }
     .key-tile {
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 10px 6px;
-      border-radius: 10px;
+      padding: 6px 4px;
+      border-radius: 9px;
       border: 1.5px solid var(--border-strong);
       background: var(--subtle-bg-2);
       transition: transform 0.05s, background 0.06s, border-color 0.06s, box-shadow 0.06s;
     }
-    .key-tile .key-lbl { font-size: 0.9rem; font-weight: 900; }
+    .key-tile .key-lbl { font-size: 0.84rem; font-weight: 900; line-height: 1.1; }
     .key-tile .key-cnt {
-      font-size: 0.73rem;
+      font-size: 0.71rem;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       color: var(--text-muted);
       margin-top: 2px;
@@ -264,28 +264,28 @@
 
     .key-stream-canvas {
       width: 100%;
-      height: 52px;
-      border-radius: 9px;
+      height: 44px;
+      border-radius: 8px;
       background: var(--player-frame-bg);
       border: 1px solid var(--border);
       display: block;
-      margin-top: 8px;
+      margin-top: 6px;
     }
 
     .hit-counter-rows {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
-      gap: 6px;
+      gap: 5px;
     }
     .hc-box {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 6px 9px;
-      border-radius: 9px;
+      padding: 5px 8px;
+      border-radius: 8px;
       background: var(--subtle-bg-2);
       border: 1px solid var(--border);
-      font-size: 0.8rem;
+      font-size: 0.78rem;
       font-weight: 700;
     }
     .hc-box.wide { grid-column: span 2; }
@@ -300,16 +300,51 @@
     .live-metrics {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
-      gap: 6px;
+      gap: 5px;
+      margin-top: 5px;
     }
     .lm-cell {
-      padding: 7px 9px;
-      border-radius: 9px;
+      padding: 5px 8px;
+      border-radius: 8px;
       background: var(--subtle-bg);
       border: 1px solid var(--border);
     }
-    .lm-k { font-size: 0.67rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); font-weight: 700; }
-    .lm-v { font-size: 0.94rem; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 2px; }
+    .lm-k { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); font-weight: 700; }
+    .lm-v { font-size: 0.86rem; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 1px; }
+
+    .side-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 8px;
+      border-top: 1px solid var(--divider);
+    }
+    .side-ctrl-transport {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1.6fr 1fr 1fr;
+      gap: 4px;
+    }
+    .side-ctrl-transport .anl-btn {
+      padding: 6px 4px;
+      justify-content: center;
+      font-size: 0.76rem;
+    }
+    .side-ctrl-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px;
+    }
+    .side-ctrl-row .anl-btn {
+      padding: 5px 6px;
+      justify-content: center;
+      font-size: 0.75rem;
+    }
+    .side-ctrl-row .anl-select {
+      width: 100%;
+      min-width: 0;
+      padding: 5px 6px;
+      font-size: 0.75rem;
+    }
 
     /* Control Deck */
     .deck {
@@ -657,18 +692,51 @@
               <div class="hc-box"><span class="hc-lbl cmiss">Miss</span><span class="hc-val" id="hc-miss">0</span></div>
               <div class="hc-box wide"><span class="hc-lbl csb">Sliderbreaks</span><span class="hc-val" id="hc-sb">0</span></div>
             </div>
+            <div class="live-metrics">
+              <div class="lm-cell"><div class="lm-k">Combo</div><div class="lm-v" id="lm-combo">0x</div></div>
+              <div class="lm-cell"><div class="lm-k">Accuracy</div><div class="lm-v" id="lm-acc">100.00%</div></div>
+              <div class="lm-cell"><div class="lm-k">UR / cvUR</div><div class="lm-v" id="lm-ur">—</div></div>
+              <div class="lm-cell"><div class="lm-k">Avg Offset</div><div class="lm-v" id="lm-off">—</div></div>
+            </div>
           </div>
 
-          <div class="live-metrics">
-            <div class="lm-cell"><div class="lm-k">Combo</div><div class="lm-v" id="lm-combo">0x</div></div>
-            <div class="lm-cell"><div class="lm-k">Accuracy</div><div class="lm-v" id="lm-acc">100.00%</div></div>
-            <div class="lm-cell"><div class="lm-k">UR / cvUR</div><div class="lm-v" id="lm-ur">—</div></div>
-            <div class="lm-cell"><div class="lm-k">Avg Offset</div><div class="lm-v" id="lm-off">—</div></div>
+          <div class="side-controls">
+            <div class="hud-sec-title" style="margin-bottom:2px;"><span>Controls</span></div>
+            <div class="side-ctrl-transport">
+              <button type="button" class="anl-btn sm" id="btn-step-back5" title="Back 5 steps">-5</button>
+              <button type="button" class="anl-btn sm" id="btn-step-back1" title="Previous frame (, or ←)">-1</button>
+              <button type="button" class="anl-btn primary sm" id="btn-play" title="Play / Pause (Space)">Play</button>
+              <button type="button" class="anl-btn sm" id="btn-step-fwd1" title="Next frame (. or →)">+1</button>
+              <button type="button" class="anl-btn sm" id="btn-step-fwd5" title="Forward 5 steps">+5</button>
+            </div>
+            <div class="side-ctrl-row">
+              <button type="button" class="anl-btn sm" id="btn-prev-miss" title="Previous miss ([)">Prev Miss</button>
+              <button type="button" class="anl-btn sm" id="btn-next-miss" title="Next miss (])">Next Miss</button>
+            </div>
+            <div class="side-ctrl-row">
+              <select class="anl-select" id="sel-step-mode" title="Frame stepping increment">
+                <option value="frame" selected>Step: Frame</option>
+                <option value="1">Step: 1 ms</option>
+                <option value="5">Step: 5 ms</option>
+                <option value="16.667">Step: 16.6 ms</option>
+              </select>
+              <select class="anl-select" id="sel-speed" title="Playback speed">
+                <option value="0.05">0.05×</option>
+                <option value="0.1">0.10×</option>
+                <option value="0.25">0.25×</option>
+                <option value="0.5">0.50×</option>
+                <option value="0.75">0.75×</option>
+                <option value="1" selected>1.00×</option>
+                <option value="1.25">1.25×</option>
+                <option value="1.5">1.50×</option>
+                <option value="2">2.00×</option>
+              </select>
+            </div>
           </div>
         </aside>
       </div>
 
-      <!-- Control Deck -->
+      <!-- Timeline & Config Deck -->
       <section class="deck">
         <div class="scrubber-wrap" id="scrubber-wrap">
           <canvas id="scrubber-canvas"></canvas>
@@ -678,34 +746,9 @@
 
         <div class="transport-row">
           <div class="transport-group">
-            <button type="button" class="anl-btn sm" id="btn-prev-miss" title="Previous miss ([)">Prev Miss</button>
-            <button type="button" class="anl-btn sm" id="btn-step-back5" title="Back 5 steps">-5</button>
-            <button type="button" class="anl-btn sm" id="btn-step-back1" title="Previous frame (, or ←)">-1</button>
-            <button type="button" class="anl-btn primary sm" id="btn-play" title="Play / Pause (Space)" style="min-width:74px;">Play</button>
-            <button type="button" class="anl-btn sm" id="btn-step-fwd1" title="Next frame (. or →)">+1</button>
-            <button type="button" class="anl-btn sm" id="btn-step-fwd5" title="Forward 5 steps">+5</button>
-            <button type="button" class="anl-btn sm" id="btn-next-miss" title="Next miss (])">Next Miss</button>
-          </div>
-
-          <div class="transport-group">
             <span class="time-readout" id="time-readout">0:00.000 / 0:00</span>
-            <select class="anl-select" id="sel-step-mode" title="Frame stepping increment">
-              <option value="frame" selected>Step: Frame</option>
-              <option value="1">Step: 1 ms</option>
-              <option value="5">Step: 5 ms</option>
-              <option value="16.667">Step: 16.6 ms</option>
-            </select>
-            <select class="anl-select" id="sel-speed" title="Playback speed">
-              <option value="0.05">0.05×</option>
-              <option value="0.1">0.10×</option>
-              <option value="0.25">0.25×</option>
-              <option value="0.5">0.50×</option>
-              <option value="0.75">0.75×</option>
-              <option value="1" selected>1.00×</option>
-              <option value="1.25">1.25×</option>
-              <option value="1.5">1.50×</option>
-              <option value="2">2.00×</option>
-            </select>
+          </div>
+          <div class="transport-group">
             <button type="button" class="anl-btn sm" id="btn-settings" aria-expanded="false">Display &amp; Audio</button>
             <button type="button" class="anl-btn sm" id="btn-fullscreen" title="Fullscreen (F)">Fullscreen</button>
           </div>
@@ -2521,13 +2564,15 @@
         const tArr = frames.t;
         const i0 = Math.max(0, A.lowerBound(tArr, tStart) - 1);
         const i1 = Math.min(tArr.length - 1, A.upperBound(tArr, currentTimeMs));
+        const padY = 3;
+        const laneGap = 3;
+        const laneH = Math.max(5, Math.floor((cssH - padY * 2 - laneGap * 3) / 4));
         const lanes = [
-          { bit: A.KEY_K1, col: "#38d6ff", lbl: "K1", y: 5 },
-          { bit: A.KEY_K2, col: "#c084fc", lbl: "K2", y: 17 },
-          { bit: A.KEY_M1, col: "#4ade80", lbl: "M1", y: 29 },
-          { bit: A.KEY_M2, col: "#fbbf24", lbl: "M2", y: 41 },
+          { bit: A.KEY_K1, col: "#38d6ff", lbl: "K1", y: padY },
+          { bit: A.KEY_K2, col: "#c084fc", lbl: "K2", y: padY + (laneH + laneGap) },
+          { bit: A.KEY_M1, col: "#4ade80", lbl: "M1", y: padY + (laneH + laneGap) * 2 },
+          { bit: A.KEY_M2, col: "#fbbf24", lbl: "M2", y: padY + (laneH + laneGap) * 3 },
         ];
-        const laneH = 7;
 
         ctx.fillStyle = "rgba(255, 255, 255, 0.03)";
         for (let l = 0; l < lanes.length; l++) {
