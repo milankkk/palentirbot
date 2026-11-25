@@ -16,7 +16,7 @@ use serde::Serialize;
 use super::{
     beatmap::ParsedBeatmap,
     lazer::LazerRulesetConfig,
-    simulate::{decode_replay_frames, extract_clicks_and_holds, ClickEvent, ReplayFrame},
+    simulate::{decode_replay_frames_from_osr, extract_clicks_and_holds, ClickEvent, ReplayFrame},
 };
 
 const MOD_NF: u32 = 1 << 0;
@@ -330,7 +330,11 @@ pub fn detect_replay_fail_with_config(
         };
     }
 
-    // Case 2: Authoritative osu!lazer ScoreInfo rank == "F" (with no life_graph zeros).
+    // Case 2: Authoritative osu!lazer ScoreInfo rank.
+    // A lazer pass rank (XH/X/SH/S/A/B/C/D) with no HP=0 life_graph points is NEVER a NormalFail.
+    if cfg.is_pass_rank() {
+        return FailInfo::none(clock_rate);
+    }
     if cfg.lazer_rank.as_deref() == Some("F") {
         let played_to_end =
             !has_incomplete_judgments && last_frame_time >= map_last_obj_start - 1500.0 * clock_rate;
@@ -347,6 +351,10 @@ pub fn detect_replay_fail_with_config(
     }
 
     // Case 3: No `0.0` in life_graph (either life_graph is absent — API/lazer — or play ended early).
+    // Never classify a completed replay (all beatmap objects judged) as a NormalFail when life_graph is empty.
+    if judged_total >= map_obj_count {
+        return FailInfo::none(clock_rate);
+    }
     let ended_early_by_frames = last_frame_time < map_last_obj_start - 2500.0 * clock_rate;
     let ended_early_with_incomplete_hits = has_incomplete_judgments
         && (last_frame_time < map_last_obj_start - 500.0 * clock_rate
@@ -370,7 +378,7 @@ pub fn detect_osr_fail_for_render(osr_bytes: &[u8], osu_bytes: &[u8]) -> Option<
     }
     let cfg = LazerRulesetConfig::from_osr(&replay, osr_bytes);
     let map = ParsedBeatmap::parse_with_lazer(osu_bytes, replay.mods.bits(), &cfg).ok()?;
-    let frames = decode_replay_frames(&replay);
+    let frames = decode_replay_frames_from_osr(&replay, Some(osr_bytes));
     let (clicks, _, _, _) = extract_clicks_and_holds(&frames);
     Some(detect_replay_fail_with_config(
         &map, &replay, &frames, &clicks, &cfg,

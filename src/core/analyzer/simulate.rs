@@ -7,7 +7,7 @@ use serde::Serialize;
 use super::{
     beatmap::{HitObject, HitObjectKind, ParsedBeatmap, Point},
     fail::{detect_replay_fail_with_config, FailInfo, FailKind},
-    lazer::LazerRulesetConfig,
+    lazer::{decode_osr_frames, LazerRulesetConfig},
 };
 
 pub const KEY_M1: u8 = 1;
@@ -194,6 +194,19 @@ pub fn decode_replay_frames(replay: &Replay) -> Vec<ReplayFrame> {
     frames
 }
 
+/// Prefer our scientific-notation-safe `.osr` LZMA decoder whenever raw `.osr` bytes are available,
+/// falling back to `osu-db`'s pre-parsed actions for synthetic unit-test `Replay` structs.
+pub fn decode_replay_frames_from_osr(replay: &Replay, osr_bytes: Option<&[u8]>) -> Vec<ReplayFrame> {
+    if let Some(bytes) = osr_bytes {
+        if let Some(decoded) = decode_osr_frames(bytes) {
+            if !decoded.is_empty() || replay.replay_data.as_ref().is_none_or(Vec::is_empty) {
+                return decoded;
+            }
+        }
+    }
+    decode_replay_frames(replay)
+}
+
 /// Detect rising-edge key presses matching osu! semantics (ignoring M1 while K1 held, M2 while K2 held).
 pub(crate) fn extract_clicks_and_holds(frames: &[ReplayFrame]) -> (Vec<ClickEvent>, Vec<f64>, [u32; 4], f64) {
     let mut clicks = Vec::with_capacity(frames.len() / 8);
@@ -323,15 +336,16 @@ pub fn interpolate_cursor(frames: &[ReplayFrame], time_ms: f64) -> (Point, u8) {
 #[cfg(test)]
 pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput {
     let cfg = LazerRulesetConfig::from_replay_header(replay);
-    simulate_replay_with_config(map, replay, &cfg)
+    simulate_replay_with_config(map, replay, &cfg, None)
 }
 
 pub fn simulate_replay_with_config(
     map: &ParsedBeatmap,
     replay: &Replay,
     cfg: &LazerRulesetConfig,
+    osr_bytes: Option<&[u8]>,
 ) -> SimulationOutput {
-    let mut frames = decode_replay_frames(replay);
+    let mut frames = decode_replay_frames_from_osr(replay, osr_bytes);
     let (mut clicks, mut hold_durations, mut key_counts, mut alternation_pct) =
         extract_clicks_and_holds(&frames);
 

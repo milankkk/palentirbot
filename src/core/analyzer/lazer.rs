@@ -14,7 +14,10 @@ use xz2::stream::Stream;
 
 use crate::core::replay_queue::is_lazer_replay;
 
+use super::simulate::ReplayFrame;
+
 const MAX_LAZER_JSON_BYTES: usize = 1024 * 1024; // 1 MiB safety cap against malformed payloads
+const MAX_REPLAY_FRAME_TEXT_BYTES: usize = 64 * 1024 * 1024; // 64 MiB cap (supports 1h+ marathons)
 const MOD_NF: u32 = 1 << 0;
 const MOD_EZ: u32 = 1 << 1;
 const MOD_RX: u32 = 1 << 7;
@@ -252,6 +255,14 @@ impl LazerRulesetConfig {
             legacy_fallback.to_owned()
         }
     }
+
+    /// True when osu!lazer's authoritative `ScoreInfo.rank` indicates a passed score (not `F`).
+    pub fn is_pass_rank(&self) -> bool {
+        matches!(
+            self.lazer_rank.as_deref(),
+            Some("XH" | "X" | "SH" | "S" | "A" | "B" | "C" | "D")
+        )
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -389,6 +400,119 @@ fn parse_lazer_score_info(data: &[u8]) -> Option<LazerScoreInfo> {
     }
 
     serde_json::from_slice::<LazerScoreInfo>(&out).ok()
+}
+
+/// Decode replay frames directly from raw `.osr` bytes using Rust's standard float parser.
+///
+/// Why this exists: `osu-db 0.3`'s nom-based `number()` parser does not support scientific
+/// notation (e.g. `1.23E-05` or `-4.5e-06`), which osu!lazer's C# `float.ToString()` emits
+/// whenever the cursor crosses very close to `0.0`. Because `osu-db` uses `many0`, it silently
+/// truncates the entire remainder of the replay at the first scientific-notation frame.
+pub fn decode_osr_frames(data: &[u8]) -> Option<Vec<ReplayFrame>> {
+    let mut pos = 0usize;
+    let _mode = *data.get(pos)?;
+    pos += 1;
+    let _version = read_u32_le(data, &mut pos)?;
+
+    // beatmap_md5, player_name, replay_md5
+    skip_osu_string(data, &mut pos)?;
+    skip_osu_string(data, &mut pos)?;
+    skip_osu_string(data, &mut pos)?;
+
+    // 6x u16 hit counts (12) + score (4) + max_combo (2) + perfect (1) + mods (4) = 23 bytes
+    pos = pos.checked_add(23)?;
+    if pos > data.len() {
+        return None;
+    }
+
+    // life_graph string
+    skip_osu_string(data, &mut pos)?;
+
+    // timestamp (8)
+    pos = pos.checked_add(8)?;
+    if pos > data.len() {
+        return None;
+    }
+
+    // compressed replay data: len (4) + LZMA1 payload
+    let comp_len = read_u32_le(data, &mut pos)? as usize;
+    if comp_len == 0 || data.len().saturating_sub(pos) < comp_len {
+        return Some(Vec::new());
+    }
+    let compressed = &data[pos..pos + comp_len];
+
+    let stream = Stream::new_lzma_decoder(64 * 1024 * 1024).ok()?;
+    let mut decoder = XzDecoder::new_stream(compressed, stream);
+    let mut raw = Vec::new();
+    let mut limited = (&mut decoder).take((MAX_REPLAY_FRAME_TEXT_BYTES + 1) as u64);
+    limited.read_to_end(&mut raw).ok()?;
+    if raw.len() > MAX_REPLAY_FRAME_TEXT_BYTES {
+        return None;
+    }
+
+    let text = std::str::from_utf8(&raw).ok()?;
+    let mut frames = Vec::with_capacity(text.len() / 20);
+    let mut cur_time: f64 = 0.0;
+
+    for seg in text.split(',') {
+        let seg = seg.trim();
+        if seg.is_empty() {
+            continue;
+        }
+        let mut parts = seg.split('|');
+        let (Some(dt_s), Some(x_s), Some(y_s), Some(z_s)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let Ok(dt_f) = dt_s.trim().parse::<f64>() else {
+            continue;
+        };
+        if !dt_f.is_finite() {
+            continue;
+        }
+        let delta = dt_f.round() as i64;
+        if delta == -12345 {
+            continue;
+        }
+        cur_time += delta as f64;
+
+        let Ok(x) = x_s.trim().parse::<f32>() else {
+            continue;
+        };
+        let Ok(y) = y_s.trim().parse::<f32>() else {
+            continue;
+        };
+        if !x.is_finite() || !y.is_finite() {
+            continue;
+        }
+        let keys_raw = z_s
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .or_else(|| z_s.trim().parse::<f64>().ok().map(|v| v as i64))
+            .unwrap_or(0);
+        let bits = (keys_raw as u32 & 0x0f) as u8;
+
+        // Strip leading osu!stable intro-skip sentinel frames at (256, -500) after accumulating cur_time.
+        if frames.is_empty()
+            && bits == 0
+            && (x - 256.0).abs() < 0.01
+            && (y + 500.0).abs() < 0.01
+        {
+            continue;
+        }
+
+        frames.push(ReplayFrame {
+            time: cur_time,
+            x,
+            y,
+            keys: bits,
+        });
+    }
+
+    frames.sort_by(|a, b| a.time.total_cmp(&b.time));
+    Some(frames)
 }
 
 #[cfg(test)]

@@ -275,7 +275,7 @@ pub fn analyze_osr_with_beatmap(
     let map = ParsedBeatmap::parse_with_lazer(osu_bytes, mods_bits, &lazer_cfg)
         .map_err(|e| format!("Failed to parse beatmap .osu file: {e}"))?;
 
-    let sim = simulate_replay_with_config(&map, &raw_replay, &lazer_cfg);
+    let sim = simulate_replay_with_config(&map, &raw_replay, &lazer_cfg, Some(&osr_bytes));
     let mut strains = compute_strain_timeline(osu_bytes, mods_bits);
 
     let slim = ReplaySlim::from(raw_replay);
@@ -1012,5 +1012,95 @@ SliderTickRate:1
         assert_eq!(res.payload.misses.len(), 1);
         assert_eq!(res.payload.misses[0].object_index, 1);
         assert!(res.payload.replay.duration_ms < 2300.0);
+    }
+
+    #[test]
+    fn test_lazer_scientific_notation_cursor_coords_not_truncated() {
+        // Reproduces real osu!lazer bug where C# float.ToString() writes `1.23E-05` when cursor
+        // crosses x=0, which caused `osu-db` 0.3's nom parser to silently truncate all later frames.
+        use xz2::stream::{LzmaOptions, Stream};
+        use xz2::write::XzEncoder;
+
+        let frame_text = "0|100|192|0,\
+            500|1.23E-05|192|0,\
+            500|256|-4.5e-06|0,\
+            0|256|192|4,\
+            20|256|192|0,\
+            480|356|192|8,\
+            20|356|192|0,\
+            480|156|192|4,\
+            380|256|192|4,\
+            120|256|192|0,\
+            -12345|0|0|0,";
+
+        let opts = LzmaOptions::new_preset(1).unwrap();
+        let stream = Stream::new_lzma_encoder(&opts).unwrap();
+        let mut enc = XzEncoder::new_stream(Vec::new(), stream);
+        std::io::Write::write_all(&mut enc, frame_text.as_bytes()).unwrap();
+        let comp_frames = enc.finish().unwrap();
+
+        let score_json = r#"{"rank":"SH","mods":[{"acronym":"HD"}],"statistics":{"great":3,"ok":0,"meh":0,"miss":0},"maximum_statistics":{"great":3}}"#;
+        let stream2 = Stream::new_lzma_encoder(&opts).unwrap();
+        let mut enc2 = XzEncoder::new_stream(Vec::new(), stream2);
+        std::io::Write::write_all(&mut enc2, score_json.as_bytes()).unwrap();
+        let comp_json = enc2.finish().unwrap();
+
+        let mut osr = Vec::new();
+        osr.push(0u8);
+        osr.extend_from_slice(&30_000_019u32.to_le_bytes());
+        osr.extend_from_slice(&[0x0b, 8]);
+        osr.extend_from_slice(b"deadbeef");
+        osr.extend_from_slice(&[0x0b, 6]);
+        osr.extend_from_slice(b"Tester");
+        osr.extend_from_slice(&[0x0b, 8]);
+        osr.extend_from_slice(b"cafebabe");
+        osr.extend_from_slice(&3u16.to_le_bytes()); // 300
+        osr.extend_from_slice(&0u16.to_le_bytes());
+        osr.extend_from_slice(&0u16.to_le_bytes());
+        osr.extend_from_slice(&0u16.to_le_bytes());
+        osr.extend_from_slice(&0u16.to_le_bytes());
+        osr.extend_from_slice(&0u16.to_le_bytes());
+        osr.extend_from_slice(&1_000_000u32.to_le_bytes());
+        osr.extend_from_slice(&4u16.to_le_bytes());
+        osr.push(1u8);
+        osr.extend_from_slice(&8u32.to_le_bytes()); // HD
+        osr.push(0x00); // empty life_graph
+        osr.extend_from_slice(&638_000_000_000_000_000i64.to_le_bytes());
+        osr.extend_from_slice(&(comp_frames.len() as u32).to_le_bytes());
+        osr.extend_from_slice(&comp_frames);
+        osr.extend_from_slice(&7724112626u64.to_le_bytes());
+        osr.extend_from_slice(&(comp_json.len() as u32).to_le_bytes());
+        osr.extend_from_slice(&comp_json);
+
+        // Verify osu-db alone WOULD have truncated at frame 1, whereas our decoder gets ALL 10 frames!
+        let parsed = Replay::from_bytes(&osr).unwrap();
+        assert!(
+            parsed.replay_data.as_ref().unwrap().len() <= 2,
+            "confirm osu-db truncates on scientific notation"
+        );
+        let full_frames = lazer::decode_osr_frames(&osr).unwrap();
+        assert_eq!(full_frames.len(), 10);
+        assert!((full_frames.last().unwrap().time - 2500.0).abs() < 1.0);
+
+        let analysis = analyze_osr_with_beatmap(
+            "555555555555555555555555".to_owned(),
+            osr.clone(),
+            "sci.osr".to_owned(),
+            SAMPLE_OSU.as_bytes(),
+            6789,
+            12345,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(analysis.payload.replay.fail_kind, FailKind::None);
+        assert_eq!(analysis.payload.replay.grade, "SH");
+        assert_eq!(analysis.payload.misses.len(), 0);
+        assert_eq!(analysis.payload.frames.t.len(), 10);
+
+        let fi = fail::detect_osr_fail_for_render(&osr, SAMPLE_OSU.as_bytes()).unwrap();
+        assert_eq!(fi.kind, FailKind::None);
     }
 }
