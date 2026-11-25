@@ -6,7 +6,8 @@ use serde::Serialize;
 
 use super::{
     beatmap::{HitObject, HitObjectKind, ParsedBeatmap, Point},
-    fail::{detect_replay_fail, FailInfo, FailKind},
+    fail::{detect_replay_fail_with_config, FailInfo, FailKind},
+    lazer::LazerRulesetConfig,
 };
 
 pub const KEY_M1: u8 = 1;
@@ -319,12 +320,22 @@ pub fn interpolate_cursor(frames: &[ReplayFrame], time_ms: f64) -> (Point, u8) {
     (pt, f0.keys)
 }
 
+#[cfg(test)]
 pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput {
+    let cfg = LazerRulesetConfig::from_replay_header(replay);
+    simulate_replay_with_config(map, replay, &cfg)
+}
+
+pub fn simulate_replay_with_config(
+    map: &ParsedBeatmap,
+    replay: &Replay,
+    cfg: &LazerRulesetConfig,
+) -> SimulationOutput {
     let mut frames = decode_replay_frames(replay);
     let (mut clicks, mut hold_durations, mut key_counts, mut alternation_pct) =
         extract_clicks_and_holds(&frames);
 
-    let fail = detect_replay_fail(map, replay, &frames, &clicks);
+    let fail = detect_replay_fail_with_config(map, replay, &frames, &clicks, cfg);
     let normal_fail_cutoff = if fail.kind == FailKind::NormalFail {
         let cutoff = fail
             .cutoff_time_ms
@@ -373,7 +384,9 @@ pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput
     let mut misclick_count: u32 = 0;
     let mut notelock_count: u32 = 0;
 
-    // Track last unhit object's miss time to simulate basic osu! notelock
+    // Track last unhit object's start/end time to simulate classic osu!stable notelock vs
+    // modern osu!lazer (no classic notelock; only blocks clicks before prev_obj_start_time).
+    let mut prev_obj_start_time: f64 = f64::NEG_INFINITY;
     let mut prev_obj_end_time: f64 = f64::NEG_INFINITY;
     let mut prev_obj_missed = false;
 
@@ -403,6 +416,7 @@ pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput
                 click_y: None,
                 combo_after: combo,
             });
+            prev_obj_start_time = obj.start_time;
             prev_obj_end_time = obj.end_time;
             prev_obj_missed = false;
             continue;
@@ -434,10 +448,20 @@ pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput
             if dt < -miss_window {
                 continue;
             }
-            // Basic notelock: while the previous object was missed and still inside its late window,
-            // clicks before `prev_obj_end_time + hit50` are blocked on the next object.
-            if prev_obj_missed && c.time < prev_obj_end_time + hit50 && dt < 0.0 {
-                continue;
+            // Stable / Classic notelock vs modern osu!lazer:
+            // - Classic notelock blocks early clicks on this object while the prior missed object
+            //   is still inside its late hit50 window (`c.time < prev_obj_end_time + hit50`).
+            // - Modern osu!lazer (`!classic_notelock`) only prevents hitting note N before the
+            //   previous unhit object's start time (`c.time < prev_obj_start_time`); once past
+            //   `prev_obj_start_time`, clicking note N hits freely with no notelock.
+            if prev_obj_missed {
+                if cfg.classic_notelock {
+                    if c.time < prev_obj_end_time + hit50 && dt < 0.0 {
+                        continue;
+                    }
+                } else if c.time < prev_obj_start_time {
+                    continue;
+                }
             }
             let inside = Point::new(c.x, c.y).dist_sq(obj_pos) <= radius_sq;
             if !inside {
@@ -621,7 +645,44 @@ pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput
                     parts_total = 1;
                 }
 
-                let judg = if parts_hit == 0 {
+                let judg = if !cfg.no_slider_head_accuracy {
+                    // Modern osu!lazer: slider head timing determines 300/100/50 accuracy,
+                    // dropping a slider tick/repeat or head breaks combo (Sliderbreak/Miss),
+                    // and dropping only the slider tail does not downgrade a 300 head to 100.
+                    if !head_hit && parts_hit == 0 {
+                        count_miss += 1;
+                        combo = 0;
+                        Judgment::Miss
+                    } else if slider_broke_at.is_some() {
+                        count_sliderbreak += 1;
+                        if let Some(err) = head_err {
+                            let ae = err.abs();
+                            if ae <= hit300 {
+                                count_300 += 1;
+                            } else if ae <= hit100 {
+                                count_100 += 1;
+                            } else {
+                                count_50 += 1;
+                            }
+                        } else {
+                            count_miss += 1;
+                        }
+                        Judgment::Sliderbreak
+                    } else {
+                        let ae = head_err.map_or(0.0, f64::abs);
+                        if ae <= hit300 {
+                            count_300 += 1;
+                            Judgment::Hit300
+                        } else if ae <= hit100 {
+                            count_100 += 1;
+                            Judgment::Hit100
+                        } else {
+                            count_50 += 1;
+                            Judgment::Hit50
+                        }
+                    }
+                } else if parts_hit == 0 {
+                    // Classic / osu!stable: slider judgment depends purely on hit parts ratio
                     count_miss += 1;
                     combo = 0;
                     Judgment::Miss
@@ -685,6 +746,7 @@ pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput
             HitObjectKind::Spinner => {}
         }
 
+        prev_obj_start_time = obj.start_time;
         prev_obj_end_time = obj.end_time;
     }
 

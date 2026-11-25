@@ -2,6 +2,7 @@
 
 pub mod beatmap;
 pub mod fail;
+pub mod lazer;
 pub mod render_png;
 pub mod simulate;
 
@@ -19,7 +20,6 @@ use crate::{
     commands::danser::render_score::ParsedScoreUrl,
     core::{
         replay_queue::{
-            is_lazer_replay,
             mapset::{resolve_and_ensure_beatmap, BeatmapResolveError},
             ReplaySlim,
         },
@@ -30,10 +30,11 @@ use crate::{
 use self::{
     beatmap::{BreakPeriod, HitObject, ParsedBeatmap},
     fail::FailKind,
+    lazer::LazerRulesetConfig,
     render_png::{render_miss_png, MissRenderOptions},
     simulate::{
-        compute_strain_timeline, simulate_replay, ClickEvent, DiagnosticsSummary, HitResult,
-        HitStats, MissRecord, ReplayFrame, StrainPoint,
+        compute_strain_timeline, simulate_replay_with_config, ClickEvent, DiagnosticsSummary,
+        HitResult, HitStats, MissRecord, ReplayFrame, StrainPoint,
     },
 };
 
@@ -268,36 +269,44 @@ pub fn analyze_osr_with_beatmap(
         return Err("Only osu!standard replays are supported.".to_owned());
     }
 
-    let is_lazer = is_lazer_replay(raw_replay.version);
+    let lazer_cfg = LazerRulesetConfig::from_osr(&raw_replay, &osr_bytes);
+    let is_lazer = lazer_cfg.is_lazer;
     let mods_bits = raw_replay.mods.bits();
-    let map = ParsedBeatmap::parse(osu_bytes, mods_bits)
+    let map = ParsedBeatmap::parse_with_lazer(osu_bytes, mods_bits, &lazer_cfg)
         .map_err(|e| format!("Failed to parse beatmap .osu file: {e}"))?;
 
-    let sim = simulate_replay(&map, &raw_replay);
+    let sim = simulate_replay_with_config(&map, &raw_replay, &lazer_cfg);
     let mut strains = compute_strain_timeline(osu_bytes, mods_bits);
 
     let slim = ReplaySlim::from(raw_replay);
     let legacy_mods = GameModsLegacy::from_bits(mods_bits);
-    let mods_str = if legacy_mods.is_empty() {
+    let legacy_mods_str = if legacy_mods.is_empty() {
         "NM".to_owned()
     } else {
         legacy_mods.to_string()
     };
-    let effective_grade = if sim.fail.kind == FailKind::NormalFail {
-        Grade::F
+    let mods_str = lazer_cfg.format_mods_display(&legacy_mods_str);
+    let grade_str: String = if sim.fail.kind == FailKind::NormalFail {
+        "F".to_owned()
+    } else if let Some(ref lz_rank) = lazer_cfg.lazer_rank {
+        match lz_rank.as_str() {
+            "XH" => "SSH".to_owned(),
+            "X" => "SS".to_owned(),
+            other => other.to_owned(),
+        }
     } else {
-        slim.grade
-    };
-    let grade_str = match effective_grade {
-        Grade::XH => "SSH",
-        Grade::X => "SS",
-        Grade::SH => "SH",
-        Grade::S => "S",
-        Grade::A => "A",
-        Grade::B => "B",
-        Grade::C => "C",
-        Grade::D => "D",
-        Grade::F => "F",
+        match slim.grade {
+            Grade::XH => "SSH",
+            Grade::X => "SS",
+            Grade::SH => "SH",
+            Grade::S => "S",
+            Grade::A => "A",
+            Grade::B => "B",
+            Grade::C => "C",
+            Grade::D => "D",
+            Grade::F => "F",
+        }
+        .to_owned()
     };
 
     let last_obj_ms = map.objects.last().map_or(0.0, |o| o.end_time);
@@ -367,7 +376,7 @@ pub fn analyze_osr_with_beatmap(
             player: slim.player_name.clone().unwrap_or_else(|| "Unknown".to_owned()),
             mods: mods_str,
             mods_bits,
-            grade: grade_str.to_owned(),
+            grade: grade_str,
             score: slim.score,
             max_combo: u32::from(slim.max_combo),
             accuracy: (f64::from(slim.accuracy()) * 100.0).round() / 100.0,
@@ -755,5 +764,253 @@ SliderTickRate:1
         assert_eq!(analysis.payload.misses[0].verdict, simulate::MissVerdict::Sliderbreak);
         // Verify circle 0 was flipped vertically to y = 384 - 100 = 284
         assert!((analysis.payload.objects[0].y - 284.0).abs() < 0.01);
+    }
+
+    fn make_versioned_replay(
+        version: u32,
+        mods: u32,
+        c300: u16,
+        cmiss: u16,
+        actions: Vec<Action>,
+        lazer_json: Option<&str>,
+    ) -> Vec<u8> {
+        let mut raw_header = Vec::new();
+        raw_header.push(0u8);
+        raw_header.extend_from_slice(&version.to_le_bytes());
+        raw_header.extend_from_slice(&[0x0b, 8]);
+        raw_header.extend_from_slice(b"deadbeef");
+        raw_header.extend_from_slice(&[0x0b, 6]);
+        raw_header.extend_from_slice(b"Tester");
+        raw_header.extend_from_slice(&[0x0b, 8]);
+        raw_header.extend_from_slice(b"cafebabe");
+        raw_header.extend_from_slice(&c300.to_le_bytes());
+        raw_header.extend_from_slice(&0u16.to_le_bytes());
+        raw_header.extend_from_slice(&0u16.to_le_bytes());
+        raw_header.extend_from_slice(&0u16.to_le_bytes());
+        raw_header.extend_from_slice(&0u16.to_le_bytes());
+        raw_header.extend_from_slice(&cmiss.to_le_bytes());
+        raw_header.extend_from_slice(&10000u32.to_le_bytes());
+        raw_header.extend_from_slice(&2u16.to_le_bytes());
+        raw_header.push(0u8);
+        raw_header.extend_from_slice(&mods.to_le_bytes());
+        raw_header.push(0x00);
+        raw_header.extend_from_slice(&638_000_000_000_000_000i64.to_le_bytes());
+        const EMPTY_LZMA: &[u8] = &[
+            93, 0, 0, 128, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 24, 31, 31, 4, 89, 8, 63,
+            255, 255, 255, 124, 0, 0, 0,
+        ];
+        raw_header.extend_from_slice(&(EMPTY_LZMA.len() as u32).to_le_bytes());
+        raw_header.extend_from_slice(EMPTY_LZMA);
+        raw_header.extend_from_slice(&0u64.to_le_bytes());
+
+        let mut r = Replay::from_bytes(&raw_header).expect("parse seed");
+        r.version = version;
+        r.mods = ModSet::from_bits(mods);
+        r.replay_data = Some(actions);
+        r.raw_replay_data = None;
+        let mut buf = Vec::new();
+        r.to_writer(&mut buf, Some(1)).expect("serialize");
+
+        if let Some(json) = lazer_json {
+            use xz2::stream::{LzmaOptions, Stream};
+            use xz2::write::XzEncoder;
+            let opts = LzmaOptions::new_preset(1).unwrap();
+            let stream = Stream::new_lzma_encoder(&opts).unwrap();
+            let mut enc = XzEncoder::new_stream(Vec::new(), stream);
+            std::io::Write::write_all(&mut enc, json.as_bytes()).unwrap();
+            let comp = enc.finish().unwrap();
+            buf.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+            buf.extend_from_slice(&comp);
+        }
+        buf
+    }
+
+    #[test]
+    fn test_lazer_vs_stable_notelock_and_slider_head_accuracy() {
+        // Two closely spaced circles (1000ms, 1080ms) + a slider at 2000ms (OD 8 -> hit300=32, hit100=76, hit50=120).
+        // Player skips circle 0 (@1000), clicks circle 1 (@1080) 30ms EARLY at t=1050 (which is >= 1000 and < 1000+120),
+        // then clicks the slider head at t=2090 (+90ms = Hit50 on lazer, Hit300 on stable/classic) and holds to end.
+        let osu = "\
+osu file format v14
+
+[General]
+AudioFilename: audio.mp3
+StackLeniency: 0.7
+
+[Metadata]
+Title:Lazer Rules Test
+Artist:Tester
+Creator:Mapper
+Version:Diff
+BeatmapID:33333
+BeatmapSetID:44444
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:8
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+100,192,1000,1,0,0:0:0:0:
+256,192,1080,1,0,0:0:0:0:
+156,192,2000,2,0,L|256:192,1,100
+";
+        let actions = vec![
+            Action { delta: 1045, x: 256.0, y: 192.0, z: 0.0 },
+            Action { delta: 5, x: 256.0, y: 192.0, z: 4.0 },   // t=1050: clicks circle 1 (-30ms early, while circle 0 @1000 still in late window!)
+            Action { delta: 20, x: 256.0, y: 192.0, z: 0.0 },
+            Action { delta: 1020, x: 156.0, y: 192.0, z: 4.0 }, // t=2090: slider head +90ms late (inside hit50=120, outside hit100=76)
+            Action { delta: 350, x: 256.0, y: 192.0, z: 4.0 },  // hold to slider end (~2357ms)
+            Action { delta: 100, x: 256.0, y: 192.0, z: 0.0 },
+        ];
+
+        // 1) osu!stable: circle 1 is NOTELOCKED (miss!), slider head gets Hit300 (classic leniency)
+        let stable_osr = make_versioned_replay(20240101, 0, 1, 2, actions.clone(), None);
+        let stable = analyze_osr_with_beatmap(
+            "111111111111111111111111".to_owned(),
+            stable_osr,
+            "stable.osr".to_owned(),
+            osu.as_bytes(),
+            44444,
+            33333,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(!stable.payload.replay.is_lazer);
+        assert_eq!(stable.payload.hits[1].judgment, simulate::Judgment::Miss);
+        assert_eq!(stable.payload.misses.len(), 2);
+        assert_eq!(stable.payload.misses[1].verdict, simulate::MissVerdict::Notelock);
+        assert_eq!(stable.payload.hits[2].judgment, simulate::Judgment::Hit300);
+
+        // 2) Modern osu!lazer (no Classic): circle 1 HITS cleanly (no notelock!), slider head gets Hit50 (slider head acc!)
+        let lazer_json = r#"{"rank":"B","mods":[],"statistics":{"great":1,"ok":0,"meh":1,"miss":1},"maximum_statistics":{"great":3}}"#;
+        let lazer_osr = make_versioned_replay(30_000_019, 0, 1, 1, actions.clone(), Some(lazer_json));
+        let lazer = analyze_osr_with_beatmap(
+            "222222222222222222222222".to_owned(),
+            lazer_osr,
+            "lazer.osr".to_owned(),
+            osu.as_bytes(),
+            44444,
+            33333,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(lazer.payload.replay.is_lazer);
+        assert_eq!(lazer.payload.hits[1].judgment, simulate::Judgment::Hit300);
+        assert_eq!(lazer.payload.misses.len(), 1); // only circle 0 missed!
+        assert_eq!(lazer.payload.hits[2].judgment, simulate::Judgment::Hit50);
+
+        // 3) osu!lazer WITH Classic (CL): restores classic notelock + classic slider head leniency!
+        let cl_json = r#"{"rank":"C","mods":[{"acronym":"CL"}],"statistics":{"great":1,"miss":2},"maximum_statistics":{"great":3}}"#;
+        let cl_osr = make_versioned_replay(30_000_019, 0, 1, 2, actions, Some(cl_json));
+        let cl = analyze_osr_with_beatmap(
+            "333333333333333333333333".to_owned(),
+            cl_osr,
+            "lazer_cl.osr".to_owned(),
+            osu.as_bytes(),
+            44444,
+            33333,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(cl.payload.replay.is_lazer);
+        assert_eq!(cl.payload.replay.mods, "CL");
+        assert_eq!(cl.payload.hits[1].judgment, simulate::Judgment::Miss);
+        assert_eq!(cl.payload.hits[2].judgment, simulate::Judgment::Hit300);
+    }
+
+    #[test]
+    fn test_lazer_fail_slowdown_tail_and_rank_f() {
+        // Simulates real osu!lazer fail (like Guest_playing_Hearts2Hearts): empty life_graph,
+        // ScoreInfo rank="F", and dt collapsing to 2->1->0->0->0 during fail animation after last click.
+        let osu = "\
+osu file format v14
+
+[General]
+AudioFilename: audio.mp3
+StackLeniency: 0.7
+
+[Metadata]
+Title:Lazer Fail Test
+Artist:Tester
+Creator:Mapper
+Version:Diff
+BeatmapID:55555
+BeatmapSetID:66666
+
+[Difficulty]
+HPDrainRate:6
+CircleSize:4
+OverallDifficulty:8
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+256,192,1000,1,0,0:0:0:0:
+320,192,1500,1,0,0:0:0:0:
+380,192,2000,1,0,0:0:0:0:
+256,192,2500,1,0,0:0:0:0:
+256,192,30000,1,0,0:0:0:0:
+";
+        let actions = vec![
+            Action { delta: 995, x: 256.0, y: 192.0, z: 0.0 },
+            Action { delta: 5, x: 256.0, y: 192.0, z: 4.0 },   // t=1000 hit obj 0
+            Action { delta: 20, x: 256.0, y: 192.0, z: 0.0 },
+            Action { delta: 480, x: 450.0, y: 192.0, z: 8.0 }, // t=1500 miss obj 1
+            Action { delta: 20, x: 450.0, y: 192.0, z: 0.0 },
+            Action { delta: 480, x: 380.0, y: 192.0, z: 4.0 }, // t=2000 hit obj 2 (last click!)
+            Action { delta: 20, x: 380.0, y: 192.0, z: 0.0 },
+            // Lazer fail slowdown tail (dt collapsing to 2, 1, 0, 0, 0, 0)
+            Action { delta: 100, x: 380.0, y: 200.0, z: 0.0 },
+            Action { delta: 100, x: 380.0, y: 205.0, z: 0.0 },
+            Action { delta: 50, x: 380.0, y: 208.0, z: 0.0 },
+            Action { delta: 10, x: 380.0, y: 210.0, z: 0.0 },
+            Action { delta: 4, x: 380.0, y: 211.0, z: 0.0 },
+            Action { delta: 2, x: 380.0, y: 211.0, z: 0.0 },
+            Action { delta: 1, x: 380.0, y: 211.0, z: 0.0 },
+            Action { delta: 1, x: 380.0, y: 211.0, z: 0.0 },
+            Action { delta: 0, x: 380.0, y: 211.0, z: 0.0 },
+            Action { delta: 0, x: 380.0, y: 211.0, z: 0.0 },
+            Action { delta: 0, x: 380.0, y: 211.0, z: 0.0 },
+        ];
+        let json = r#"{"rank":"F","mods":[],"statistics":{"great":2,"miss":1},"maximum_statistics":{"great":5}}"#;
+        let osr = make_versioned_replay(30_000_019, 0, 2, 1, actions, Some(json));
+        let res = analyze_osr_with_beatmap(
+            "444444444444444444444444".to_owned(),
+            osr,
+            "lazer_fail.osr".to_owned(),
+            osu.as_bytes(),
+            66666,
+            55555,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(res.payload.replay.fail_kind, FailKind::NormalFail);
+        assert_eq!(res.payload.replay.grade, "F");
+        assert_eq!(res.payload.misses.len(), 1);
+        assert_eq!(res.payload.misses[0].object_index, 1);
+        assert!(res.payload.replay.duration_ms < 2300.0);
     }
 }

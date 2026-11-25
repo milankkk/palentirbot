@@ -182,8 +182,19 @@ pub struct ParsedBeatmap {
     pub objects: Vec<HitObject>,
 }
 
+use super::lazer::{LazerRulesetConfig, MirrorAxis};
+
 impl ParsedBeatmap {
     pub fn parse(osu_bytes: &[u8], mods: u32) -> eyre::Result<Self> {
+        let cfg = LazerRulesetConfig::stable(mods);
+        Self::parse_with_lazer(osu_bytes, mods, &cfg)
+    }
+
+    pub fn parse_with_lazer(
+        osu_bytes: &[u8],
+        mods: u32,
+        lazer: &LazerRulesetConfig,
+    ) -> eyre::Result<Self> {
         let text = String::from_utf8_lossy(osu_bytes);
         let mut format_version = 14i32;
         let mut audio_filename = String::new();
@@ -347,7 +358,9 @@ impl ParsedBeatmap {
         let is_ez = (mods & MOD_EZ) != 0;
         let is_dt = (mods & (MOD_DT | MOD_NC)) != 0;
         let is_ht = (mods & MOD_HT) != 0;
-        let clock_rate = if is_dt {
+        let clock_rate = if let Some(custom) = lazer.custom_speed_rate {
+            custom.clamp(0.25, 4.0)
+        } else if is_dt {
             1.5
         } else if is_ht {
             0.75
@@ -367,6 +380,19 @@ impl ParsedBeatmap {
             od *= 0.5;
             hp *= 0.5;
         }
+        // Apply osu!lazer Difficulty Adjust (DA) overrides if present
+        if let Some(v) = lazer.da_cs {
+            cs = v.clamp(0.0, 11.0);
+        }
+        if let Some(v) = lazer.da_ar {
+            base_ar = v.clamp(0.0, 11.0);
+        }
+        if let Some(v) = lazer.da_od {
+            od = v.clamp(0.0, 11.0);
+        }
+        if let Some(v) = lazer.da_hp {
+            hp = v.clamp(0.0, 11.0);
+        }
 
         let radius = (54.4 - 4.48 * cs as f32).max(4.0);
         let preempt_ms = if base_ar < 5.0 {
@@ -380,10 +406,21 @@ impl ParsedBeatmap {
             1300.0 - 100.0 * base_ar
         };
 
-        // Exact osu!stable hit windows (unscaled beatmap time; post-HR/EZ OD)
-        let hit_window_300 = (79.5 - 6.0 * od).max(1.0);
-        let hit_window_100 = (139.5 - 8.0 * od).max(1.0);
-        let hit_window_50 = (199.5 - 10.0 * od).max(1.0);
+        // osu!lazer uses exact unrounded floating hit windows (80/140/200 - 6/8/10*OD),
+        // while osu!stable uses integer-truncated windows (79.5/139.5/199.5 - 6/8/10*OD).
+        let (hit_window_300, hit_window_100, hit_window_50) = if lazer.is_lazer {
+            (
+                (80.0 - 6.0 * od).max(1.0),
+                (140.0 - 8.0 * od).max(1.0),
+                (200.0 - 10.0 * od).max(1.0),
+            )
+        } else {
+            (
+                (79.5 - 6.0 * od).max(1.0),
+                (139.5 - 8.0 * od).max(1.0),
+                (199.5 - 10.0 * od).max(1.0),
+            )
+        };
 
         let mut objects = Vec::with_capacity(raw_objects.len());
         let color_count = combo_colors.len().max(1);
@@ -561,18 +598,39 @@ impl ParsedBeatmap {
         // Because 384 - (y - s) == (384 - y) + s, this matches osu! HR stacking exactly.
         apply_stacking(&mut objects, format_version, preempt_ms, stack_leniency, radius);
 
-        if is_hr {
+        let flip_y = is_hr
+            ^ matches!(
+                lazer.mirror_axis,
+                Some(MirrorAxis::Vertical | MirrorAxis::Both)
+            );
+        let flip_x = matches!(
+            lazer.mirror_axis,
+            Some(MirrorAxis::Horizontal | MirrorAxis::Both)
+        );
+        if flip_y || flip_x {
             for obj in &mut objects {
                 if matches!(obj.kind, HitObjectKind::Spinner) {
                     continue;
                 }
-                obj.y = PLAYFIELD_HEIGHT - obj.y;
-                obj.end_y = PLAYFIELD_HEIGHT - obj.end_y;
-                for pt in &mut obj.curve {
-                    pt.y = PLAYFIELD_HEIGHT - pt.y;
+                if flip_x {
+                    obj.x = PLAYFIELD_WIDTH - obj.x;
+                    obj.end_x = PLAYFIELD_WIDTH - obj.end_x;
+                    for pt in &mut obj.curve {
+                        pt.x = PLAYFIELD_WIDTH - pt.x;
+                    }
+                    for tick in &mut obj.ticks {
+                        tick.x = PLAYFIELD_WIDTH - tick.x;
+                    }
                 }
-                for tick in &mut obj.ticks {
-                    tick.y = PLAYFIELD_HEIGHT - tick.y;
+                if flip_y {
+                    obj.y = PLAYFIELD_HEIGHT - obj.y;
+                    obj.end_y = PLAYFIELD_HEIGHT - obj.end_y;
+                    for pt in &mut obj.curve {
+                        pt.y = PLAYFIELD_HEIGHT - pt.y;
+                    }
+                    for tick in &mut obj.ticks {
+                        tick.y = PLAYFIELD_HEIGHT - tick.y;
+                    }
                 }
             }
         }

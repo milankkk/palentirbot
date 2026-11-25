@@ -1637,6 +1637,7 @@ dependencies = [
  "twilight-http",
  "twilight-interactions",
  "twilight-model",
+ "xz2",
  "zip",
 ]
 

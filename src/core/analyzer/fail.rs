@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use super::{
     beatmap::ParsedBeatmap,
+    lazer::LazerRulesetConfig,
     simulate::{decode_replay_frames, extract_clicks_and_holds, ClickEvent, ReplayFrame},
 };
 
@@ -141,36 +142,86 @@ fn trim_trailing_offscreen_dead_tail(
     }
 }
 
-/// Classify whether a replay passed, failed normally (solo), or failed in multiplayer and continued.
-pub fn detect_replay_fail(
+/// Trim osu!lazer's fail-animation clock-slowdown tail (`dt` collapsing to `3 -> 2 -> 1 -> 0`
+/// with `keys == 0` past the last click) on a `NormalFail`.
+fn trim_lazer_fail_slowdown_tail(
+    frames: &[ReplayFrame],
+    last_click_time: Option<f64>,
+    cutoff: f64,
+    is_lazer: bool,
+    is_auto_or_rx: bool,
+) -> f64 {
+    if !is_lazer || is_auto_or_rx || frames.len() < 12 {
+        return cutoff;
+    }
+    let Some(lc) = last_click_time else {
+        return cutoff;
+    };
+    let end_idx = frames.partition_point(|f| f.time <= cutoff + 1.0);
+    if end_idx < 12 || frames[end_idx - 1].time <= lc + 200.0 {
+        return cutoff;
+    }
+    // Check if the final >=6 frame deltas collapsed to <=2.5ms with keys == 0 (lazer fail slowdown).
+    let tail_check_start = end_idx - 6;
+    let collapsed = (tail_check_start..end_idx).all(|i| {
+        frames[i].keys == 0 && (frames[i].time - frames[i - 1].time) <= 2.5
+    });
+    if !collapsed {
+        return cutoff;
+    }
+    // Walk backwards while keys == 0 and dt remains compressed (<= 6ms) past last_click_time.
+    let mut idx = end_idx - 1;
+    while idx > 1 && frames[idx].time > lc + 120.0 {
+        let dt = frames[idx].time - frames[idx - 1].time;
+        if frames[idx].keys == 0 && dt <= 6.0 {
+            idx -= 1;
+        } else {
+            break;
+        }
+    }
+    frames[idx].time.min(cutoff)
+}
+
+/// Classify fail kind using both parsed `.osr` data and osu!lazer `ScoreInfo` ruleset metadata.
+pub fn detect_replay_fail_with_config(
     map: &ParsedBeatmap,
     replay: &Replay,
     frames: &[ReplayFrame],
     clicks: &[ClickEvent],
+    cfg: &LazerRulesetConfig,
 ) -> FailInfo {
-    let clock_rate = map.clock_rate.clamp(0.5, 2.0);
+    let clock_rate = map.clock_rate.clamp(0.25, 4.0);
     let map_obj_count = map.objects.len();
     if map_obj_count == 0 || frames.is_empty() {
         return FailInfo::none(clock_rate);
     }
 
     let mods = replay.mods.bits();
-    let cannot_fail = (mods & (MOD_NF | MOD_RX | MOD_AT | MOD_AP | MOD_CN)) != 0;
+    let cannot_fail = cfg.has_no_fail
+        || cfg.has_auto_or_relax
+        || (mods & (MOD_NF | MOD_RX | MOD_AT | MOD_AP | MOD_CN)) != 0;
     if cannot_fail {
         return FailInfo::none(clock_rate);
     }
 
-    let is_auto_or_rx = (mods & (MOD_RX | MOD_AT | MOD_AP | MOD_CN)) != 0;
-    let has_ez = (mods & MOD_EZ) != 0;
+    let is_auto_or_rx =
+        cfg.has_auto_or_relax || (mods & (MOD_RX | MOD_AT | MOD_AP | MOD_CN)) != 0;
+    let has_ez = cfg.has_easy || (mods & MOD_EZ) != 0;
+    let easy_max_revives = if has_ez {
+        cfg.easy_retries.max(2) as usize
+    } else {
+        0
+    };
 
     let map_first_obj_start = map.objects[0].start_time;
     let map_last_obj_start = map.objects[map_obj_count - 1].start_time;
     let map_last_obj_end = map.objects[map_obj_count - 1].end_time;
 
-    let judged_total = replay.count_300 as usize
+    let header_judged = replay.count_300 as usize
         + replay.count_100 as usize
         + replay.count_50 as usize
         + replay.count_miss as usize;
+    let judged_total = cfg.judged_objects.unwrap_or(header_judged);
     let has_incomplete_judgments = judged_total > 0 && judged_total < map_obj_count;
     let judged_cap = has_incomplete_judgments
         .then(|| map.objects[judged_total - 1].end_time + map.hit_window_50);
@@ -208,15 +259,38 @@ pub fn detect_replay_fail(
         _ => 0.0,
     };
 
+    let finalize_normal_cutoff = |mut cutoff: f64| -> FailInfo {
+        if let Some(jcap) = judged_cap {
+            cutoff = cutoff.min(jcap);
+        }
+        cutoff = trim_lazer_fail_slowdown_tail(
+            frames,
+            last_click_time,
+            cutoff,
+            cfg.is_lazer,
+            is_auto_or_rx,
+        );
+        cutoff = trim_trailing_offscreen_dead_tail(
+            frames,
+            last_click_time,
+            cutoff,
+            clock_rate,
+            is_auto_or_rx,
+        );
+        cutoff = cutoff.max(map_first_obj_start.min(last_frame_time));
+        FailInfo {
+            kind: FailKind::NormalFail,
+            fail_time_ms: Some(cutoff),
+            cutoff_time_ms: Some(cutoff),
+            max_objects: has_incomplete_judgments.then_some(judged_total),
+            clock_rate,
+        }
+    };
+
     // Case 1: Life graph recorded at least one HP == 0 point.
     if let Some(first_zero) = first_zero_time {
         let ref_zero = terminal_zero_start.unwrap_or(first_zero);
 
-        // Distinguish multiplayer continuation from normal solo fail:
-        // In a normal solo fail, frames stop at death (osu!stable) or within ~2.4s fail animation
-        // (osu!lazer) with no active gameplay clicks past death, and life_graph ends at 0 within ~2-3s.
-        // In a multiplayer fail, either HP recovers later, or frames/clicks/life_graph continue well
-        // beyond the fail timestamp (or all the way to map end).
         let clicks_continued_past_zero = !is_auto_or_rx
             && last_click_time.is_some_and(|c| c > ref_zero + 2500.0 * clock_rate);
         let frames_continued_past_zero = last_frame_time > ref_zero + 3500.0 * clock_rate;
@@ -232,41 +306,18 @@ pub fn detect_replay_fail(
 
         if ends_at_zero && !continued_past_terminal_zero {
             let tzs = terminal_zero_start.unwrap_or(first_zero);
-            // osu!stable stops recording frames right at death while life_graph's 0.0 timestamp
-            // is often emitted 0..500ms later; osu!lazer may keep recording fail-animation frames
-            // after `tzs`. Taking `min(last_frame_time, tzs)` handles both accurately.
             let mut cutoff = last_frame_time.min(tzs);
-
-            // Never clip a real final click emitted within 500ms of `tzs` (quantization guard).
             if let Some(lc) = last_click_time {
                 if lc <= tzs + 500.0 * clock_rate && lc <= last_frame_time && lc > cutoff {
                     cutoff = lc;
                 }
             }
-            if let Some(jcap) = judged_cap {
-                cutoff = cutoff.min(jcap);
-            }
-            cutoff = trim_trailing_offscreen_dead_tail(
-                frames,
-                last_click_time,
-                cutoff,
-                clock_rate,
-                is_auto_or_rx,
-            );
-            cutoff = cutoff.max(map_first_obj_start.min(last_frame_time));
-
-            return FailInfo {
-                kind: FailKind::NormalFail,
-                fail_time_ms: Some(cutoff),
-                cutoff_time_ms: Some(cutoff),
-                max_objects: has_incomplete_judgments.then_some(judged_total),
-                clock_rate,
-            };
+            return finalize_normal_cutoff(cutoff);
         }
 
         // HP hit 0, but play continued or recovered.
-        // EZ mod grants 2 extra lives with instant HP recovery — not a multiplayer fail.
-        if has_ez && recovered_after_zero && !ends_at_zero && zero_count <= 2 {
+        // EZ mod grants extra lives with instant HP recovery — not a multiplayer fail.
+        if has_ez && recovered_after_zero && !ends_at_zero && zero_count <= easy_max_revives {
             return FailInfo::none(clock_rate);
         }
 
@@ -279,7 +330,23 @@ pub fn detect_replay_fail(
         };
     }
 
-    // Case 2: No `0.0` in life_graph (either life_graph is absent — API/lazer — or play ended early).
+    // Case 2: Authoritative osu!lazer ScoreInfo rank == "F" (with no life_graph zeros).
+    if cfg.lazer_rank.as_deref() == Some("F") {
+        let played_to_end =
+            !has_incomplete_judgments && last_frame_time >= map_last_obj_start - 1500.0 * clock_rate;
+        if played_to_end {
+            return FailInfo {
+                kind: FailKind::MultiplayerFail,
+                fail_time_ms: last_click_time.or(Some(last_frame_time)),
+                cutoff_time_ms: None,
+                max_objects: None,
+                clock_rate,
+            };
+        }
+        return finalize_normal_cutoff(last_frame_time);
+    }
+
+    // Case 3: No `0.0` in life_graph (either life_graph is absent — API/lazer — or play ended early).
     let ended_early_by_frames = last_frame_time < map_last_obj_start - 2500.0 * clock_rate;
     let ended_early_with_incomplete_hits = has_incomplete_judgments
         && (last_frame_time < map_last_obj_start - 500.0 * clock_rate
@@ -288,42 +355,26 @@ pub fn detect_replay_fail(
                 && last_frame_time < map_last_obj_end));
 
     if ended_early_with_incomplete_hits || (life_pts.is_empty() && ended_early_by_frames) {
-        let mut cutoff = last_frame_time;
-        if let Some(jcap) = judged_cap {
-            cutoff = cutoff.min(jcap);
-        }
-        cutoff = trim_trailing_offscreen_dead_tail(
-            frames,
-            last_click_time,
-            cutoff,
-            clock_rate,
-            is_auto_or_rx,
-        );
-        cutoff = cutoff.max(map_first_obj_start.min(last_frame_time));
-
-        return FailInfo {
-            kind: FailKind::NormalFail,
-            fail_time_ms: Some(cutoff),
-            cutoff_time_ms: Some(cutoff),
-            max_objects: has_incomplete_judgments.then_some(judged_total),
-            clock_rate,
-        };
+        return finalize_normal_cutoff(last_frame_time);
     }
 
     FailInfo::none(clock_rate)
 }
 
 /// Fast standalone helper for the Danser render queue (`process.rs`) using the exact same
-/// fail classifier as the Replay/Miss Analyzer.
+/// fail classifier and osu!lazer `ScoreInfo` parser as the Replay/Miss Analyzer.
 pub fn detect_osr_fail_for_render(osr_bytes: &[u8], osu_bytes: &[u8]) -> Option<FailInfo> {
     let replay = Replay::from_bytes(osr_bytes).ok()?;
     if replay.mode != osu_db::Mode::Standard {
         return None;
     }
-    let map = ParsedBeatmap::parse(osu_bytes, replay.mods.bits()).ok()?;
+    let cfg = LazerRulesetConfig::from_osr(&replay, osr_bytes);
+    let map = ParsedBeatmap::parse_with_lazer(osu_bytes, replay.mods.bits(), &cfg).ok()?;
     let frames = decode_replay_frames(&replay);
     let (clicks, _, _, _) = extract_clicks_and_holds(&frames);
-    Some(detect_replay_fail(&map, &replay, &frames, &clicks))
+    Some(detect_replay_fail_with_config(
+        &map, &replay, &frames, &clicks, &cfg,
+    ))
 }
 
 /// Compute a safe unscaled beatmap `-end` ceiling (in seconds) for Danser on a `NormalFail`.
