@@ -437,6 +437,7 @@
 
   function initGlobalDropRedirect() {
     if (
+      location.pathname === "/" ||
       location.pathname === "/render" ||
       location.pathname === "/render/" ||
       location.pathname === "/analyzer" ||

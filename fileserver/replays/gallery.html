@@ -99,6 +99,95 @@
       background: rgba(150, 223, 227, 0.1);
     }
 
+    /* Quick Action Strip (Render / Replay Analyze) */
+    .quick-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .quick-hint {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      text-align: center;
+    }
+    .quick-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 600px) {
+      .quick-grid { grid-template-columns: 1fr; gap: 8px; }
+    }
+    .quick-card {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 11px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--panel-bg, var(--surface));
+      text-decoration: none;
+      color: var(--text);
+      transition: border-color 0.1s, background 0.1s;
+    }
+    .quick-card:hover {
+      border-color: var(--border-hover);
+      background: var(--hover-bg, rgba(255, 255, 255, 0.06));
+    }
+    .quick-actions.dragging .quick-card {
+      border-style: dashed;
+      border-color: var(--border-hover);
+    }
+    .quick-card.dragover {
+      border: 2px dashed var(--accent);
+      background: var(--accent-soft, rgba(136, 192, 208, 0.14));
+      padding: 10px 15px;
+    }
+    .quick-card.render.dragover {
+      border-color: var(--accent-2);
+      background: var(--accent2-soft, rgba(129, 161, 193, 0.16));
+    }
+    .quick-card.busy {
+      opacity: 0.65;
+      pointer-events: none;
+    }
+    .quick-icon {
+      width: 34px;
+      height: 34px;
+      flex-shrink: 0;
+      border-radius: 9px;
+      display: grid;
+      place-items: center;
+      background: var(--accent-soft, rgba(136, 192, 208, 0.14));
+      border: 1px solid var(--accent-border, rgba(136, 192, 208, 0.36));
+      color: var(--accent);
+    }
+    .quick-card.render .quick-icon {
+      background: var(--accent2-soft, rgba(129, 161, 193, 0.14));
+      border-color: var(--accent2-border, rgba(129, 161, 193, 0.36));
+      color: var(--accent-2);
+    }
+    .quick-text {
+      display: flex;
+      flex-direction: column;
+      text-align: left;
+      min-width: 0;
+    }
+    .quick-title {
+      font-size: 0.94rem;
+      font-weight: 800;
+      letter-spacing: -0.015em;
+      line-height: 1.2;
+    }
+    .quick-sub {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      line-height: 1.25;
+      margin-top: 1px;
+    }
+    .quick-status { width: 100%; }
+
     /* Controls Panel */
     .controls {
       background: rgba(18, 23, 37, 0.86);
@@ -493,6 +582,43 @@
         <button class="nav-btn" id="random-btn" type="button" title="Jump to a random replay">Random</button>
       </div>
     </header>
+
+    <section class="quick-actions" id="quick-actions" aria-label="Quick actions">
+      <div class="quick-hint">Drag and drop a .osr file onto either button to start.</div>
+      <div class="quick-grid">
+        <a class="quick-card render" id="quick-render" data-dest="render" href="/render">
+          <div class="quick-icon" aria-hidden="true">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+              <line x1="7" y1="4" x2="7" y2="20"></line>
+              <line x1="17" y1="4" x2="17" y2="20"></line>
+              <line x1="2" y1="12" x2="22" y2="12"></line>
+              <line x1="2" y1="8" x2="7" y2="8"></line>
+              <line x1="2" y1="16" x2="7" y2="16"></line>
+              <line x1="17" y1="8" x2="22" y2="8"></line>
+              <line x1="17" y1="16" x2="22" y2="16"></line>
+            </svg>
+          </div>
+          <div class="quick-text">
+            <div class="quick-title">Render</div>
+            <div class="quick-sub" data-default="Render .osr to video">Render .osr to video</div>
+          </div>
+        </a>
+
+        <a class="quick-card analyze" id="quick-analyze" data-dest="analyze" href="/analyzer/replay">
+          <div class="quick-icon" aria-hidden="true">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="6 4 20 12 6 20 6 4"></polygon>
+            </svg>
+          </div>
+          <div class="quick-text">
+            <div class="quick-title">Replay Analyze</div>
+            <div class="quick-sub" data-default="Frame-by-frame player">Frame-by-frame player</div>
+          </div>
+        </a>
+      </div>
+      <div class="anl-status quick-status" id="quick-status"></div>
+    </section>
 
     <section class="controls">
       <div class="controls-top">
@@ -1110,6 +1236,158 @@
       applyFilters();
     })();
   </script>
-  <script src="/render-shared.js?v=8"></script>
+  <script src="/render-shared.js?v=9"></script>
+  <script src="/analyzer-shared.js?v=2"></script>
+  <script>
+    (function () {
+      const Shared = window.OsuRenderShared;
+      const A = window.OsuAnalyzer;
+      const wrap = document.getElementById("quick-actions");
+      const statusEl = document.getElementById("quick-status");
+      const cards = [
+        document.getElementById("quick-render"),
+        document.getElementById("quick-analyze"),
+      ].filter(Boolean);
+      if (!wrap || !statusEl || !cards.length) return;
+
+      let busy = false;
+      let winDragDepth = 0;
+
+      function escapeText(s) {
+        return String(s || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function setStatus(msg, mode) {
+        if (!msg) {
+          statusEl.className = "anl-status quick-status";
+          statusEl.innerHTML = "";
+          return;
+        }
+        statusEl.className = "anl-status quick-status show" + (mode === "error" ? " error" : "");
+        statusEl.innerHTML =
+          (mode === "loading" ? '<span class="anl-spinner"></span>' : "") +
+          "<span>" + escapeText(msg) + "</span>";
+      }
+
+      function hasFiles(e) {
+        const dt = e.dataTransfer;
+        return Boolean(dt && dt.types && Array.from(dt.types).includes("Files"));
+      }
+
+      function pickOsr(fileList) {
+        if (!fileList || !fileList.length) return null;
+        for (let i = 0; i < fileList.length; i++) {
+          if (/\.osr$/i.test(fileList[i].name)) return fileList[i];
+        }
+        return null;
+      }
+
+      async function handleDropOnCard(card, file) {
+        if (busy) return;
+        const dest = card.getAttribute("data-dest");
+        busy = true;
+        cards.forEach((c) => c.classList.add("busy"));
+        try {
+          if (dest === "render") {
+            if (!Shared || typeof Shared.savePendingReplay !== "function") {
+              throw new Error("Render uploader unavailable.");
+            }
+            setStatus("Opening " + file.name + " in Render…", "loading");
+            await Shared.savePendingReplay(file);
+            location.href = "/render?dropped=1";
+          } else {
+            if (!A || typeof A.analyzeOsrFile !== "function") {
+              throw new Error("Replay analyzer unavailable.");
+            }
+            setStatus("Analyzing " + file.name + "…", "loading");
+            const payload = await A.analyzeOsrFile(file);
+            location.href = "/analyzer/replay?id=" + encodeURIComponent(payload.session_id);
+          }
+        } catch (err) {
+          busy = false;
+          cards.forEach((c) => c.classList.remove("busy"));
+          setStatus((err && err.message) || "Failed to load replay.", "error");
+        }
+      }
+
+      cards.forEach((card) => {
+        let depth = 0;
+        const sub = card.querySelector(".quick-sub");
+        const defText = sub ? sub.getAttribute("data-default") : "";
+
+        card.addEventListener("dragenter", (e) => {
+          if (busy || !hasFiles(e)) return;
+          e.preventDefault();
+          depth++;
+          card.classList.add("dragover");
+          if (sub) sub.textContent = "Drop .osr file";
+        });
+
+        card.addEventListener("dragover", (e) => {
+          if (busy || !hasFiles(e)) return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+        });
+
+        card.addEventListener("dragleave", () => {
+          if (depth <= 0) return;
+          depth--;
+          if (depth <= 0) {
+            depth = 0;
+            card.classList.remove("dragover");
+            if (sub) sub.textContent = defText;
+          }
+        });
+
+        card.addEventListener("drop", (e) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          depth = 0;
+          winDragDepth = 0;
+          wrap.classList.remove("dragging");
+          card.classList.remove("dragover");
+          if (sub) sub.textContent = defText;
+          if (busy) return;
+          const file = pickOsr(e.dataTransfer && e.dataTransfer.files);
+          if (!file) {
+            setStatus("Drop a .osr replay file.", "error");
+            return;
+          }
+          handleDropOnCard(card, file);
+        });
+      });
+
+      window.addEventListener("dragenter", (e) => {
+        if (busy || !hasFiles(e)) return;
+        e.preventDefault();
+        winDragDepth++;
+        wrap.classList.add("dragging");
+      });
+      window.addEventListener("dragover", (e) => {
+        if (hasFiles(e)) e.preventDefault();
+      });
+      window.addEventListener("dragleave", () => {
+        if (winDragDepth <= 0) return;
+        winDragDepth--;
+        if (winDragDepth <= 0) {
+          winDragDepth = 0;
+          wrap.classList.remove("dragging");
+        }
+      });
+      window.addEventListener("drop", (e) => {
+        if (!hasFiles(e)) return;
+        winDragDepth = 0;
+        wrap.classList.remove("dragging");
+        if (cards.some((c) => c.contains(e.target))) return;
+        e.preventDefault();
+        setStatus("Drop the .osr file onto Render or Replay Analyze.", "error");
+      });
+    })();
+  </script>
 </body>
 </html>
