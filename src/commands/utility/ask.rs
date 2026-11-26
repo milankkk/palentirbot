@@ -636,14 +636,11 @@ pub async fn handle_prefix_ask(
     let mut question = resolve_discord_mentions(raw_user_text, &msg.mentions);
 
     let bot_id = ctx.bot_user_id();
-    if !bot_has_channel_perms(
-        &ctx,
-        msg.channel_id,
-        bot_id,
-        Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
-    ) {
-        tracing::debug!(
+    let required_perms = ctx.cache.required_send_permissions(msg.channel_id);
+    if !bot_has_channel_perms(&ctx, msg.channel_id, bot_id, required_perms) {
+        tracing::warn!(
             channel_id = %msg.channel_id,
+            ?required_perms,
             "skipping prefix AI reply because bot lacks cached channel view/send permissions"
         );
         return;

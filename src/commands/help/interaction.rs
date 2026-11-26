@@ -3,9 +3,10 @@ use std::sync::Arc;
 use command_macros::SlashCommand;
 use eyre::Result;
 use twilight_interactions::command::CreateCommand;
-use twilight_model::channel::message::embed::EmbedField;
+use twilight_model::{channel::message::embed::EmbedField, guild::Permissions};
 
 use crate::{
+    commands::danser::render_score::is_channel_allowed_for_render,
     core::Context,
     util::{
         builder::{EmbedBuilder, MessageBuilder},
@@ -74,14 +75,45 @@ pub async fn slash_help(ctx: Arc<Context>, command: InteractionCommand) -> Resul
     };
 
     let prefix = ctx.guild_prefix(command.guild_id);
+    let mut prefix_value = format!(
+        "`{prefix}render`, `{prefix}rr`, `{prefix}rtop`, `{prefix}rrn`, `{prefix}link`, \
+         `{prefix}miss` (`{prefix}ma`), `{prefix}ss`, `{prefix}queue`, `{prefix}ask`, \
+         `{prefix}ping`, `{prefix}kys`, `{prefix}skinlist`, `{prefix}help`"
+    );
+
+    if let Some(guild_id) = command.guild_id {
+        if ctx.cache.guild(guild_id, |_| ()).is_err() {
+            prefix_value.push_str(
+                "\nNote: This bot is not added to this server (User-Installed app), so Discord does not deliver prefix commands here — use `/` slash commands or invite the bot.",
+            );
+        } else if ctx.cache.member(guild_id, id, |_| ()).is_ok()
+            && ctx.cache.role(guild_id.cast(), |_| ()).is_ok()
+            && ctx.cache.channel(command.channel_id, |_| ()).is_ok()
+        {
+            let perms = ctx
+                .cache
+                .get_channel_permissions(id, command.channel_id, Some(guild_id));
+            let required = ctx.cache.required_send_permissions(command.channel_id);
+            if !perms.contains(Permissions::VIEW_CHANNEL) {
+                prefix_value.push_str(
+                    "\nNote: I don't have **View Channel** permission in this channel, so Discord does not deliver prefix commands here. Grant my role access to this channel or use `/` slash commands.",
+                );
+            } else if !perms.contains(required) {
+                prefix_value.push_str(
+                    "\nNote: I don't have permission to send messages in this channel, so prefix commands cannot reply here.",
+                );
+            } else if !is_channel_allowed_for_render(&ctx, guild_id, command.channel_id) {
+                prefix_value.push_str(
+                    "\nNote: Render prefix commands (`render`, `rr`, `rtop`, `rrn`, `ss`) are restricted to the channels listed in `/setup view`.",
+                );
+            }
+        }
+    }
+
     let prefix_cmds = EmbedField {
         inline: false,
         name: format!("Prefix commands (server prefix: `{prefix}`)"),
-        value: format!(
-            "`{prefix}render`, `{prefix}rr`, `{prefix}rtop`, `{prefix}rrn`, `{prefix}link`, \
-             `{prefix}miss` (`{prefix}ma`), `{prefix}ss`, `{prefix}queue`, `{prefix}ask`, \
-             `{prefix}ping`, `{prefix}kys`, `{prefix}skinlist`, `{prefix}help`"
-        ),
+        value: prefix_value,
     };
 
     let fields = vec![

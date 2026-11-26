@@ -42,9 +42,23 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
     let is_ai_channel = ai_channel == Some(msg.channel_id);
     let ai_passive_eligible = is_reply_to_bot || is_dm || is_ai_channel;
 
-    let content = match msg.content.strip_prefix(prefix.as_ref()) {
+    let trimmed_start = msg.content.trim_start();
+    let content = match trimmed_start.strip_prefix(prefix.as_ref()) {
         Some(rest) => rest.trim_start(),
         None => {
+            if let Some((typed_prefix, cmd_name)) =
+                detect_other_prefix_command(trimmed_start, prefix.as_ref())
+            {
+                tracing::debug!(
+                    user = %msg.author.name,
+                    guild_id = msg.guild_id.map(|g| g.get()),
+                    channel_id = msg.channel_id.get(),
+                    typed_prefix,
+                    expected_prefix = %prefix,
+                    command = %cmd_name,
+                    "Ignoring message using non-configured prefix"
+                );
+            }
             if crate::commands::danser::miss::maybe_handle_passive_osr_upload(Arc::clone(&ctx), &msg)
                 .await
             {
@@ -77,37 +91,12 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
         return;
     }
 
-    let mut parts = content.splitn(2, char::is_whitespace);
-    let cmd_name = parts.next().unwrap_or("").to_ascii_lowercase();
-    let args_str = parts.next().unwrap_or("").trim();
+    let (cmd_name, args_str) = split_command_and_args(content);
 
-    if matches!(
-        cmd_name.as_str(),
-        "ask"
-            | "ai"
-            | "a"
-            | "aicontext"
-            | "context"
-            | "aic"
-            | "ping"
-            | "kys"
-            | "render"
-            | "rr"
-            | "rtop"
-            | "rrn"
-            | "link"
-            | "ss"
-            | "screenshot"
-            | "miss"
-            | "ma"
-            | "queue"
-            | "help"
-            | "invite"
-            | "skinlist"
-            | "skins"
-    ) {
+    if is_known_prefix_command(&cmd_name) {
         tracing::info!(
             user = %msg.author.name,
+            guild_id = msg.guild_id.map(|g| g.get()),
             channel_id = msg.channel_id.get(),
             prefix = %prefix,
             command = %cmd_name,
@@ -126,15 +115,12 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
             if let Err(reason) =
                 crate::commands::utility::check_ai_access(&ctx, msg.author.id, msg.guild_id).await
             {
-                let _ = msg.error(&ctx, reason).await;
+                send_prefix_error(&ctx, &msg, reason, "aicontext").await;
                 return;
             }
             use crate::util::builder::MessageBuilder;
             let embed = crate::commands::utility::create_context_embed(&ctx, msg.channel_id).await;
-            let _ = msg
-                .channel_id
-                .create_message(&ctx, &MessageBuilder::new().embed(embed))
-                .await;
+            send_prefix_message(&ctx, &msg, &MessageBuilder::new().embed(embed), "aicontext").await;
         }
 
         // ── ping ──────────────────────────────────────────────────────────────
@@ -178,19 +164,19 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
             )
             .await
             {
-                let _ = msg.error(&ctx, err_msg).await;
+                send_prefix_error(&ctx, &msg, err_msg, "render").await;
                 return;
             }
 
             if let Err(err_msg) = check_user_queue_limit(&ctx, msg.author.id).await {
-                let _ = msg.error(&ctx, err_msg).await;
+                send_prefix_error(&ctx, &msg, err_msg, "render").await;
                 return;
             }
 
             let (opts, score_id_opt) = match parse_prefix_render_args(&ctx, args_str) {
                 Ok(parsed) => parsed,
                 Err(err_msg) => {
-                    let _ = msg.error(&ctx, err_msg).await;
+                    send_prefix_error(&ctx, &msg, err_msg, "render").await;
                     return;
                 }
             };
@@ -206,7 +192,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
             {
                 Ok(res) => res,
                 Err(err_msg) => {
-                    let _ = msg.error(&ctx, err_msg).await;
+                    send_prefix_error(&ctx, &msg, err_msg, "render").await;
                     return;
                 }
             };
@@ -257,10 +243,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
             let embed = crate::commands::danser::build_queue_embed(&ctx, msg.channel_id)
                 .await
                 .build();
-            let _ = msg
-                .channel_id
-                .create_message(&ctx, &MessageBuilder::new().embed(embed))
-                .await;
+            send_prefix_message(&ctx, &msg, &MessageBuilder::new().embed(embed), "queue").await;
         }
 
         // ── help ──────────────────────────────────────────────────────────────
@@ -308,10 +291,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                 .description(ctx.invite_url())
                 .title("Invite me to your server!")
                 .build();
-            let _ = msg
-                .channel_id
-                .create_message(&ctx, &MessageBuilder::new().embed(embed))
-                .await;
+            send_prefix_message(&ctx, &msg, &MessageBuilder::new().embed(embed), "invite").await;
         }
 
         // ── skinlist ──────────────────────────────────────────────────────────
@@ -352,7 +332,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
 
             match formatted {
                 SkinListFormat::Empty => {
-                    let _ = msg.error(&ctx, "No skins available.").await;
+                    send_prefix_error(&ctx, &msg, "No skins available.", "skinlist").await;
                 }
                 SkinListFormat::Ok(list) => {
                     let embed = EmbedBuilder::new()
@@ -361,11 +341,11 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                         .build();
 
                     let builder = MessageBuilder::new().embed(embed);
-                    let _ = msg.channel_id.create_message(&ctx, &builder).await;
+                    send_prefix_message(&ctx, &msg, &builder, "skinlist").await;
                 }
                 SkinListFormat::Err(err) => {
                     tracing::error!(?err, "failed to load skin list");
-                    let _ = msg.error(&ctx, "Failed to load skin list.").await;
+                    send_prefix_error(&ctx, &msg, "Failed to load skin list.", "skinlist").await;
                 }
             }
         }
@@ -374,6 +354,93 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
         _ => {
             forward_passive_ai_if_eligible(ctx, &msg, &prefix, ai_passive_eligible).await;
         }
+    }
+}
+
+fn split_command_and_args(content: &str) -> (String, &str) {
+    let mut parts = content.splitn(2, char::is_whitespace);
+    let cmd_name = parts.next().unwrap_or("").to_ascii_lowercase();
+    let args_str = parts.next().unwrap_or("").trim();
+    (cmd_name, args_str)
+}
+
+fn is_known_prefix_command(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "ask"
+            | "ai"
+            | "a"
+            | "aicontext"
+            | "context"
+            | "aic"
+            | "ping"
+            | "kys"
+            | "render"
+            | "rr"
+            | "rtop"
+            | "rrn"
+            | "link"
+            | "ss"
+            | "screenshot"
+            | "miss"
+            | "ma"
+            | "queue"
+            | "help"
+            | "invite"
+            | "skinlist"
+            | "skins"
+    )
+}
+
+fn detect_other_prefix_command(
+    trimmed_start: &str,
+    expected_prefix: &str,
+) -> Option<(&'static str, String)> {
+    for candidate in ["!", "<", "?"] {
+        if candidate == expected_prefix {
+            continue;
+        }
+        if let Some(rest) = trimmed_start.strip_prefix(candidate) {
+            let (cmd, _) = split_command_and_args(rest.trim_start());
+            if is_known_prefix_command(&cmd) {
+                return Some((candidate, cmd));
+            }
+        }
+    }
+    None
+}
+
+async fn send_prefix_message(
+    ctx: &Context,
+    msg: &Message,
+    builder: &crate::util::builder::MessageBuilder<'_>,
+    command: &str,
+) {
+    if let Err(err) = msg.channel_id.create_message(ctx, builder).await {
+        tracing::warn!(
+            ?err,
+            channel_id = msg.channel_id.get(),
+            guild_id = msg.guild_id.map(|g| g.get()),
+            command,
+            "prefix command reply failed"
+        );
+    }
+}
+
+async fn send_prefix_error(
+    ctx: &Context,
+    msg: &Message,
+    err_msg: impl Into<String>,
+    command: &str,
+) {
+    if let Err(err) = msg.error(ctx, err_msg).await {
+        tracing::warn!(
+            ?err,
+            channel_id = msg.channel_id.get(),
+            guild_id = msg.guild_id.map(|g| g.get()),
+            command,
+            "prefix error reply failed"
+        );
     }
 }
 
@@ -389,5 +456,35 @@ async fn forward_passive_ai_if_eligible(
         && !crate::commands::utility::is_non_ai_command_with_prefix(trimmed, Some(prefix))
     {
         crate::commands::utility::handle_prefix_ask(ctx, msg, &msg.content, prefix).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_command_handles_whitespace_and_case() {
+        assert_eq!(split_command_and_args("HELP"), ("help".to_owned(), ""));
+        assert_eq!(
+            split_command_and_args("Render   skin=\"foo\"  "),
+            ("render".to_owned(), "skin=\"foo\"")
+        );
+        assert_eq!(split_command_and_args("kys"), ("kys".to_owned(), ""));
+    }
+
+    #[test]
+    fn detect_other_prefix_flags_mismatched_known_commands_only() {
+        assert_eq!(
+            detect_other_prefix_command("!kys", "<"),
+            Some(("!", "kys".to_owned()))
+        );
+        assert_eq!(
+            detect_other_prefix_command("< help", "!"),
+            Some(("<", "help".to_owned()))
+        );
+        assert_eq!(detect_other_prefix_command("<kys", "<"), None);
+        assert_eq!(detect_other_prefix_command("!notacommand", "<"), None);
+        assert_eq!(detect_other_prefix_command("<3", "!"), None);
     }
 }

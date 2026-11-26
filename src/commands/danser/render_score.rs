@@ -149,6 +149,22 @@ pub(crate) fn resolve_optional_skin(
     }
 }
 
+/// Returns whether `channel_id` (or its parent channel if it is a thread) is allowed
+/// by the guild's configured `input_channels` whitelist (empty whitelist = all channels).
+pub(crate) fn is_channel_allowed_for_render(
+    ctx: &Context,
+    guild_id: Id<GuildMarker>,
+    channel_id: Id<ChannelMarker>,
+) -> bool {
+    let thread_parent = ctx.cache.thread_parent_id(channel_id);
+    ctx.guild_settings(guild_id, |s| {
+        s.input_channels.is_empty()
+            || s.input_channels.contains(&channel_id)
+            || thread_parent.is_some_and(|parent| s.input_channels.contains(&parent))
+    })
+    .unwrap_or(true)
+}
+
 /// Verify user blacklist, server blacklist, and allowed input channel.
 pub async fn check_render_access(
     ctx: &Context,
@@ -179,13 +195,7 @@ pub async fn check_render_access(
     }
 
     if let Some(guild) = guild_id {
-        let is_allowed = ctx
-            .guild_settings(guild, |s| {
-                s.input_channels.is_empty() || s.input_channels.contains(&channel_id)
-            })
-            .unwrap_or(true);
-
-        if !is_allowed {
+        if !is_channel_allowed_for_render(ctx, guild, channel_id) {
             return Err("This channel is not an allowed input channel for rendering.".to_owned());
         }
     }
