@@ -3,7 +3,7 @@
 #---------------------------------------------------------------------------------#
 
 (cf_tls) {
-	tls /path/to/privkey.pem /path/to/privkey.key
+	tls /path/to/fullchain.pem /path/to/privkey.pem
 }
 
 (standard_perf) {
@@ -13,6 +13,12 @@
 replays.insertdomainname.be {
 	root * /path/to/replay/upload
 	#tls force_automate ----> does not work with discord embedder
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
 	log {
 		output file /var/log/caddy/access.log
 	}
@@ -20,11 +26,11 @@ replays.insertdomainname.be {
 	@hidden path /.*
 	respond @hidden 404
 	#redirect /watch/filename.mp4 → /watch/filename (strip .mp4 from the URL Discord sees)
-	@watchmp4 path_regexp watchmp4 ^(/watch/[A-Za-z0-9._-]+)\.mp4$
+	@watchmp4 path_regexp watchmp4 ^(/watch/[A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.[A-Za-z0-9_-])*)\.mp4$
 	redir @watchmp4 {re.watchmp4.1} 301
 
 	#serve watch page, using path_regexp to reconstruct .mp4 in og:video
-	@watchpage path_regexp watchpage ^/watch/([A-Za-z0-9._-]+)$
+	@watchpage path_regexp watchpage ^/watch/([A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.[A-Za-z0-9_-])*)$
 	handle @watchpage {
 		header Content-Type "text/html; charset=utf-8"
 		header Cache-Control "no-store"
@@ -80,12 +86,9 @@ replays.insertdomainname.be {
 </html>` 200
 	}
 
-	handle /upload* {
-		#here is the port for upload handler
-		reverse_proxy localhost:5555 {
-			header_up X-Real-IP {http.request.header.CF-Connecting-IP}
-		}
-	}
+	# Keep internal upload & health endpoints private (never expose publicly)
+	@internal_only path /upload* /health*
+	respond @internal_only 404
 
 	file_server
 

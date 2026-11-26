@@ -1,4 +1,6 @@
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
@@ -86,6 +88,9 @@ SPRITE_W = 320
 SPRITE_H = 180
 
 MAINT_LOCK = threading.Lock()
+MAINT_LOCK_FILE = os.path.join(UPLOAD_DIR, ".maint.lock")
+_MAINT_THREAD_STARTED = False
+_MAINT_THREAD_START_LOCK = threading.Lock()
 
 KNOWN_MOD_TOKENS = {
     "NM", "NF", "EZ", "TD", "HD", "HR", "SD", "DT", "RX", "HT",
@@ -108,8 +113,31 @@ os.makedirs(SPRITES_DIR, mode=0o755, exist_ok=True)
 os.makedirs(LINKS_DIR, mode=0o755, exist_ok=True)
 
 
+@contextlib.contextmanager
+def _maint_lock():
+    """Serialize maintenance/index writes across both threads and Gunicorn worker processes."""
+    with MAINT_LOCK:
+        os.makedirs(UPLOAD_DIR, exist_ok=True)
+        fd = os.open(MAINT_LOCK_FILE, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
 def _is_safe_stem(stem):
-    return bool(stem) and stem not in (".", "..") and bool(RE_SAFE_STEM.fullmatch(stem))
+    return (
+        bool(stem)
+        and len(stem) <= 200
+        and not stem.startswith(".")
+        and ".." not in stem
+        and stem.lower() != "index"
+        and bool(RE_SAFE_STEM.fullmatch(stem))
+    )
 
 
 def cleanup_file(path):
@@ -774,7 +802,7 @@ def prune_expired_and_orphans():
     now = time.time()
     stats = {"expired_bundles": 0, "orphan_files": 0, "stale_tmp": 0}
 
-    with MAINT_LOCK:
+    with _maint_lock():
         try:
             entries = os.listdir(UPLOAD_DIR)
         except OSError:
@@ -908,114 +936,120 @@ def backfill_missing_assets():
         if name.startswith(".") or not name.endswith(".mp4"):
             continue
         stem = name[:-4]
+        if not _is_safe_stem(stem):
+            continue
         video_path = os.path.join(UPLOAD_DIR, name)
         if not os.path.isfile(video_path):
             continue
 
-        stats["replays_checked"] += 1
-        meta_path = os.path.join(UPLOAD_DIR, f"{stem}.json")
-        thumb_path = os.path.join(UPLOAD_DIR, f"{stem}.jpg")
-        webp_path = os.path.join(UPLOAD_DIR, f"{stem}.webp")
-        stub_path = os.path.join(STUBS_DIR, f"{stem}.stub.mp4")
-        sprite_path = os.path.join(SPRITES_DIR, f"{stem}.webp")
+        with _maint_lock():
+            if not os.path.isfile(video_path):
+                continue
 
-        meta = _load_sidecar_safe(meta_path)
-        dirty = not bool(meta)
+            stats["replays_checked"] += 1
+            meta_path = os.path.join(UPLOAD_DIR, f"{stem}.json")
+            thumb_path = os.path.join(UPLOAD_DIR, f"{stem}.jpg")
+            webp_path = os.path.join(UPLOAD_DIR, f"{stem}.webp")
+            stub_path = os.path.join(STUBS_DIR, f"{stem}.stub.mp4")
+            sprite_path = os.path.join(SPRITES_DIR, f"{stem}.webp")
 
-        needs_probe = any(
-            meta.get(k) is None
-            for k in ("width", "height", "duration", "fps", "video_codec", "bitrate_kbps")
-        )
-        if needs_probe:
-            probed = probe_video(video_path)
-            for k, v in probed.items():
-                if v is not None and meta.get(k) is None:
+            meta = _load_sidecar_safe(meta_path)
+            dirty = not bool(meta)
+
+            needs_probe = any(
+                meta.get(k) is None
+                for k in ("width", "height", "duration", "fps", "video_codec", "bitrate_kbps")
+            )
+            if needs_probe:
+                probed = probe_video(video_path)
+                for k, v in probed.items():
+                    if v is not None and meta.get(k) is None:
+                        meta[k] = v
+                        dirty = True
+
+            duration = meta.get("duration")
+
+            if not os.path.isfile(thumb_path):
+                if generate_thumbnail(video_path, thumb_path, stem, duration):
+                    stats["thumbs_generated"] += 1
+                    dirty = True
+
+            if os.path.isfile(thumb_path) and not os.path.isfile(webp_path):
+                if generate_webp_thumbnail(thumb_path, webp_path, stem):
+                    stats["webps_generated"] += 1
+                    dirty = True
+
+            if os.path.isfile(thumb_path) and not os.path.isfile(stub_path):
+                if generate_discord_stub(thumb_path, stub_path, stem):
+                    stats["stubs_generated"] += 1
+
+            if not os.path.isfile(sprite_path):
+                if generate_storyboard_sprite(video_path, sprite_path, stem, duration):
+                    stats["sprites_generated"] += 1
+                    dirty = True
+
+            # Ensure standard sidecar metadata fields are populated
+            try:
+                st = os.stat(video_path)
+                size_bytes = st.st_size
+                mtime = int(st.st_mtime)
+            except OSError:
+                size_bytes = meta.get("size_bytes")
+                mtime = int(time.time())
+
+            safe_video = urllib.parse.quote(name)
+            safe_stem = urllib.parse.quote(stem)
+            short_id = ensure_short_link(stem, preferred_id=meta.get("short_id"))
+            defaults = {
+                "filename": name,
+                "short_id": short_id,
+                "title": meta.get("title") or stem,
+                "author": meta.get("author", ""),
+                "beatmap": meta.get("beatmap", ""),
+                "hash": meta.get("hash", ""),
+                "size_bytes": size_bytes,
+                "uploaded_at": meta.get("uploaded_at") or mtime,
+                "video_url": f"{BASE_URL}/{safe_video}",
+                "watch_url": f"{WATCH_BASE_URL}/{short_id}",
+                "long_watch_url": f"{WATCH_BASE_URL}/{safe_stem}",
+                "retention_days": RETENTION_DAYS,
+            }
+            if os.path.isfile(thumb_path):
+                defaults["thumbnail_url"] = f"{BASE_URL}/{urllib.parse.quote(stem + '.jpg')}"
+                if not meta.get("thumb_width") or not meta.get("thumb_height"):
+                    tw, th = compute_thumb_dims(thumb_path, meta.get("width"), meta.get("height"))
+                    defaults["thumb_width"] = tw
+                    defaults["thumb_height"] = th
+            if os.path.isfile(webp_path):
+                defaults["webp_url"] = f"{BASE_URL}/{urllib.parse.quote(stem + '.webp')}"
+            if os.path.isfile(sprite_path):
+                defaults["sprite_url"] = f"{BASE_URL}/sprites/{safe_stem}.webp"
+                defaults["sprite_frames"] = SPRITE_FRAMES
+
+            parsed = parse_title_fallback(defaults["title"], stem, defaults["beatmap"])
+            for k, v in parsed.items():
+                if v is not None and not meta.get(k):
+                    defaults[k] = v
+
+            for k, v in defaults.items():
+                if meta.get(k) != v and (meta.get(k) is None or k in (
+                    "short_id", "watch_url", "long_watch_url",
+                    "retention_days", "webp_url", "sprite_url", "sprite_frames",
+                    "thumbnail_url", "thumb_width", "thumb_height", "size_bytes",
+                )):
                     meta[k] = v
                     dirty = True
 
-        duration = meta.get("duration")
-
-        if not os.path.isfile(thumb_path):
-            if generate_thumbnail(video_path, thumb_path, stem, duration):
-                stats["thumbs_generated"] += 1
-                dirty = True
-
-        if os.path.isfile(thumb_path) and not os.path.isfile(webp_path):
-            if generate_webp_thumbnail(thumb_path, webp_path, stem):
-                stats["webps_generated"] += 1
-                dirty = True
-
-        if os.path.isfile(thumb_path) and not os.path.isfile(stub_path):
-            if generate_discord_stub(thumb_path, stub_path, stem):
-                stats["stubs_generated"] += 1
-
-        if not os.path.isfile(sprite_path):
-            if generate_storyboard_sprite(video_path, sprite_path, stem, duration):
-                stats["sprites_generated"] += 1
-                dirty = True
-
-        # Ensure standard sidecar metadata fields are populated
-        try:
-            st = os.stat(video_path)
-            size_bytes = st.st_size
-            mtime = int(st.st_mtime)
-        except OSError:
-            size_bytes = meta.get("size_bytes")
-            mtime = int(time.time())
-
-        safe_video = urllib.parse.quote(name)
-        safe_stem = urllib.parse.quote(stem)
-        short_id = ensure_short_link(stem, preferred_id=meta.get("short_id"))
-        defaults = {
-            "filename": name,
-            "short_id": short_id,
-            "title": meta.get("title") or stem,
-            "author": meta.get("author", ""),
-            "beatmap": meta.get("beatmap", ""),
-            "hash": meta.get("hash", ""),
-            "size_bytes": size_bytes,
-            "uploaded_at": meta.get("uploaded_at") or mtime,
-            "video_url": f"{BASE_URL}/{safe_video}",
-            "watch_url": f"{WATCH_BASE_URL}/{short_id}",
-            "long_watch_url": f"{WATCH_BASE_URL}/{safe_stem}",
-            "retention_days": RETENTION_DAYS,
-        }
-        if os.path.isfile(thumb_path):
-            defaults["thumbnail_url"] = f"{BASE_URL}/{urllib.parse.quote(stem + '.jpg')}"
-            if not meta.get("thumb_width") or not meta.get("thumb_height"):
-                tw, th = compute_thumb_dims(thumb_path, meta.get("width"), meta.get("height"))
-                defaults["thumb_width"] = tw
-                defaults["thumb_height"] = th
-        if os.path.isfile(webp_path):
-            defaults["webp_url"] = f"{BASE_URL}/{urllib.parse.quote(stem + '.webp')}"
-        if os.path.isfile(sprite_path):
-            defaults["sprite_url"] = f"{BASE_URL}/sprites/{safe_stem}.webp"
-            defaults["sprite_frames"] = SPRITE_FRAMES
-
-        parsed = parse_title_fallback(defaults["title"], stem, defaults["beatmap"])
-        for k, v in parsed.items():
-            if v is not None and not meta.get(k):
-                defaults[k] = v
-
-        for k, v in defaults.items():
-            if meta.get(k) != v and (meta.get(k) is None or k in (
-                "short_id", "watch_url", "long_watch_url",
-                "retention_days", "webp_url", "sprite_url", "sprite_frames",
-                "thumbnail_url", "thumb_width", "thumb_height", "size_bytes",
-            )):
-                meta[k] = v
-                dirty = True
-
-        if dirty:
-            if write_json_atomic(meta_path, stem, meta):
-                stats["sidecars_updated"] += 1
+            if dirty:
+                if write_json_atomic(meta_path, stem, meta):
+                    stats["sidecars_updated"] += 1
 
     return stats
 
 
 def rebuild_index_json():
     """Atomically write /media/storage/replays/index.json for fast gallery & stats pages."""
-    with MAINT_LOCK:
+    with _maint_lock():
         try:
             entries = os.listdir(UPLOAD_DIR)
         except OSError:
@@ -1029,6 +1063,8 @@ def rebuild_index_json():
             if name.startswith(".") or not name.endswith(".mp4"):
                 continue
             stem = name[:-4]
+            if not _is_safe_stem(stem):
+                continue
             video_path = os.path.join(UPLOAD_DIR, name)
             try:
                 st = os.stat(video_path)
@@ -1116,6 +1152,12 @@ def run_maintenance(backfill=False):
 
 
 def _start_maintenance_thread():
+    global _MAINT_THREAD_STARTED
+    with _MAINT_THREAD_START_LOCK:
+        if _MAINT_THREAD_STARTED:
+            return
+        _MAINT_THREAD_STARTED = True
+
     def _loop():
         try:
             run_maintenance(backfill=True)
@@ -1157,24 +1199,33 @@ def upload():
     if not filename or not filename.lower().endswith(".mp4"):
         return jsonify(error=400, text="Only valid .mp4 filenames are accepted"), 400
 
+    stem = filename[:-4]
+    if not _is_safe_stem(stem):
+        return jsonify(error=400, text="Invalid replay filename"), 400
+    filename = f"{stem}.mp4"
+
     video_path = os.path.join(UPLOAD_DIR, filename)
     tmp_video_path = os.path.join(UPLOAD_DIR, f".{uuid.uuid4().hex}_{filename}.tmp")
     try:
         f.save(tmp_video_path)
         os.chmod(tmp_video_path, 0o644)
+        probed = probe_video(tmp_video_path)
+        if resolve_tool("ffprobe") and (
+            not probed["video_codec"] or not probed["duration"] or probed["duration"] <= 0
+        ):
+            cleanup_file(tmp_video_path)
+            return jsonify(error=400, text="Uploaded file is not a valid MP4 video"), 400
         os.replace(tmp_video_path, video_path)
     except Exception:
         cleanup_file(tmp_video_path)
         raise
 
-    stem, _ = os.path.splitext(filename)
     thumb_filename = f"{stem}.jpg"
     thumb_path = os.path.join(UPLOAD_DIR, thumb_filename)
     webp_filename = f"{stem}.webp"
     webp_path = os.path.join(UPLOAD_DIR, webp_filename)
     sprite_path = os.path.join(SPRITES_DIR, f"{stem}.webp")
 
-    probed = probe_video(video_path)
     width = probed["width"]
     height = probed["height"]
     duration = probed["duration"]
@@ -1283,6 +1334,11 @@ def upload():
         duration=duration,
         size_bytes=size_bytes,
     )
+
+
+if __name__ != "__main__":
+    if os.environ.get("DISABLE_MAINT_THREAD", "").lower() not in ("1", "true", "yes"):
+        _start_maintenance_thread()
 
 
 if __name__ == "__main__":

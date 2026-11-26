@@ -1,7 +1,14 @@
+{
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
 {$CADDY_SITE_ADDRESS::80} {
 	root * /srv/replays
 
 	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		X-Frame-Options "SAMEORIGIN"
@@ -30,7 +37,7 @@
 	}
 
 	# 3. Canonicalize /watch/<slug>.mp4 -> /watch/<slug>
-	@watchmp4 path_regexp watchmp4 ^(/watch/[A-Za-z0-9._-]+)\.mp4$
+	@watchmp4 path_regexp watchmp4 ^(/watch/[A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.[A-Za-z0-9_-])*)\.mp4$
 	handle @watchmp4 {
 		redir * {re.watchmp4.1} 301
 	}
@@ -195,7 +202,7 @@
 	}
 
 	# 6. Watch page (/watch/<short_id> or legacy /watch/<slug>)
-	@watchpage path_regexp watchpage ^/watch/([A-Za-z0-9._-]+)$
+	@watchpage path_regexp watchpage ^/watch/([A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.[A-Za-z0-9_-])*)$
 	handle @watchpage {
 		@mp4_exists file /{re.watchpage.1}.mp4
 		handle @mp4_exists {
@@ -290,7 +297,7 @@
 
 	# 9. Hover storyboard sprites (/sprites/<slug>.webp -> /.sprites/<slug>.webp)
 	@sprites {
-		path_regexp sprites ^/sprites/([A-Za-z0-9._-]+)\.webp$
+		path_regexp sprites ^/sprites/([A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.[A-Za-z0-9_-])*)\.webp$
 		method GET HEAD
 	}
 	handle @sprites {
@@ -308,7 +315,7 @@
 
 	# 10. Instant Discordbot MP4 validator stub
 	@discord_mp4_probe {
-		path_regexp discord_mp4 ^/([A-Za-z0-9._-]+)\.mp4$
+		path_regexp discord_mp4 ^/([A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.[A-Za-z0-9_-])*)\.mp4$
 		method GET HEAD
 		header User-Agent *Discordbot*
 		file {path}

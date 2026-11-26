@@ -23,15 +23,23 @@ SERVE_SCRIPT="${SERVE_SCRIPT:-${SERVE_DIR}/again.py}"
 BOT_SCREEN="palentirbot"
 SERVE_SCREEN="serve"
 
-BOT_STOP_FLAG="/tmp/palentirbot_stop_${UID}.flag"
-SERVE_STOP_FLAG="/tmp/palentir_serve_stop_${UID}.flag"
-LOCK_FILE="/tmp/palentirbot_ctl_${UID}.lock"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/palentirbot_${UID}}"
+mkdir -p -m 0700 "$RUNTIME_DIR"
+BOT_STOP_FLAG="${RUNTIME_DIR}/palentirbot_stop.flag"
+SERVE_STOP_FLAG="${RUNTIME_DIR}/palentir_serve_stop.flag"
+LOCK_FILE="${RUNTIME_DIR}/palentirbot_ctl.lock"
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/linuxbrew/.linuxbrew/bin:${PATH:-}"
 
+escape_ere() {
+    printf '%s' "$1" | sed 's/[.[\\^$*+?(){}|]/\\&/g'
+}
+
 has_screen() {
     local name="$1"
-    screen -ls 2>/dev/null | grep -qE "[0-9]+\.${name}[[:space:]]"
+    local out
+    out="$(screen -ls 2>/dev/null || true)"
+    grep -qE "[0-9]+\.${name}[[:space:]].*\((Detached|Attached)\)" <<< "$out"
 }
 
 serve_healthy() {
@@ -43,7 +51,9 @@ bot_healthy() {
 }
 
 bot_is_rendering() {
-    curl -sS --max-time 3 "http://127.0.0.1:5556/api/web-render/queue" 2>/dev/null | grep -q '"status":"rendering"'
+    local out
+    out="$(curl -sS --max-time 3 "http://127.0.0.1:5556/api/web-render/queue" 2>/dev/null || true)"
+    grep -q '"status":"rendering"' <<< "$out"
 }
 
 retire_legacy_systemd_units() {
@@ -54,30 +64,31 @@ retire_legacy_systemd_units() {
 }
 
 stop_serve() {
+    local serve_pat="^(/usr/bin/)?python3 ($(escape_ere "${SERVE_SCRIPT}")|again\\.py)$"
     touch "$SERVE_STOP_FLAG"
-    pkill -TERM -f "^(/usr/bin/)?python3 (${SERVE_SCRIPT}|again\.py)$" 2>/dev/null || true
+    pkill -u "$UID" -TERM -f "$serve_pat" 2>/dev/null || true
     for _ in $(seq 1 15); do
-        if ! pgrep -f "^(/usr/bin/)?python3 (${SERVE_SCRIPT}|again\.py)$" >/dev/null 2>&1; then
+        if ! pgrep -u "$UID" -f "$serve_pat" >/dev/null 2>&1; then
             break
         fi
         sleep 0.3
     done
     screen -S "$SERVE_SCREEN" -X quit >/dev/null 2>&1 || true
-    pkill -KILL -f "^(/usr/bin/)?python3 (${SERVE_SCRIPT}|again\.py)$" 2>/dev/null || true
+    pkill -u "$UID" -KILL -f "$serve_pat" 2>/dev/null || true
     rm -f "$SERVE_STOP_FLAG"
 }
 
 stop_bot() {
     touch "$BOT_STOP_FLAG"
-    pkill -TERM -x "palentirbot" 2>/dev/null || true
+    pkill -u "$UID" -TERM -x "palentirbot" 2>/dev/null || true
     for _ in $(seq 1 25); do
-        if ! pgrep -x "palentirbot" >/dev/null 2>&1; then
+        if ! pgrep -u "$UID" -x "palentirbot" >/dev/null 2>&1; then
             break
         fi
         sleep 0.4
     done
     screen -S "$BOT_SCREEN" -X quit >/dev/null 2>&1 || true
-    pkill -KILL -x "palentirbot" 2>/dev/null || true
+    pkill -u "$UID" -KILL -x "palentirbot" 2>/dev/null || true
     rm -f "$BOT_STOP_FLAG"
 }
 
@@ -90,21 +101,21 @@ start_serve() {
 
     stop_serve
     echo "[serve] Starting detached screen '${SERVE_SCREEN}'..."
-    screen -dmS "$SERVE_SCREEN" /bin/bash -c "
-        cd '${SERVE_DIR}' || exit 1
+    screen -dmS "$SERVE_SCREEN" /bin/bash -c '
+        cd "$1" || exit 1
         export PYTHONUNBUFFERED=1
-        export PATH='${PATH}'
-        while [ ! -f '${SERVE_STOP_FLAG}' ]; do
-            echo \"[\$(date '+%F %T')] Starting again.py on 127.0.0.1:5555...\"
-            /usr/bin/python3 '${SERVE_SCRIPT}'
-            code=\$?
-            if [ -f '${SERVE_STOP_FLAG}' ]; then
+        export PATH="$4"
+        while [ ! -f "$3" ]; do
+            echo "[$(date "+%F %T")] Starting again.py on 127.0.0.1:5555..."
+            /usr/bin/python3 "$2"
+            code=$?
+            if [ -f "$3" ]; then
                 break
             fi
-            echo \"[\$(date '+%F %T')] again.py exited (code \${code}); restarting in 3s...\"
+            echo "[$(date "+%F %T")] again.py exited (code ${code}); restarting in 3s..."
             sleep 3
         done
-    "
+    ' _ "$SERVE_DIR" "$SERVE_SCRIPT" "$SERVE_STOP_FLAG" "$PATH"
 
     for _ in $(seq 1 20); do
         if serve_healthy; then
@@ -131,20 +142,20 @@ start_bot() {
 
     stop_bot
     echo "[palentirbot] Starting detached screen '${BOT_SCREEN}'..."
-    screen -dmS "$BOT_SCREEN" /bin/bash -c "
-        cd '${BOT_DIR}' || exit 1
-        export PATH='${PATH}'
-        while [ ! -f '${BOT_STOP_FLAG}' ]; do
-            echo \"[\$(date '+%F %T')] Starting palentirbot...\"
-            '${BOT_BIN}'
-            code=\$?
-            if [ -f '${BOT_STOP_FLAG}' ]; then
+    screen -dmS "$BOT_SCREEN" /bin/bash -c '
+        cd "$1" || exit 1
+        export PATH="$4"
+        while [ ! -f "$3" ]; do
+            echo "[$(date "+%F %T")] Starting palentirbot..."
+            "$2"
+            code=$?
+            if [ -f "$3" ]; then
                 break
             fi
-            echo \"[\$(date '+%F %T')] palentirbot exited (code \${code}); restarting in 5s...\"
+            echo "[$(date "+%F %T")] palentirbot exited (code ${code}); restarting in 5s..."
             sleep 5
         done
-    "
+    ' _ "$BOT_DIR" "$BOT_BIN" "$BOT_STOP_FLAG" "$PATH"
 
     for _ in $(seq 1 30); do
         if bot_healthy; then

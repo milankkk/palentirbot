@@ -82,4 +82,7 @@ ENV DANSER_PATH="/app/data" \
     FOLDERS_PATH="/app/data" \
     AI_SYSTEM_PROMPT="/app/data/prompt.txt"
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:5556/api/web-render/health >/dev/null || exit 1
+
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/entrypoint.sh"]
