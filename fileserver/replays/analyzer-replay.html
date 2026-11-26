@@ -88,15 +88,132 @@
     }
 
     /* Active Workspace */
+    .anl-wrap { max-width: 1580px; }
     .workspace { display: none; flex-direction: column; gap: 16px; }
     .workspace.ready { display: flex; }
 
     .stage-grid {
       display: grid;
-      grid-template-columns: 40px minmax(0, 1fr) 260px;
+      grid-template-columns: 236px 40px minmax(0, 1fr) 260px;
       gap: 12px;
       align-items: stretch;
     }
+    .stage-grid.no-aim {
+      grid-template-columns: 40px minmax(0, 1fr) 260px;
+    }
+    .stage-grid.no-aim .aim-panel { display: none; }
+
+    /* Left Aim Error Meter Panel */
+    .aim-panel {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 12px;
+      border-radius: 16px;
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+    }
+    .aim-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .aim-head .hud-sec-title { margin-bottom: 0; }
+    .aim-all-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: var(--text-dim);
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+    .aim-all-toggle input { accent-color: var(--accent); cursor: pointer; }
+    .aim-canvas-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 10px;
+      background: #111620;
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .aim-canvas-wrap canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .aim-mode-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 4px;
+      padding: 3px;
+      border-radius: 8px;
+      background: var(--subtle-bg-2);
+      border: 1px solid var(--border);
+    }
+    .aim-mode-tab {
+      padding: 5px 6px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-dim);
+      font-size: 0.72rem;
+      font-weight: 700;
+      cursor: pointer;
+      text-align: center;
+      transition: background 0.1s, color 0.1s, border-color 0.1s;
+    }
+    .aim-mode-tab:hover { color: var(--text); background: var(--hover-bg); }
+    .aim-mode-tab.active {
+      background: var(--accent-soft-2);
+      border-color: var(--accent-border);
+      color: var(--text);
+    }
+    .aim-metrics {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 5px;
+    }
+    .aim-cell {
+      padding: 5px 7px;
+      border-radius: 8px;
+      background: var(--subtle-bg);
+      border: 1px solid var(--border);
+      min-width: 0;
+    }
+    .aim-k {
+      font-size: 0.62rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+    .aim-v {
+      font-size: 0.82rem;
+      font-weight: 800;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      margin-top: 1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .aim-legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 6px;
+      font-size: 0.65rem;
+      color: var(--text-muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding-top: 2px;
+    }
+
     .vol-rail {
       display: flex;
       flex-direction: column;
@@ -144,8 +261,31 @@
       border-color: rgba(248, 113, 113, 0.45);
       background: rgba(248, 113, 113, 0.12);
     }
+    @media (max-width: 1240px) {
+      .stage-grid {
+        grid-template-columns: 40px minmax(0, 1fr) 252px;
+      }
+      .aim-panel {
+        grid-column: 1 / -1;
+        order: 10;
+        display: grid;
+        grid-template-columns: 200px minmax(0, 1fr);
+        grid-template-rows: auto auto 1fr;
+        gap: 8px 14px;
+        align-items: start;
+      }
+      .aim-panel .aim-canvas-wrap {
+        grid-column: 1;
+        grid-row: 1 / 4;
+      }
+      .aim-panel .aim-head { grid-column: 2; grid-row: 1; }
+      .aim-panel .aim-mode-tabs { grid-column: 2; grid-row: 2; max-width: 260px; }
+      .aim-panel .aim-metrics { grid-column: 2; grid-row: 3; }
+      .aim-panel .aim-legend { grid-column: 1 / -1; }
+    }
     @media (max-width: 980px) {
-      .stage-grid { grid-template-columns: 1fr; }
+      .stage-grid,
+      .stage-grid.no-aim { grid-template-columns: 1fr; }
       .vol-rail {
         flex-direction: row;
         padding: 8px 12px;
@@ -157,6 +297,15 @@
         height: 18px;
         width: 100%;
       }
+      .aim-panel {
+        display: flex;
+        flex-direction: column;
+      }
+      .aim-panel .aim-canvas-wrap {
+        max-width: 240px;
+        margin: 0 auto;
+      }
+      .aim-panel .aim-mode-tabs { max-width: 240px; width: 100%; margin: 0 auto; }
     }
 
     .canvas-shell {
@@ -649,8 +798,35 @@
         </div>
       </div>
 
-      <!-- Left Vertical Volume + Main Stage + Right Key/Hit HUD -->
-      <div class="stage-grid">
+      <!-- Aim Error + Left Vertical Volume + Main Stage + Right Key/Hit HUD -->
+      <div class="stage-grid" id="stage-grid">
+        <aside class="aim-panel" id="aim-panel" aria-label="Aim Error Meter">
+          <div class="aim-head">
+            <div class="hud-sec-title"><span>Aim Error</span></div>
+            <label class="aim-all-toggle" title="Show all hits from the replay instead of only recent hits">
+              <input type="checkbox" id="chk-aim-all">
+              <span>Show all</span>
+            </label>
+          </div>
+          <div class="aim-canvas-wrap">
+            <canvas id="aim-error-canvas"></canvas>
+          </div>
+          <div class="aim-mode-tabs" role="tablist" aria-label="Aim error coordinate mode">
+            <button type="button" class="aim-mode-tab active" data-aim-mode="screen" role="tab" aria-selected="true">Screen</button>
+            <button type="button" class="aim-mode-tab" data-aim-mode="approach" role="tab" aria-selected="false">Approach</button>
+          </div>
+          <div class="aim-metrics">
+            <div class="aim-cell"><div class="aim-k">Avg Dist</div><div class="aim-v" id="aim-avg-dist">—</div></div>
+            <div class="aim-cell"><div class="aim-k">% Radius</div><div class="aim-v" id="aim-avg-pct">—</div></div>
+            <div class="aim-cell"><div class="aim-k">Aim UR</div><div class="aim-v" id="aim-ur">—</div></div>
+            <div class="aim-cell"><div class="aim-k" id="aim-bias-lbl">Bias (X,Y)</div><div class="aim-v" id="aim-bias">—</div></div>
+          </div>
+          <div class="aim-legend">
+            <span id="aim-sample-count">0 hits</span>
+            <span style="color:#f472b6;">● avg</span>
+          </div>
+        </aside>
+
         <div class="vol-rail" title="Volume">
           <span class="vol-val" id="val-vol">45%</span>
           <input type="range" class="vol-slider-v" id="rng-vol" min="0" max="100" value="45" aria-label="Volume">
@@ -777,6 +953,7 @@
               <label class="opt-ctrl"><input type="checkbox" id="chk-hitboxes"> Hitboxes</label>
               <label class="opt-ctrl"><input type="checkbox" id="chk-follow" checked> Follow Points</label>
               <label class="opt-ctrl"><input type="checkbox" id="chk-judgments"> Judgments</label>
+              <label class="opt-ctrl"><input type="checkbox" id="chk-aim-meter" checked> Aim Meter</label>
             </div>
           </div>
 
@@ -908,6 +1085,9 @@
         hitboxes: false,
         follow: true,
         judgments: false,
+        aimMeter: true,
+        aimMode: "screen",
+        aimShowAll: false,
         audio: true,
         hitsounds: true,
         hsVolume: 0.80,
@@ -921,7 +1101,9 @@
       const loaderShell = document.getElementById("loader-shell");
       const loaderStatus = document.getElementById("loader-status");
       const workspace = document.getElementById("workspace");
+      const stageGrid = document.getElementById("stage-grid");
       const playfieldCanvas = document.getElementById("playfield-canvas");
+      const aimErrorCanvas = document.getElementById("aim-error-canvas");
       const keyStreamCanvas = document.getElementById("key-stream-canvas");
       const scrubberCanvas = document.getElementById("scrubber-canvas");
       const scrubberWrap = document.getElementById("scrubber-wrap");
@@ -1576,6 +1758,7 @@
         }
         analysis._clickJudgments = clickJudgments;
         analysis._soundEvents = buildSoundEvents(analysis);
+        analysis._aimData = buildAimErrorData(analysis);
         A.initAnalyzerNav(analysis.session_id);
         A.updateUrlParams({ id: analysis.session_id });
 
@@ -3103,9 +3286,370 @@
         });
       }
 
+      function buildAimErrorData(anl) {
+        const objects = anl.objects || [];
+        const hits = anl.hits || [];
+        const missByObj = (anl._prepared && anl._prepared.missByObj) || new Map();
+        const radius = Math.max(4, (anl.beatmap && anl.beatmap.radius) || 36.5);
+        const samples = [];
+
+        for (let i = 0; i < hits.length; i++) {
+          const h = hits[i];
+          const obj = objects[h.object_index];
+          if (!obj || obj.kind === "spinner") continue;
+
+          let cx = h.click_x;
+          let cy = h.click_y;
+          if (cx == null || cy == null) {
+            if (h.judgment === "miss") {
+              const mr = missByObj.get(obj.index);
+              if (mr && mr.cursor_at_time_x != null && mr.cursor_at_time_y != null) {
+                cx = mr.cursor_at_time_x;
+                cy = mr.cursor_at_time_y;
+              }
+            }
+          }
+          if (cx == null || cy == null) continue;
+
+          const dx = cx - obj.x;
+          const dy = cy - obj.y;
+          const dist = Math.hypot(dx, dy);
+          const normDist = dist / radius;
+
+          // Find preceding non-spinner object for Approach-angle normalization
+          let hasApproach = false;
+          let adx = 0;
+          let ady = 0;
+          for (let pi = obj.index - 1; pi >= 0; pi--) {
+            const po = objects[pi];
+            if (!po || po.kind === "spinner") continue;
+            const vx = obj.x - po.end_x;
+            const vy = obj.y - po.end_y;
+            const vLen = Math.hypot(vx, vy);
+            if (vLen >= 1.0) {
+              const ux = vx / vLen;
+              const uy = vy / vLen;
+              // Forward (along travel) -> +X = overshoot, -X = undershoot; perpendicular -> Y
+              adx = dx * ux + dy * uy;
+              ady = -dx * uy + dy * ux;
+              hasApproach = true;
+            }
+            break;
+          }
+
+          const eventTime = h.hit_error_ms != null ? (h.time + h.hit_error_ms) : h.time;
+          const isHit = h.judgment !== "miss" && normDist <= 1.05;
+
+          samples.push({
+            time: eventTime,
+            judgment: h.judgment,
+            dx,
+            dy,
+            sx: dx / radius,
+            sy: dy / radius,
+            adx,
+            ady,
+            ax: adx / radius,
+            ay: ady / radius,
+            hasApproach,
+            dist,
+            normDist,
+            isHit,
+          });
+        }
+
+        samples.sort((a, b) => a.time - b.time);
+
+        const n = samples.length;
+        const sCnt = new Uint32Array(n + 1);
+        const sSumDist = new Float64Array(n + 1);
+        const sSumX = new Float64Array(n + 1);
+        const sSumY = new Float64Array(n + 1);
+        const sSumSq = new Float64Array(n + 1);
+
+        const aCnt = new Uint32Array(n + 1);
+        const aSumDist = new Float64Array(n + 1);
+        const aSumX = new Float64Array(n + 1);
+        const aSumY = new Float64Array(n + 1);
+        const aSumSq = new Float64Array(n + 1);
+
+        for (let i = 0; i < n; i++) {
+          const s = samples[i];
+          const addS = s.isHit ? 1 : 0;
+          sCnt[i + 1] = sCnt[i] + addS;
+          sSumDist[i + 1] = sSumDist[i] + (addS ? s.dist : 0);
+          sSumX[i + 1] = sSumX[i] + (addS ? s.dx : 0);
+          sSumY[i + 1] = sSumY[i] + (addS ? s.dy : 0);
+          sSumSq[i + 1] = sSumSq[i] + (addS ? (s.dx * s.dx + s.dy * s.dy) : 0);
+
+          const addA = (s.isHit && s.hasApproach) ? 1 : 0;
+          aCnt[i + 1] = aCnt[i] + addA;
+          aSumDist[i + 1] = aSumDist[i] + (addA ? s.dist : 0);
+          aSumX[i + 1] = aSumX[i] + (addA ? s.adx : 0);
+          aSumY[i + 1] = aSumY[i] + (addA ? s.ady : 0);
+          aSumSq[i + 1] = aSumSq[i] + (addA ? (s.adx * s.adx + s.ady * s.ady) : 0);
+        }
+
+        return {
+          radius,
+          samples,
+          screen: { cnt: sCnt, sumDist: sSumDist, sumX: sSumX, sumY: sSumY, sumSq: sSumSq },
+          approach: { cnt: aCnt, sumDist: aSumDist, sumX: aSumX, sumY: aSumY, sumSq: aSumSq },
+        };
+      }
+
+      function aimJudgmentRgb(judgment) {
+        if (judgment === "hit300") return "56, 214, 255";
+        if (judgment === "hit100") return "74, 222, 128";
+        if (judgment === "hit50") return "251, 191, 36";
+        if (judgment === "sliderbreak") return "251, 146, 60";
+        return "248, 113, 113";
+      }
+
+      function renderAimErrorMeter() {
+        const canvas = aimErrorCanvas;
+        if (!canvas || !analysis || !opts.aimMeter) return;
+        const aim = analysis._aimData;
+        if (!aim) return;
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssW = canvas.clientWidth || 210;
+        const cssH = canvas.clientHeight || cssW;
+        const pxW = Math.round(cssW * dpr);
+        const pxH = Math.round(cssH * dpr);
+        if (canvas.width !== pxW || canvas.height !== pxH) {
+          canvas.width = pxW;
+          canvas.height = pxH;
+        }
+
+        const ctx = canvas.getContext("2d");
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.fillStyle = "#111620";
+        ctx.fillRect(0, 0, cssW, cssH);
+
+        const isApproach = opts.aimMode === "approach";
+        const showAll = opts.aimShowAll;
+        const t = currentTimeMs;
+        const cx = cssW * 0.5;
+        const cy = cssH * 0.5;
+        const circleR = Math.min(cssW, cssH) * 0.37;
+        const maxNorm = 1.22;
+
+        // Subtle outer miss rim (1.22R)
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, circleR * maxNorm, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(248, 113, 113, 0.22)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+
+        // Hit circle body & inner guide rings
+        ctx.beginPath();
+        ctx.arc(cx, cy, circleR, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.035)";
+        ctx.fill();
+
+        for (const frac of [0.33, 0.66]) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, circleR * frac, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.09)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, circleR, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(226, 232, 240, 0.44)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Reference axes (plain crosshair in Screen mode; bold travel direction arrow in Approach mode)
+        if (isApproach) {
+          // Vertical perpendicular reference line
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - circleR * 1.12);
+          ctx.lineTo(cx, cy + circleR * 1.12);
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.11)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          // Horizontal direction arrow pointing left -> right (travel / approach direction)
+          const xStart = cx - circleR * 1.14;
+          const xTip = cx + circleR * 1.18;
+          const headLen = Math.max(7, circleR * 0.13);
+          const headHalf = Math.max(4.5, circleR * 0.075);
+
+          ctx.beginPath();
+          ctx.moveTo(xStart, cy);
+          ctx.lineTo(xTip - headLen * 0.7, cy);
+          ctx.strokeStyle = "rgba(136, 192, 208, 0.52)";
+          ctx.lineWidth = 1.75;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(xTip, cy);
+          ctx.lineTo(xTip - headLen, cy - headHalf);
+          ctx.lineTo(xTip - headLen, cy + headHalf);
+          ctx.closePath();
+          ctx.fillStyle = "rgba(136, 192, 208, 0.75)";
+          ctx.fill();
+
+          ctx.font = "700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.fillStyle = "rgba(148, 163, 184, 0.72)";
+          ctx.textBaseline = "bottom";
+          ctx.textAlign = "left";
+          ctx.fillText("UNDER", 7, cssH - 5);
+          ctx.textAlign = "right";
+          ctx.fillText("OVER →", cssW - 7, cssH - 5);
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(cx - circleR * 1.08, cy);
+          ctx.lineTo(cx + circleR * 1.08, cy);
+          ctx.moveTo(cx, cy - circleR * 1.08);
+          ctx.lineTo(cx, cy + circleR * 1.08);
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        const samples = aim.samples;
+        const recentWinMs = 6000;
+        const curEnd = A.upperBound(samples, t, (s) => s.time);
+        const startIdx = showAll
+          ? 0
+          : A.lowerBound(samples, t - recentWinMs, (s) => s.time);
+        const endIdx = showAll ? samples.length : curEnd;
+        const drawnCount = endIdx - startIdx;
+        const xHalf = showAll
+          ? (drawnCount > 450 ? 2.2 : drawnCount > 180 ? 2.7 : 3.2)
+          : 3.6;
+        const xWidth = showAll ? (drawnCount > 450 ? 1.15 : 1.45) : 1.75;
+
+        ctx.lineCap = "round";
+        for (let i = startIdx; i < endIdx; i++) {
+          const s = samples[i];
+          if (isApproach && !s.hasApproach) continue;
+
+          let nx = isApproach ? s.ax : s.sx;
+          let ny = isApproach ? s.ay : s.sy;
+          const len = Math.hypot(nx, ny);
+          if (len > maxNorm) {
+            const k = maxNorm / len;
+            nx *= k;
+            ny *= k;
+          }
+
+          let alpha;
+          if (showAll) {
+            const age = t - s.time;
+            if (age >= 0 && age <= recentWinMs) {
+              alpha = 0.88;
+            } else if (s.time <= t) {
+              alpha = drawnCount > 600 ? 0.40 : 0.56;
+            } else {
+              alpha = drawnCount > 600 ? 0.24 : 0.34;
+            }
+          } else {
+            const age = Math.max(0, t - s.time);
+            alpha = Math.pow(Math.max(0, 1 - age / recentWinMs), 1.25) * 0.94;
+          }
+          if (alpha <= 0.03) continue;
+
+          const px = cx + nx * circleR;
+          const py = cy + ny * circleR;
+          const rgb = aimJudgmentRgb(s.judgment);
+          ctx.beginPath();
+          ctx.moveTo(px - xHalf, py - xHalf);
+          ctx.lineTo(px + xHalf, py + xHalf);
+          ctx.moveTo(px + xHalf, py - xHalf);
+          ctx.lineTo(px - xHalf, py + xHalf);
+          ctx.strokeStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+          ctx.lineWidth = xWidth;
+          ctx.stroke();
+        }
+
+        // O(1) prefix-sum metrics (live up to currentTimeMs, or full replay when Show All is checked)
+        const statIdx = showAll ? samples.length : curEnd;
+        const p = isApproach ? aim.approach : aim.screen;
+        const cnt = p.cnt[statIdx] || 0;
+
+        const avgDistEl = document.getElementById("aim-avg-dist");
+        const avgPctEl = document.getElementById("aim-avg-pct");
+        const aimUrEl = document.getElementById("aim-ur");
+        const biasLblEl = document.getElementById("aim-bias-lbl");
+        const biasEl = document.getElementById("aim-bias");
+        const cntEl = document.getElementById("aim-sample-count");
+
+        if (biasLblEl) biasLblEl.textContent = isApproach ? "Over / Under" : "Bias (X,Y)";
+        if (cntEl) cntEl.textContent = (showAll ? "All · " : "Up to now · ") + cnt + (cnt === 1 ? " hit" : " hits");
+
+        if (cnt > 0) {
+          const avgDist = p.sumDist[statIdx] / cnt;
+          const pctR = (avgDist / aim.radius) * 100;
+          const meanX = p.sumX[statIdx] / cnt;
+          const meanY = p.sumY[statIdx] / cnt;
+          const var2d = Math.max(0, (p.sumSq[statIdx] / cnt) - (meanX * meanX + meanY * meanY));
+          const aimUr = Math.sqrt(var2d) * 10;
+
+          if (avgDistEl) avgDistEl.textContent = avgDist.toFixed(1) + "px";
+          if (avgPctEl) avgPctEl.textContent = pctR.toFixed(1) + "%";
+          if (aimUrEl) aimUrEl.textContent = aimUr.toFixed(1);
+          if (biasEl) {
+            if (isApproach) {
+              if (Math.abs(meanX) < 0.05) biasEl.textContent = "0.0px";
+              else biasEl.textContent = (meanX > 0 ? "+" : "") + meanX.toFixed(1) + (meanX > 0 ? " Over" : " Under");
+            } else {
+              biasEl.textContent = (meanX >= 0 ? "+" : "") + meanX.toFixed(1) + "," + (meanY >= 0 ? "+" : "") + meanY.toFixed(1);
+            }
+          }
+
+          // Average aim centroid indicator on circle
+          let mx = meanX / aim.radius;
+          let my = meanY / aim.radius;
+          const mLen = Math.hypot(mx, my);
+          if (mLen > maxNorm) {
+            mx = (mx / mLen) * maxNorm;
+            my = (my / mLen) * maxNorm;
+          }
+          const avgPx = cx + mx * circleR;
+          const avgPy = cy + my * circleR;
+
+          if (Math.hypot(avgPx - cx, avgPy - cy) > 3) {
+            ctx.save();
+            ctx.setLineDash([2, 2]);
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(avgPx, avgPy);
+            ctx.strokeStyle = "rgba(244, 114, 182, 0.75)";
+            ctx.lineWidth = 1.25;
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.beginPath();
+          ctx.arc(avgPx, avgPy, 4.0, 0, Math.PI * 2);
+          ctx.fillStyle = "#f472b6";
+          ctx.fill();
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = "#ffffff";
+          ctx.stroke();
+        } else {
+          if (avgDistEl) avgDistEl.textContent = "—";
+          if (avgPctEl) avgPctEl.textContent = "—";
+          if (aimUrEl) aimUrEl.textContent = "—";
+          if (biasEl) biasEl.textContent = "—";
+        }
+
+        ctx.restore();
+      }
+
       function renderFrame() {
         if (!analysis) return;
         const curState = renderPlayfield();
+        renderAimErrorMeter();
         renderRightHud(curState);
         renderScrubber();
         renderHitErrorBar();
@@ -3224,6 +3768,27 @@
       document.getElementById("chk-hitboxes").addEventListener("change", (e) => { opts.hitboxes = e.target.checked; renderFrame(); });
       document.getElementById("chk-follow").addEventListener("change", (e) => { opts.follow = e.target.checked; renderFrame(); });
       document.getElementById("chk-judgments").addEventListener("change", (e) => { opts.judgments = e.target.checked; renderFrame(); });
+      document.getElementById("chk-aim-meter").addEventListener("change", (e) => {
+        opts.aimMeter = e.target.checked;
+        if (stageGrid) stageGrid.classList.toggle("no-aim", !opts.aimMeter);
+        renderFrame();
+      });
+      document.getElementById("chk-aim-all").addEventListener("change", (e) => {
+        opts.aimShowAll = e.target.checked;
+        renderAimErrorMeter();
+      });
+      document.querySelectorAll(".aim-mode-tab").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const mode = btn.getAttribute("data-aim-mode") === "approach" ? "approach" : "screen";
+          opts.aimMode = mode;
+          document.querySelectorAll(".aim-mode-tab").forEach((b) => {
+            const active = b === btn;
+            b.classList.toggle("active", active);
+            b.setAttribute("aria-selected", active ? "true" : "false");
+          });
+          renderAimErrorMeter();
+        });
+      });
       document.getElementById("chk-audio").addEventListener("change", (e) => {
         opts.audio = e.target.checked;
         if (opts.audio && playing) startMusicFrom(currentTimeMs);
