@@ -9,10 +9,12 @@
   {{- end -}}
 {{- end -}}
 {{- $mp4Path := printf "/%s.mp4" $slug -}}
+{{- $osrPath := printf "/%s.osr" $slug -}}
 {{- $thumbPath := printf "/%s.jpg" $slug -}}
 {{- $webpPath := printf "/%s.webp" $slug -}}
 {{- $metaPath := printf "/%s.json" $slug -}}
 {{- $hasMeta := fileExists $metaPath -}}
+{{- $hasOsr := fileExists $osrPath -}}
 {{- $hasThumb := fileExists $thumbPath -}}
 {{- $hasWebp := fileExists $webpPath -}}
 {{- $meta := dict -}}
@@ -641,6 +643,15 @@
       color: #071419;
     }
     .btn-primary:hover { opacity: 0.93; background: linear-gradient(135deg, var(--accent), #6ec8d8); }
+    .btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+    .action-clusters .btn:disabled:hover {
+      border-color: var(--border);
+      background: var(--subtle-bg, rgba(255, 255, 255, 0.04));
+      color: var(--text-dim);
+    }
 
     .specs-line {
       font-size: 0.78rem;
@@ -883,6 +894,11 @@
       <div class="action-bar">
         <div class="action-clusters">
           <a class="btn btn-primary" href="{{$mp4Path | html}}" download="{{$slug | html}}.mp4">Download MP4</a>
+{{- if $hasOsr }}
+          <a class="btn" id="download-osr-btn" href="{{$osrPath | html}}" download="{{$slug | html}}.osr" title="Download osu! replay file (.osr)">Download OSR</a>
+{{- else }}
+          <button class="btn" id="download-osr-btn" type="button" disabled title="Original .osr replay file is unavailable for replays rendered before this update">Download OSR</button>
+{{- end }}
 
           <div class="split-btn">
             <button id="copy-watch-btn" type="button" title="Copy watch link">Copy Link</button>

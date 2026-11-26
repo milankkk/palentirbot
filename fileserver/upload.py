@@ -79,6 +79,7 @@ RETENTION_DAYS = max(1, int(os.environ.get("RETENTION_DAYS", "7")))
 RETENTION_SECS = RETENTION_DAYS * 86400
 MAINT_INTERVAL_SECS = max(300, int(os.environ.get("MAINT_INTERVAL_SECS", "3600")))
 STALE_TMP_SECS = 3600
+MAX_OSR_BYTES = int(os.environ.get("MAX_OSR_BYTES", str(16 * 1024 * 1024)))
 
 DEFAULT_THUMB_SECONDS = 5.0
 THUMB_WIDTH = "1280"
@@ -146,6 +147,42 @@ def cleanup_file(path):
             os.remove(path)
         except OSError:
             pass
+
+
+def save_osr_upload(file_storage, stem):
+    """Stream-validate and atomically store a companion .osr replay file for stem."""
+    if not file_storage or not _is_safe_stem(stem):
+        return False
+    osr_path = os.path.join(UPLOAD_DIR, f"{stem}.osr")
+    tmp_osr_path = os.path.join(UPLOAD_DIR, f".{uuid.uuid4().hex}_{stem}.osr.tmp")
+    total = 0
+    first_byte = None
+    try:
+        stream = file_storage.stream
+        with open(tmp_osr_path, "wb") as out:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                if first_byte is None:
+                    first_byte = chunk[0]
+                total += len(chunk)
+                if total > MAX_OSR_BYTES:
+                    cleanup_file(tmp_osr_path)
+                    app.logger.warning("Rejected oversized .osr upload for %s (>%d bytes)", stem, MAX_OSR_BYTES)
+                    return False
+                out.write(chunk)
+        if total < 20 or first_byte not in (0, 1, 2, 3):
+            cleanup_file(tmp_osr_path)
+            app.logger.warning("Rejected invalid .osr upload for %s (size=%d)", stem, total)
+            return False
+        os.chmod(tmp_osr_path, 0o644)
+        os.replace(tmp_osr_path, osr_path)
+        return True
+    except Exception as exc:
+        cleanup_file(tmp_osr_path)
+        app.logger.warning("Failed saving .osr upload for %s: %s", stem, exc)
+        return False
 
 
 def _read_link_target(short_id):
@@ -784,6 +821,7 @@ def _remove_bundle(stem):
     short_id = meta.get("short_id")
     targets = [
         os.path.join(UPLOAD_DIR, f"{stem}.mp4"),
+        os.path.join(UPLOAD_DIR, f"{stem}.osr"),
         os.path.join(UPLOAD_DIR, f"{stem}.jpg"),
         os.path.join(UPLOAD_DIR, f"{stem}.webp"),
         os.path.join(UPLOAD_DIR, f"{stem}.json"),
@@ -834,11 +872,11 @@ def prune_expired_and_orphans():
             else:
                 active_stems.add(stem)
 
-        # Sweep orphan sidecars/thumbnails in UPLOAD_DIR
+        # Sweep orphan sidecars/thumbnails/osr files in UPLOAD_DIR
         for name in entries:
             if name.startswith(".") or name == "index.json":
                 continue
-            for ext in (".json", ".jpg", ".webp"):
+            for ext in (".json", ".jpg", ".webp", ".osr"):
                 if name.endswith(ext):
                     stem = name[: -len(ext)]
                     if stem not in active_stems:
@@ -1025,6 +1063,14 @@ def backfill_missing_assets():
             if os.path.isfile(sprite_path):
                 defaults["sprite_url"] = f"{BASE_URL}/sprites/{safe_stem}.webp"
                 defaults["sprite_frames"] = SPRITE_FRAMES
+            osr_path = os.path.join(UPLOAD_DIR, f"{stem}.osr")
+            if os.path.isfile(osr_path):
+                defaults["has_osr"] = True
+                defaults["osr_url"] = f"{BASE_URL}/{urllib.parse.quote(stem + '.osr')}"
+                try:
+                    defaults["osr_size_bytes"] = os.path.getsize(osr_path)
+                except OSError:
+                    pass
 
             parsed = parse_title_fallback(defaults["title"], stem, defaults["beatmap"])
             for k, v in parsed.items():
@@ -1036,6 +1082,7 @@ def backfill_missing_assets():
                     "short_id", "watch_url", "long_watch_url",
                     "retention_days", "webp_url", "sprite_url", "sprite_frames",
                     "thumbnail_url", "thumb_width", "thumb_height", "size_bytes",
+                    "has_osr", "osr_url", "osr_size_bytes",
                 )):
                     meta[k] = v
                     dirty = True
@@ -1086,6 +1133,7 @@ def rebuild_index_json():
             has_thumb = os.path.isfile(os.path.join(UPLOAD_DIR, f"{stem}.jpg"))
             has_webp = os.path.isfile(os.path.join(UPLOAD_DIR, f"{stem}.webp"))
             has_sprite = os.path.isfile(os.path.join(SPRITES_DIR, f"{stem}.webp"))
+            has_osr = os.path.isfile(os.path.join(UPLOAD_DIR, f"{stem}.osr"))
 
             entry = {
                 "slug": stem,
@@ -1125,6 +1173,7 @@ def rebuild_index_json():
                 "has_thumb": has_thumb,
                 "has_webp": has_webp,
                 "has_sprite": has_sprite,
+                "has_osr": has_osr,
                 "sprite_frames": SPRITE_FRAMES if has_sprite else 0,
             }
             # Drop None values to keep index.json compact and clean
@@ -1220,6 +1269,17 @@ def upload():
         cleanup_file(tmp_video_path)
         raise
 
+    osr_filename = f"{stem}.osr"
+    osr_path = os.path.join(UPLOAD_DIR, osr_filename)
+    if "osr" in request.files:
+        save_osr_upload(request.files["osr"], stem)
+    has_osr = os.path.isfile(osr_path)
+    osr_url = f"{BASE_URL}/{urllib.parse.quote(osr_filename)}" if has_osr else None
+    try:
+        osr_size_bytes = os.path.getsize(osr_path) if has_osr else None
+    except OSError:
+        osr_size_bytes = None
+
     thumb_filename = f"{stem}.jpg"
     thumb_path = os.path.join(UPLOAD_DIR, thumb_filename)
     webp_filename = f"{stem}.webp"
@@ -1302,6 +1362,9 @@ def upload():
         "uploaded_at": int(time.time()),
         "retention_days": RETENTION_DAYS,
         "video_url": video_url,
+        "has_osr": has_osr,
+        "osr_url": osr_url,
+        "osr_size_bytes": osr_size_bytes,
         "thumbnail_url": thumbnail_url,
         "webp_url": webp_url,
         "sprite_url": sprite_url,
@@ -1325,6 +1388,7 @@ def upload():
         watch_url=watch_url,
         long_watch_url=long_watch_url,
         video_url=video_url,
+        osr_url=osr_url,
         thumbnail_url=thumbnail_url,
         webp_url=webp_url,
         sprite_url=sprite_url,

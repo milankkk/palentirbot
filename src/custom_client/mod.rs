@@ -330,6 +330,7 @@ impl CustomClient {
         Ok(bytes)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn upload_video(
         &self,
         title: &str,
@@ -338,6 +339,7 @@ impl CustomClient {
         beatmap: &str,
         hash: &str,
         extra_meta_json: Option<&str>,
+        osr_bytes: Option<&[u8]>,
     ) -> Result<UploadResponse> {
         let path = path.as_ref();
         let extension = path.extension();
@@ -376,6 +378,17 @@ impl CustomClient {
             .text("beatmap", beatmap.to_string());
         if let Some(meta) = extra_meta_json {
             form = form.text("meta", meta.to_owned());
+        }
+        if let Some(osr) = osr_bytes.filter(|b| !b.is_empty()) {
+            let osr_stem = path
+                .file_stem()
+                .and_then(OsStr::to_str)
+                .unwrap_or("replay");
+            let osr_part = reqwest::multipart::Part::bytes(osr.to_vec())
+                .file_name(format!("{osr_stem}.osr"))
+                .mime_str("application/octet-stream")
+                .context("invalid mime type for osr replay")?;
+            form = form.part("osr", osr_part);
         }
 
         self.ratelimit(Site::ShishaMezo).await;

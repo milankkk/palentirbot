@@ -362,6 +362,21 @@
 		}
 	}
 
+	# 12b. Static osu! replay files (*.osr)
+	@osr_assets {
+		path /*.osr
+		method GET HEAD
+		file {path}
+	}
+	handle @osr_assets {
+		header Cache-Control "public, max-age=604800, immutable"
+		header Content-Type "application/octet-stream"
+		header Content-Disposition "attachment"
+		file_server {
+			hide .*
+		}
+	}
+
 	# 13. Static metadata sidecars (*.json)
 	@json_assets {
 		path /*.json

@@ -872,6 +872,7 @@ async fn process_single_replay(
                     &beatmap_link,
                     upload_hash,
                     Some(&upload_meta_json),
+                    Some(osr_bytes.as_ref()),
                 ),
             )
             .await
