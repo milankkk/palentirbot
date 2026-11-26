@@ -47,6 +47,16 @@ async fn slash_aiclear(ctx: Arc<Context>, mut command: InteractionCommand) -> Re
         return Ok(());
     }
 
+    let is_prompt_only = matches!(action, Some(AiClearAction::PromptOnly));
+    if !is_prompt_only
+        && super::ask::is_ai_disabled_in_channel(&ctx, command.guild_id, channel_id)
+    {
+        command
+            .error_callback(&ctx, super::ask::AI_DISABLED_IN_CHANNEL_MSG, true)
+            .await?;
+        return Ok(());
+    }
+
     let do_context = !matches!(action, Some(AiClearAction::PromptOnly));
     let do_prompt = is_owner && !matches!(action, Some(AiClearAction::ContextOnly));
 

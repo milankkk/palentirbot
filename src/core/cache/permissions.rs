@@ -63,6 +63,12 @@ impl Cache {
             .unwrap_or(false)
     }
 
+    pub fn thread_parent_id(&self, channel: Id<ChannelMarker>) -> Option<Id<ChannelMarker>> {
+        self.channel(channel, |c| is_thread_kind(c.kind).then_some(c.parent_id).flatten())
+            .ok()
+            .flatten()
+    }
+
     pub fn required_send_permissions(&self, channel: Id<ChannelMarker>) -> Permissions {
         if self.is_thread_channel(channel) {
             Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES_IN_THREADS
@@ -405,6 +411,7 @@ mod tests {
         cache.update(&Event::ChannelCreate(Box::new(ChannelCreate(thread))));
 
         assert!(cache.is_thread_channel(Id::new(thread_id)));
+        assert_eq!(cache.thread_parent_id(Id::new(thread_id)), Some(Id::new(parent_id)));
 
         let perms = cache.get_channel_permissions(Id::new(bot_id), Id::new(thread_id), Some(Id::new(guild_id)));
         let req = cache.required_send_permissions(Id::new(thread_id));

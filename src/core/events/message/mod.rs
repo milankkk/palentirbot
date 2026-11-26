@@ -12,8 +12,9 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
         return;
     }
 
-    // Resolve per-guild prefix and AI channel in a single map lookup.
-    let (prefix, ai_channel) = msg
+    // Resolve per-guild prefix, AI channel, and AI-disabled state in a single map lookup.
+    let thread_parent = ctx.cache.thread_parent_id(msg.channel_id);
+    let (prefix, ai_channel, ai_disabled) = msg
         .guild_id
         .and_then(|gid| {
             ctx.guild_settings(gid, |s| {
@@ -21,26 +22,29 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                     .prefix
                     .as_ref()
                     .map_or(Cow::Borrowed(DEFAULT_PREFIX), |p| Cow::Owned(p.clone()));
-                (p, s.ai_channel)
+                let disabled = s.no_ai_channels.contains(&msg.channel_id)
+                    || thread_parent.is_some_and(|parent| s.no_ai_channels.contains(&parent));
+                (p, s.ai_channel, disabled)
             })
         })
-        .unwrap_or((Cow::Borrowed(DEFAULT_PREFIX), None));
+        .unwrap_or((Cow::Borrowed(DEFAULT_PREFIX), None, false));
 
     let bot_id = ctx.bot_user_id();
 
     // Check if the message is a direct reply to a conversational AI message sent by the bot
-    let is_reply_to_bot = msg
-        .referenced_message
-        .as_deref()
-        .map(|replied| {
-            replied.author.id == bot_id
-                && crate::commands::utility::is_conversational_ai_message(replied)
-        })
-        .unwrap_or(false);
+    let is_reply_to_bot = !ai_disabled
+        && msg
+            .referenced_message
+            .as_deref()
+            .map(|replied| {
+                replied.author.id == bot_id
+                    && crate::commands::utility::is_conversational_ai_message(replied)
+            })
+            .unwrap_or(false);
 
     let is_dm = msg.guild_id.is_none();
-    let is_ai_channel = ai_channel == Some(msg.channel_id);
-    let ai_passive_eligible = is_reply_to_bot || is_dm || is_ai_channel;
+    let is_ai_channel = !ai_disabled && ai_channel == Some(msg.channel_id);
+    let ai_passive_eligible = !ai_disabled && (is_reply_to_bot || is_dm || is_ai_channel);
 
     let trimmed_start = msg.content.trim_start();
     let content = match trimmed_start.strip_prefix(prefix.as_ref()) {
@@ -64,25 +68,33 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
             {
                 return;
             }
-            let trimmed = msg.content.trim();
-            if is_reply_to_bot
-                && (!trimmed.is_empty() || !msg.attachments.is_empty())
-                && !crate::commands::utility::is_non_ai_command_with_prefix(trimmed, Some(&prefix))
-            {
-                crate::commands::utility::handle_prefix_ask(ctx, &msg, &msg.content, &prefix).await;
-                return;
-            }
-            if let Some(stripped) =
-                crate::commands::utility::strip_bot_mention(&msg.content, bot_id)
-            {
-                if !crate::commands::utility::is_non_ai_command_with_prefix(&stripped, Some(&prefix))
+            if !ai_disabled {
+                let trimmed = msg.content.trim();
+                if is_reply_to_bot
+                    && (!trimmed.is_empty() || !msg.attachments.is_empty())
+                    && !crate::commands::utility::is_non_ai_command_with_prefix(
+                        trimmed,
+                        Some(&prefix),
+                    )
                 {
-                    crate::commands::utility::handle_prefix_ask(ctx, &msg, &stripped, &prefix)
+                    crate::commands::utility::handle_prefix_ask(ctx, &msg, &msg.content, &prefix)
                         .await;
+                    return;
                 }
-                return;
+                if let Some(stripped) =
+                    crate::commands::utility::strip_bot_mention(&msg.content, bot_id)
+                {
+                    if !crate::commands::utility::is_non_ai_command_with_prefix(
+                        &stripped,
+                        Some(&prefix),
+                    ) {
+                        crate::commands::utility::handle_prefix_ask(ctx, &msg, &stripped, &prefix)
+                            .await;
+                    }
+                    return;
+                }
+                forward_passive_ai_if_eligible(ctx, &msg, &prefix, is_dm || is_ai_channel).await;
             }
-            forward_passive_ai_if_eligible(ctx, &msg, &prefix, is_dm || is_ai_channel).await;
             return;
         }
     };
@@ -112,8 +124,13 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
 
         // ── aicontext / context ───────────────────────────────────────────────
         "aicontext" | "context" | "aic" => {
-            if let Err(reason) =
-                crate::commands::utility::check_ai_access(&ctx, msg.author.id, msg.guild_id).await
+            if let Err(reason) = crate::commands::utility::check_ai_access(
+                &ctx,
+                msg.author.id,
+                msg.guild_id,
+                msg.channel_id,
+            )
+            .await
             {
                 send_prefix_error(&ctx, &msg, reason, "aicontext").await;
                 return;

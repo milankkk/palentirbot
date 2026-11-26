@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use flurry::HashMap as FlurryMap;
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,7 @@ pub struct RootSettings {
 pub struct Server {
     pub prefix: Option<String>,
     pub ai_channel: Option<Id<ChannelMarker>>,
+    pub no_ai_channels: HashSet<Id<ChannelMarker>, IntBuildHasher>,
 }
 
 impl Server {
@@ -32,7 +33,10 @@ impl Server {
 }
 
 mod servers {
-    use std::fmt::{Formatter, Result as FmtResult};
+    use std::{
+        collections::HashSet,
+        fmt::{Formatter, Result as FmtResult},
+    };
 
     use serde::{
         de::{SeqAccess, Visitor},
@@ -55,6 +59,8 @@ mod servers {
         prefix: Option<String>,
         #[serde(default)]
         ai_channel: Option<Id<ChannelMarker>>,
+        #[serde(default)]
+        no_ai_channels: HashSet<Id<ChannelMarker>, IntBuildHasher>,
     }
 
     struct ServersVisitor;
@@ -78,9 +84,14 @@ mod servers {
                         server_id,
                         prefix,
                         ai_channel,
+                        no_ai_channels,
                     } = raw;
 
-                    let server = Server { prefix, ai_channel };
+                    let server = Server {
+                        prefix,
+                        ai_channel,
+                        no_ai_channels,
+                    };
 
                     guard.insert(server_id, server);
                 }
@@ -101,11 +112,12 @@ mod servers {
 
     impl Serialize for BorrowedRawServer<'_> {
         fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-            let mut raw = s.serialize_struct("RawServer", 3)?;
+            let mut raw = s.serialize_struct("RawServer", 4)?;
 
             raw.serialize_field("server_id", &self.server_id)?;
             raw.serialize_field("prefix", &self.server.prefix)?;
             raw.serialize_field("ai_channel", &self.server.ai_channel)?;
+            raw.serialize_field("no_ai_channels", &self.server.no_ai_channels)?;
             raw.end()
         }
     }
@@ -1347,7 +1359,7 @@ mod tests {
     }
 
     #[test]
-    fn root_settings_ignores_legacy_channel_fields_on_load() {
+    fn root_settings_ignores_legacy_channel_fields_and_roundtrips_no_ai_channels() {
         let sample = serde_json::json!({
             "Servers": [{
                 "server_id": "111111111111111111",
@@ -1355,20 +1367,34 @@ mod tests {
                 "output_channel": "222222222222222222",
                 "prefix": "<",
                 "ai_channel": null
+            }, {
+                "server_id": "444444444444444444",
+                "prefix": "!",
+                "ai_channel": null,
+                "no_ai_channels": ["555555555555555555"]
             }]
         });
 
         let parsed: RootSettings = serde_json::from_value(sample).unwrap();
-        let guild_id = Id::new(111111111111111111);
+        let guild1 = Id::new(111111111111111111);
+        let guild2 = Id::new(444444444444444444);
+        let blocked_ch = Id::new(555555555555555555);
         let guard = parsed.servers.pin();
-        let server = guard.get(&guild_id).expect("guild should be loaded");
-        assert_eq!(server.effective_prefix(), "<");
+        let server1 = guard.get(&guild1).expect("guild 1 should be loaded");
+        assert_eq!(server1.effective_prefix(), "<");
+        assert!(server1.no_ai_channels.is_empty());
+        let server2 = guard.get(&guild2).expect("guild 2 should be loaded");
+        assert!(server2.no_ai_channels.contains(&blocked_ch));
         drop(guard);
 
         let serialized = serde_json::to_value(&parsed).unwrap();
-        let server_obj = serialized["Servers"][0].as_object().unwrap();
-        assert!(!server_obj.contains_key("output_channel"));
-        assert!(!server_obj.contains_key("input_channels"));
+        let servers = serialized["Servers"].as_array().unwrap();
+        assert_eq!(servers.len(), 2);
+        for obj in servers.iter().map(|v| v.as_object().unwrap()) {
+            assert!(!obj.contains_key("output_channel"));
+            assert!(!obj.contains_key("input_channels"));
+            assert!(obj.contains_key("no_ai_channels"));
+        }
     }
 
     #[test]

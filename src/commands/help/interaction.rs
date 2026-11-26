@@ -103,6 +103,13 @@ pub async fn slash_help(ctx: Arc<Context>, command: InteractionCommand) -> Resul
                 );
             }
         }
+        if crate::commands::utility::is_ai_disabled_in_channel(
+            &ctx,
+            command.guild_id,
+            command.channel_id,
+        ) {
+            prefix_value.push_str("\nNote: AI features are disabled in this channel.");
+        }
     }
 
     let prefix_cmds = EmbedField {

@@ -27,7 +27,9 @@ pub struct AiContext;
 
 async fn slash_aicontext(ctx: Arc<Context>, command: InteractionCommand) -> Result<()> {
     let user_id = command.user_id()?;
-    if let Err(reason) = super::ask::check_ai_access(&ctx, user_id, command.guild_id).await {
+    if let Err(reason) =
+        super::ask::check_ai_access(&ctx, user_id, command.guild_id, command.channel_id).await
+    {
         command.error_callback(&ctx, reason, true).await?;
         return Ok(());
     }

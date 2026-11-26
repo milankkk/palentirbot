@@ -26,15 +26,22 @@ pub async fn aichannel(
     };
 
     let SetupAiChannel { channel } = args;
-    ctx.upsert_guild_settings(guild_id, |s| s.ai_channel = channel)
+    let removed_block = ctx
+        .upsert_guild_settings(guild_id, |s| {
+            s.ai_channel = channel;
+            channel.is_some_and(|ch| s.no_ai_channels.remove(&ch))
+        })
         .inspect_err(|err| tracing::warn!(?err, "failed to save ai_channel setting"))?;
 
-    let content = match channel {
+    let mut content = match channel {
         Some(ch) => format!(
             "Successfully set <#{ch}> as the AI chat channel.\nMessages sent there (and `@mention`s anywhere) will talk to the AI without needing a prefix."
         ),
         None => "Cleared the dedicated AI chat channel. Users can still use `/ask`, prefix `ask`, replies, DMs, or `@mention`s.".to_owned(),
     };
+    if removed_block {
+        content.push_str("\n(Also lifted the AI restriction on this channel.)");
+    }
     command
         .callback(&ctx, MessageBuilder::new().embed(content), false)
         .await?;

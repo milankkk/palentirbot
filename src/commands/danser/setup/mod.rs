@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use command_macros::SlashCommand;
 use eyre::Result;
-use twilight_interactions::command::{CommandModel, CreateCommand};
+use twilight_interactions::command::{CommandModel, CommandOption, CreateCommand, CreateOption};
 use twilight_model::{
     guild::Permissions,
     id::{
@@ -16,9 +16,10 @@ use crate::{
     Context,
 };
 
-use self::{aichannel::*, view::*};
+use self::{aichannel::*, prevent::*, view::*};
 
 mod aichannel;
+mod prevent;
 mod setprefix;
 mod view;
 
@@ -54,6 +55,8 @@ pub enum Setup {
     SetPrefix(SetupSetPrefix),
     #[command(name = "aichannel")]
     AiChannel(SetupAiChannel),
+    #[command(name = "prevent")]
+    Prevent(SetupPrevent),
 }
 
 #[derive(CommandModel, CreateCommand)]
@@ -78,10 +81,37 @@ pub struct SetupAiChannel {
     pub channel: Option<Id<ChannelMarker>>,
 }
 
+#[derive(CommandModel, CreateCommand)]
+#[command(name = "prevent")]
+/// Restrict features in specific channels
+pub enum SetupPrevent {
+    #[command(name = "ai")]
+    Ai(SetupPreventAi),
+}
+
+#[derive(CommandModel, CreateCommand)]
+#[command(name = "ai")]
+/// Block or re-enable all AI features in this channel (or a chosen channel)
+pub struct SetupPreventAi {
+    /// Block or allow AI (omit to toggle)
+    pub mode: Option<PreventAiMode>,
+    /// Target channel (defaults to the current channel)
+    pub channel: Option<Id<ChannelMarker>>,
+}
+
+#[derive(Copy, Clone, CommandOption, CreateOption, Eq, PartialEq)]
+pub enum PreventAiMode {
+    #[option(name = "block (disable AI)", value = "block")]
+    Block,
+    #[option(name = "allow (re-enable AI)", value = "allow")]
+    Allow,
+}
+
 async fn slash_setup(ctx: Arc<Context>, mut command: InteractionCommand) -> Result<()> {
     match Setup::from_interaction(command.input_data())? {
         Setup::View(_) => view(ctx, command).await,
         Setup::SetPrefix(args) => setprefix::set_prefix(ctx, command, args).await,
         Setup::AiChannel(args) => aichannel(ctx, command, args).await,
+        Setup::Prevent(SetupPrevent::Ai(args)) => prevent_ai(ctx, command, args).await,
     }
 }

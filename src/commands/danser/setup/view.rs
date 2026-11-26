@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{fmt::Write, sync::Arc};
 
 use eyre::Result;
 
@@ -15,17 +15,31 @@ pub async fn view(ctx: Arc<Context>, command: InteractionCommand) -> Result<()> 
         return Ok(());
     };
 
-    let (prefix, ai_channel) = ctx
+    let (prefix, ai_channel, no_ai_channels) = ctx
         .guild_settings(guild_id, |s| {
             let ai = s
                 .ai_channel
                 .map_or_else(|| "None".to_owned(), |ch| format!("<#{ch}>"));
-            (s.effective_prefix().to_owned(), ai)
+            let mut blocked: Vec<_> = s.no_ai_channels.iter().copied().collect();
+            blocked.sort_unstable_by_key(|id| id.get());
+            let no_ai = if blocked.is_empty() {
+                "None".to_owned()
+            } else {
+                let mut text = String::new();
+                for (i, ch) in blocked.iter().enumerate() {
+                    if i > 0 {
+                        text.push_str(", ");
+                    }
+                    let _ = write!(text, "<#{ch}>");
+                }
+                text
+            };
+            (s.effective_prefix().to_owned(), ai, no_ai)
         })
-        .unwrap_or_else(|| ("!".to_owned(), "None".to_owned()));
+        .unwrap_or_else(|| ("!".to_owned(), "None".to_owned(), "None".to_owned()));
 
     let content = format!(
-        "Prefix: `{prefix}`\nChannels: All channels (unrestricted)\nOutput: Requesting channel\nAI chat channel: {ai_channel}"
+        "Prefix: `{prefix}`\nChannels: All channels (unrestricted)\nOutput: Requesting channel\nAI chat channel: {ai_channel}\nAI-disabled channels: {no_ai_channels}"
     );
     let builder = MessageBuilder::new().embed(content);
     command.callback(&ctx, builder, false).await?;
