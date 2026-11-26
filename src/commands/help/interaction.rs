@@ -6,7 +6,6 @@ use twilight_interactions::command::CreateCommand;
 use twilight_model::{channel::message::embed::EmbedField, guild::Permissions};
 
 use crate::{
-    commands::danser::render_score::is_channel_allowed_for_render,
     core::Context,
     util::{
         builder::{EmbedBuilder, MessageBuilder},
@@ -101,10 +100,6 @@ pub async fn slash_help(ctx: Arc<Context>, command: InteractionCommand) -> Resul
             } else if !perms.contains(required) {
                 prefix_value.push_str(
                     "\nNote: I don't have permission to send messages in this channel, so prefix commands cannot reply here.",
-                );
-            } else if !is_channel_allowed_for_render(&ctx, guild_id, command.channel_id) {
-                prefix_value.push_str(
-                    "\nNote: Render prefix commands (`render`, `rr`, `rtop`, `rrn`, `ss`) are restricted to the channels listed in `/setup view`.",
                 );
             }
         }

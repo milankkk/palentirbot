@@ -416,9 +416,7 @@ pub async fn handle_prompt_button(
             return Ok(());
         };
 
-        if let Err(err_msg) =
-            check_render_access(&ctx, clicker, prompt.guild_id, prompt.channel_id).await
-        {
+        if let Err(err_msg) = check_render_access(&ctx, clicker, prompt.guild_id).await {
             component.ephemeral_text(&ctx, err_msg).await?;
             return Ok(());
         }

@@ -697,12 +697,11 @@ async fn build_profile_list_session(
     ctx: &Context,
     owner_id: Id<UserMarker>,
     guild_id: Option<Id<GuildMarker>>,
-    channel_id: Id<ChannelMarker>,
     raw_arg: Option<&str>,
     prefix: &str,
     kind: ListKind,
 ) -> std::result::Result<ProfileScoreSession, String> {
-    check_render_access(ctx, owner_id, guild_id, channel_id).await?;
+    check_render_access(ctx, owner_id, guild_id).await?;
     let osu_user = resolve_osu_profile(ctx, owner_id, raw_arg, prefix).await?;
     let username = osu_user.username.as_str().to_owned();
 
@@ -797,7 +796,7 @@ async fn prepare_rrn_play(
     ),
     String,
 > {
-    check_render_access(ctx, caller_id, guild_id, channel_id).await?;
+    check_render_access(ctx, caller_id, guild_id).await?;
     check_user_queue_limit(ctx, caller_id).await?;
 
     let osu_user = resolve_osu_profile(ctx, caller_id, raw_arg, prefix).await?;
@@ -1000,7 +999,6 @@ async fn handle_prefix_list(
         &ctx,
         msg.author.id,
         msg.guild_id,
-        msg.channel_id,
         raw_arg,
         prefix,
         kind,
@@ -1148,7 +1146,6 @@ async fn handle_slash_list(
         &ctx,
         caller_id,
         command.guild_id,
-        command.channel_id,
         user.as_deref(),
         prefix.as_ref(),
         kind,
@@ -1343,9 +1340,7 @@ pub async fn handle_profile_render_button(
     let entry = *entry;
 
     let caller_id = component.user_id()?;
-    if let Err(err_msg) =
-        check_render_access(&ctx, caller_id, component.guild_id, component.channel_id).await
-    {
+    if let Err(err_msg) = check_render_access(&ctx, caller_id, component.guild_id).await {
         return component.ephemeral_text(&ctx, err_msg).await;
     }
 

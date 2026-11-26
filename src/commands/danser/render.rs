@@ -189,7 +189,7 @@ pub async fn slash_render(ctx: Arc<Context>, mut command: InteractionCommand) ->
     command.defer(&ctx, false).await?;
 
     let user = command.user_id()?;
-    if let Err(msg) = check_render_access(&ctx, user, command.guild_id, command.channel_id).await {
+    if let Err(msg) = check_render_access(&ctx, user, command.guild_id).await {
         command.error(&ctx, msg).await?;
         return Ok(());
     }

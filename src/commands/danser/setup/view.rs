@@ -1,4 +1,4 @@
-use std::{fmt::Write, sync::Arc};
+use std::sync::Arc;
 
 use eyre::Result;
 
@@ -15,34 +15,17 @@ pub async fn view(ctx: Arc<Context>, command: InteractionCommand) -> Result<()> 
         return Ok(());
     };
 
-    let (prefix, input_channels, ai_channel) = ctx
+    let (prefix, ai_channel) = ctx
         .guild_settings(guild_id, |s| {
-            let mut iter = s.input_channels.iter();
-            let channels = iter
-                .next()
-                .map(|first| {
-                    let mut text = format!("<#{first}>");
-                    for ch in iter {
-                        let _ = write!(text, ", <#{ch}>");
-                    }
-                    text
-                })
-                .unwrap_or_else(|| "All channels (unrestricted)".to_owned());
             let ai = s
                 .ai_channel
                 .map_or_else(|| "None".to_owned(), |ch| format!("<#{ch}>"));
-            (s.effective_prefix().to_owned(), channels, ai)
+            (s.effective_prefix().to_owned(), ai)
         })
-        .unwrap_or_else(|| {
-            (
-                "!".to_owned(),
-                "All channels (unrestricted)".to_owned(),
-                "None".to_owned(),
-            )
-        });
+        .unwrap_or_else(|| ("!".to_owned(), "None".to_owned()));
 
     let content = format!(
-        "Prefix: `{prefix}`\nInput channels: {input_channels}\nOutput: Requesting channel\nAI chat channel: {ai_channel}"
+        "Prefix: `{prefix}`\nChannels: All channels (unrestricted)\nOutput: Requesting channel\nAI chat channel: {ai_channel}"
     );
     let builder = MessageBuilder::new().embed(content);
     command.callback(&ctx, builder, false).await?;

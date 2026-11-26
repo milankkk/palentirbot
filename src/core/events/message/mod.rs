@@ -156,14 +156,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                 parse_prefix_render_args, resolve_prefix_replay_input,
             };
 
-            if let Err(err_msg) = check_render_access(
-                &ctx,
-                msg.author.id,
-                msg.guild_id,
-                msg.channel_id,
-            )
-            .await
-            {
+            if let Err(err_msg) = check_render_access(&ctx, msg.author.id, msg.guild_id).await {
                 send_prefix_error(&ctx, &msg, err_msg, "render").await;
                 return;
             }

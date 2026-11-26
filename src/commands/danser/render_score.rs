@@ -149,28 +149,11 @@ pub(crate) fn resolve_optional_skin(
     }
 }
 
-/// Returns whether `channel_id` (or its parent channel if it is a thread) is allowed
-/// by the guild's configured `input_channels` whitelist (empty whitelist = all channels).
-pub(crate) fn is_channel_allowed_for_render(
-    ctx: &Context,
-    guild_id: Id<GuildMarker>,
-    channel_id: Id<ChannelMarker>,
-) -> bool {
-    let thread_parent = ctx.cache.thread_parent_id(channel_id);
-    ctx.guild_settings(guild_id, |s| {
-        s.input_channels.is_empty()
-            || s.input_channels.contains(&channel_id)
-            || thread_parent.is_some_and(|parent| s.input_channels.contains(&parent))
-    })
-    .unwrap_or(true)
-}
-
-/// Verify user blacklist, server blacklist, and allowed input channel.
+/// Verify user and server blacklists for rendering/screenshot commands.
 pub async fn check_render_access(
     ctx: &Context,
     user_id: Id<UserMarker>,
     guild_id: Option<Id<GuildMarker>>,
-    channel_id: Id<ChannelMarker>,
 ) -> std::result::Result<(), String> {
     match ctx.psql().check_blacklisted(user_id, guild_id).await {
         Ok(Some(BlacklistHit::User(reason_opt))) => {
@@ -191,12 +174,6 @@ pub async fn check_render_access(
         Err(err) => {
             tracing::warn!(?err, "failed to check blacklist");
             return Err("Failed to check user/server status, try again later.".to_owned());
-        }
-    }
-
-    if let Some(guild) = guild_id {
-        if !is_channel_allowed_for_render(ctx, guild, channel_id) {
-            return Err("This channel is not an allowed input channel for rendering.".to_owned());
         }
     }
 
@@ -837,7 +814,7 @@ async fn render_from_msg(ctx: Arc<Context>, mut command: InteractionCommand) -> 
         return Ok(());
     }
 
-    if let Err(msg) = check_render_access(&ctx, user, command.guild_id, command.channel_id).await {
+    if let Err(msg) = check_render_access(&ctx, user, command.guild_id).await {
         command.error(&ctx, msg).await?;
         return Ok(());
     }

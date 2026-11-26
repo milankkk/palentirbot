@@ -225,7 +225,7 @@ pub async fn slash_screenshot(ctx: Arc<Context>, mut command: InteractionCommand
 
     command.defer(&ctx, false).await?;
 
-    if let Err(err_msg) = check_render_access(&ctx, user, command.guild_id, command.channel_id).await {
+    if let Err(err_msg) = check_render_access(&ctx, user, command.guild_id).await {
         command.error(&ctx, err_msg).await?;
         return Ok(());
     }
@@ -274,8 +274,7 @@ pub async fn slash_screenshot(ctx: Arc<Context>, mut command: InteractionCommand
 
 /// Handle prefix `!ss` / `!screenshot` commands (`!ss <time> [score_url] [skin="..."]`).
 pub async fn handle_prefix_screenshot(ctx: Arc<Context>, msg: &Message, args_str: &str) {
-    if let Err(err_msg) = check_render_access(&ctx, msg.author.id, msg.guild_id, msg.channel_id).await
-    {
+    if let Err(err_msg) = check_render_access(&ctx, msg.author.id, msg.guild_id).await {
         let _ = msg.error(&ctx, err_msg).await;
         return;
     }

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use command_macros::SlashCommand;
 use eyre::Result;
-use twilight_interactions::command::{CommandModel, CommandOption, CreateCommand, CreateOption};
+use twilight_interactions::command::{CommandModel, CreateCommand};
 use twilight_model::{
     guild::Permissions,
     id::{
@@ -16,10 +16,9 @@ use crate::{
     Context,
 };
 
-use self::{aichannel::*, input::*, view::*};
+use self::{aichannel::*, view::*};
 
 mod aichannel;
-mod input;
 mod setprefix;
 mod view;
 
@@ -47,12 +46,10 @@ pub(super) async fn require_guild_admin(
 #[derive(CommandModel, CreateCommand, SlashCommand)]
 #[command(name = "setup", dm_permission = false)]
 #[flags(SKIP_DEFER)]
-/// Channel setup for the bot
+/// Server settings setup for the bot
 pub enum Setup {
     #[command(name = "view")]
     View(SetupView),
-    #[command(name = "input")]
-    Input(SetupInput),
     #[command(name = "setprefix")]
     SetPrefix(SetupSetPrefix),
     #[command(name = "aichannel")]
@@ -61,27 +58,8 @@ pub enum Setup {
 
 #[derive(CommandModel, CreateCommand)]
 #[command(name = "view")]
-/// Shows the current configuration of the channels
+/// Shows the current server configuration
 pub struct SetupView;
-
-#[derive(CommandModel, CreateCommand)]
-#[command(name = "input")]
-/// Configure the channels in which replays can be rendered
-pub struct SetupInput {
-    /// Add or remove a channel
-    action: InputAction,
-    #[command(channel_types = "guild_text guild_announcement")]
-    /// The channel you want to add/remove
-    channel: Id<ChannelMarker>,
-}
-
-#[derive(CommandOption, CreateOption)]
-pub enum InputAction {
-    #[option(name = "add", value = "add")]
-    Add,
-    #[option(name = "remove", value = "remove")]
-    Remove,
-}
 
 #[derive(CommandModel, CreateCommand)]
 #[command(name = "setprefix")]
@@ -102,7 +80,6 @@ pub struct SetupAiChannel {
 
 async fn slash_setup(ctx: Arc<Context>, mut command: InteractionCommand) -> Result<()> {
     match Setup::from_interaction(command.input_data())? {
-        Setup::Input(args) => input(ctx, command, args).await,
         Setup::View(_) => view(ctx, command).await,
         Setup::SetPrefix(args) => setprefix::set_prefix(ctx, command, args).await,
         Setup::AiChannel(args) => aichannel(ctx, command, args).await,

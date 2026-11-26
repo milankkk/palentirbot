@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use flurry::HashMap as FlurryMap;
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,6 @@ pub struct RootSettings {
 
 #[derive(Clone, Debug, Default)]
 pub struct Server {
-    pub input_channels: HashSet<Id<ChannelMarker>, IntBuildHasher>,
     pub prefix: Option<String>,
     pub ai_channel: Option<Id<ChannelMarker>>,
 }
@@ -33,10 +32,7 @@ impl Server {
 }
 
 mod servers {
-    use std::{
-        collections::HashSet,
-        fmt::{Formatter, Result as FmtResult},
-    };
+    use std::fmt::{Formatter, Result as FmtResult};
 
     use serde::{
         de::{SeqAccess, Visitor},
@@ -55,7 +51,6 @@ mod servers {
     #[derive(Deserialize)]
     struct RawServer {
         server_id: Id<GuildMarker>,
-        input_channels: HashSet<Id<ChannelMarker>, IntBuildHasher>,
         #[serde(default)]
         prefix: Option<String>,
         #[serde(default)]
@@ -81,16 +76,11 @@ mod servers {
                 while let Some(raw) = seq.next_element()? {
                     let RawServer {
                         server_id,
-                        input_channels,
                         prefix,
                         ai_channel,
                     } = raw;
 
-                    let server = Server {
-                        input_channels,
-                        prefix,
-                        ai_channel,
-                    };
+                    let server = Server { prefix, ai_channel };
 
                     guard.insert(server_id, server);
                 }
@@ -111,10 +101,9 @@ mod servers {
 
     impl Serialize for BorrowedRawServer<'_> {
         fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-            let mut raw = s.serialize_struct("RawServer", 4)?;
+            let mut raw = s.serialize_struct("RawServer", 3)?;
 
             raw.serialize_field("server_id", &self.server_id)?;
-            raw.serialize_field("input_channels", &self.server.input_channels)?;
             raw.serialize_field("prefix", &self.server.prefix)?;
             raw.serialize_field("ai_channel", &self.server.ai_channel)?;
             raw.end()
@@ -1358,7 +1347,7 @@ mod tests {
     }
 
     #[test]
-    fn root_settings_ignores_legacy_output_channel_on_load() {
+    fn root_settings_ignores_legacy_channel_fields_on_load() {
         let sample = serde_json::json!({
             "Servers": [{
                 "server_id": "111111111111111111",
@@ -1373,13 +1362,13 @@ mod tests {
         let guild_id = Id::new(111111111111111111);
         let guard = parsed.servers.pin();
         let server = guard.get(&guild_id).expect("guild should be loaded");
-        assert_eq!(server.input_channels.len(), 2);
         assert_eq!(server.effective_prefix(), "<");
         drop(guard);
 
         let serialized = serde_json::to_value(&parsed).unwrap();
         let server_obj = serialized["Servers"][0].as_object().unwrap();
         assert!(!server_obj.contains_key("output_channel"));
+        assert!(!server_obj.contains_key("input_channels"));
     }
 
     #[test]
