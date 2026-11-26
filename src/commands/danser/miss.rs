@@ -52,6 +52,8 @@ use crate::{
 const MAX_OSR_BYTES: u64 = 10 * 1024 * 1024;
 const PENDING_PROMPT_TTL_SECS: i64 = 10 * 60;
 const MAX_PENDING_PROMPTS: usize = 64;
+const MAX_PENDING_PROMPT_TOTAL_BYTES: usize = 48 * 1024 * 1024;
+const MAX_PENDING_PROMPTS_PER_USER: usize = 2;
 const MISSES_PER_PAGE: usize = 15;
 
 struct PendingOsrPrompt {
@@ -80,7 +82,25 @@ fn store_pending_prompt(id: String, prompt: PendingOsrPrompt) {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut guard = PENDING_PROMPTS.write().unwrap_or_else(|p| p.into_inner());
     guard.retain(|_, v| now.saturating_sub(v.created_at) <= PENDING_PROMPT_TTL_SECS);
-    while guard.len() >= MAX_PENDING_PROMPTS {
+    // Keep at most MAX_PENDING_PROMPTS_PER_USER per uploader
+    let owner = prompt.owner_id;
+    while guard.values().filter(|v| v.owner_id == owner).count() >= MAX_PENDING_PROMPTS_PER_USER {
+        if let Some(old_k) = guard
+            .iter()
+            .filter(|(_, v)| v.owner_id == owner)
+            .min_by_key(|(_, v)| v.created_at)
+            .map(|(k, _)| k.clone())
+        {
+            guard.remove(&old_k);
+        } else {
+            break;
+        }
+    }
+    let incoming_len = prompt.osr_bytes.len();
+    while guard.len() >= MAX_PENDING_PROMPTS
+        || guard.values().map(|v| v.osr_bytes.len()).sum::<usize>().saturating_add(incoming_len)
+            > MAX_PENDING_PROMPT_TOTAL_BYTES
+    {
         if let Some(old_k) = guard
             .iter()
             .min_by_key(|(_, v)| v.created_at)
@@ -102,6 +122,26 @@ fn get_pending_prompt(id: &str) -> Option<Arc<PendingOsrPrompt>> {
         return None;
     }
     Some(Arc::clone(entry))
+}
+
+fn take_pending_prompt(
+    id: &str,
+    clicker: Id<UserMarker>,
+    is_admin: bool,
+) -> std::result::Result<Arc<PendingOsrPrompt>, &'static str> {
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let mut guard = PENDING_PROMPTS.write().unwrap_or_else(|p| p.into_inner());
+    let Some(entry) = guard.get(id) else {
+        return Err("expired");
+    };
+    if now.saturating_sub(entry.created_at) > PENDING_PROMPT_TTL_SECS {
+        guard.remove(id);
+        return Err("expired");
+    }
+    if clicker != entry.owner_id && !is_admin {
+        return Err("forbidden");
+    }
+    guard.remove(id).ok_or("expired")
 }
 
 fn remove_pending_prompt(id: &str) {
@@ -230,6 +270,16 @@ pub async fn maybe_handle_passive_osr_upload(ctx: Arc<Context>, msg: &Message) -
         return false;
     };
 
+    let required_perms = ctx.cache.required_send_permissions(msg.channel_id);
+    if !crate::commands::utility::bot_has_channel_perms(
+        &ctx,
+        msg.channel_id,
+        ctx.bot_user_id(),
+        required_perms,
+    ) {
+        return false;
+    }
+
     if check_analyze_blacklist(&ctx, msg.author.id, msg.guild_id)
         .await
         .is_err()
@@ -322,6 +372,7 @@ pub async fn maybe_handle_passive_osr_upload(ctx: Arc<Context>, msg: &Message) -
         .reply(msg.id);
 
     if let Err(err) = msg.channel_id.create_message(&ctx, &builder).await {
+        remove_pending_prompt(&prompt_id);
         tracing::warn!(?err, "failed sending passive .osr prompt");
         return false;
     }
@@ -368,11 +419,29 @@ pub async fn handle_prompt_button(
     }
 
     if let Some(prompt_id) = cid.strip_prefix("anl_miss:") {
-        let Some(prompt) = get_pending_prompt(prompt_id) else {
-            component
-                .ephemeral_text(&ctx, "This replay prompt has expired. Please re-upload the `.osr` file.")
-                .await?;
-            return Ok(());
+        let member_perms = component.member.as_ref().and_then(|m| m.permissions);
+        let is_admin = check_authority_with_perms(
+            &ctx,
+            clicker,
+            component.message.channel_id,
+            component.guild_id,
+            member_perms,
+        )
+        .is_none();
+        let prompt = match take_pending_prompt(prompt_id, clicker, is_admin) {
+            Ok(p) => p,
+            Err("forbidden") => {
+                component
+                    .ephemeral_text(&ctx, "Only the user who uploaded this replay can trigger this.")
+                    .await?;
+                return Ok(());
+            }
+            Err(_) => {
+                component
+                    .ephemeral_text(&ctx, "This replay prompt has expired. Please re-upload the `.osr` file.")
+                    .await?;
+                return Ok(());
+            }
         };
         if let Err(err_msg) = check_analyze_blacklist(&ctx, clicker, component.guild_id).await {
             component.ephemeral_text(&ctx, err_msg).await?;
@@ -392,7 +461,6 @@ pub async fn handle_prompt_button(
 
         match analyze_osr_bytes(&ctx, prompt.osr_bytes.clone(), prompt.filename.clone()).await {
             Ok(analysis) => {
-                remove_pending_prompt(prompt_id);
                 send_miss_view_interaction(&ctx, &component.token, &analysis, 0, true).await?;
             }
             Err(err_msg) => {
@@ -409,11 +477,29 @@ pub async fn handle_prompt_button(
     }
 
     if let Some(prompt_id) = cid.strip_prefix("anl_render:") {
-        let Some(prompt) = get_pending_prompt(prompt_id) else {
-            component
-                .ephemeral_text(&ctx, "This replay prompt has expired. Please re-upload the `.osr` file.")
-                .await?;
-            return Ok(());
+        let member_perms = component.member.as_ref().and_then(|m| m.permissions);
+        let is_admin = check_authority_with_perms(
+            &ctx,
+            clicker,
+            component.message.channel_id,
+            component.guild_id,
+            member_perms,
+        )
+        .is_none();
+        let prompt = match take_pending_prompt(prompt_id, clicker, is_admin) {
+            Ok(p) => p,
+            Err("forbidden") => {
+                component
+                    .ephemeral_text(&ctx, "Only the user who uploaded this replay can trigger this.")
+                    .await?;
+                return Ok(());
+            }
+            Err(_) => {
+                component
+                    .ephemeral_text(&ctx, "This replay prompt has expired. Please re-upload the `.osr` file.")
+                    .await?;
+                return Ok(());
+            }
         };
 
         if let Err(err_msg) = check_render_access(&ctx, clicker, prompt.guild_id).await {
@@ -450,7 +536,6 @@ pub async fn handle_prompt_button(
             return Ok(());
         }
 
-        remove_pending_prompt(prompt_id);
         let is_lazer = is_lazer_replay(replay.version);
         let data = ReplayData::from_options(
             prompt.channel_id,
@@ -485,9 +570,17 @@ pub async fn handle_miss_nav_button(
     ctx: Arc<Context>,
     component: InteractionComponent,
 ) -> Result<()> {
+    let clicker = component.user_id()?;
+    if let Err(err_msg) = check_analyze_blacklist(&ctx, clicker, component.guild_id).await {
+        component.ephemeral_text(&ctx, err_msg).await?;
+        return Ok(());
+    }
     let cid = component.data.custom_id.as_str();
     let parts: Vec<&str> = cid.split(':').collect();
     if parts.len() < 4 {
+        let _ = component
+            .ephemeral_text(&ctx, "Invalid Miss Analyzer button.")
+            .await;
         return Ok(());
     }
     let kind = parts[0];
@@ -508,7 +601,12 @@ pub async fn handle_miss_nav_button(
     let target_idx = match kind {
         "anl_p" => num.saturating_mul(MISSES_PER_PAGE),
         "anl_m" | "anl_t" => num,
-        _ => return Ok(()),
+        _ => {
+            let _ = component
+                .ephemeral_text(&ctx, "Unknown Miss Analyzer action.")
+                .await;
+            return Ok(());
+        }
     };
     let clamped_idx = target_idx.min(analysis.payload.misses.len().saturating_sub(1));
 
@@ -537,12 +635,19 @@ async fn check_analyze_blacklist(
             }
             Err(msg)
         }
-        _ => Ok(()),
+        Ok(None) => Ok(()),
+        Err(err) => {
+            tracing::warn!(?err, "failed to check blacklist in miss analyzer");
+            Err("Failed to check user/server status, try again later.".to_owned())
+        }
     }
 }
 
 fn is_osr_filename(name: &str) -> bool {
-    matches!(name.rsplit('.').next(), Some(ext) if ext.eq_ignore_ascii_case("osr"))
+    matches!(
+        name.rsplit_once('.').map(|(_, ext)| ext),
+        Some(ext) if ext.eq_ignore_ascii_case("osr")
+    )
 }
 
 async fn download_osr_attachment(

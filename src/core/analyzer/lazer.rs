@@ -151,10 +151,12 @@ impl LazerRulesetConfig {
         }
 
         if let Some(stats) = info.statistics {
-            let sum = stats.great.unwrap_or(0)
-                + stats.ok.unwrap_or(0)
-                + stats.meh.unwrap_or(0)
-                + stats.miss.unwrap_or(0);
+            let sum = stats
+                .great
+                .unwrap_or(0)
+                .saturating_add(stats.ok.unwrap_or(0))
+                .saturating_add(stats.meh.unwrap_or(0))
+                .saturating_add(stats.miss.unwrap_or(0));
             if sum > 0 {
                 cfg.judged_objects = Some(sum);
             }
@@ -390,7 +392,7 @@ fn parse_lazer_score_info(data: &[u8]) -> Option<LazerScoreInfo> {
     }
     let compressed = &data[pos..pos + extra_len];
 
-    let stream = Stream::new_lzma_decoder(64 * 1024 * 1024).ok()?;
+    let stream = Stream::new_lzma_decoder(16 * 1024 * 1024).ok()?;
     let mut decoder = XzDecoder::new_stream(compressed, stream);
     let mut out = Vec::new();
     let mut limited = (&mut decoder).take((MAX_LAZER_JSON_BYTES + 1) as u64);
@@ -440,8 +442,16 @@ pub fn decode_osr_frames(data: &[u8]) -> Option<Vec<ReplayFrame>> {
         return Some(Vec::new());
     }
     let compressed = &data[pos..pos + comp_len];
+    decode_lzma_frames(compressed)
+}
 
-    let stream = Stream::new_lzma_decoder(64 * 1024 * 1024).ok()?;
+/// Bounded LZMA1 replay frame decoder (16 MiB dict cap, 64 MiB text cap, 500k frame cap).
+pub fn decode_lzma_frames(compressed: &[u8]) -> Option<Vec<ReplayFrame>> {
+    if compressed.is_empty() {
+        return Some(Vec::new());
+    }
+    const MAX_DECODED_FRAMES: usize = 500_000;
+    let stream = Stream::new_lzma_decoder(16 * 1024 * 1024).ok()?;
     let mut decoder = XzDecoder::new_stream(compressed, stream);
     let mut raw = Vec::new();
     let mut limited = (&mut decoder).take((MAX_REPLAY_FRAME_TEXT_BYTES + 1) as u64);
@@ -451,7 +461,7 @@ pub fn decode_osr_frames(data: &[u8]) -> Option<Vec<ReplayFrame>> {
     }
 
     let text = std::str::from_utf8(&raw).ok()?;
-    let mut frames = Vec::with_capacity(text.len() / 20);
+    let mut frames = Vec::with_capacity((text.len() / 20).min(MAX_DECODED_FRAMES));
     let mut cur_time: f64 = 0.0;
 
     for seg in text.split(',') {
@@ -503,6 +513,9 @@ pub fn decode_osr_frames(data: &[u8]) -> Option<Vec<ReplayFrame>> {
             continue;
         }
 
+        if frames.len() >= MAX_DECODED_FRAMES {
+            return None;
+        }
         frames.push(ReplayFrame {
             time: cur_time,
             x,

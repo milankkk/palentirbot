@@ -14,7 +14,6 @@ use twilight_model::id::{
 
 static CONFIG: OnceLock<BotConfig> = OnceLock::new();
 
-#[derive(Debug)]
 pub struct BotConfig {
     pub database_url: String,
     pub tokens: Tokens,
@@ -23,6 +22,20 @@ pub struct BotConfig {
     pub owners: Vec<Id<UserMarker>>,
     pub dev_guild: Id<GuildMarker>,
     pub upload_url: String,
+}
+
+impl fmt::Debug for BotConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BotConfig")
+            .field("database_url", &"[REDACTED]")
+            .field("tokens", &self.tokens)
+            .field("paths", &self.paths)
+            .field("emojis", &self.emojis)
+            .field("owners", &self.owners)
+            .field("dev_guild", &self.dev_guild)
+            .field("upload_url", &self.upload_url)
+            .finish()
+    }
 }
 
 #[derive(Debug)]

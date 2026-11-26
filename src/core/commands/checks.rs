@@ -28,9 +28,9 @@ pub fn check_authority_with_perms(
     let permissions = interaction_perms
         .unwrap_or_else(|| ctx.cache.get_channel_permissions(author, channel, guild));
 
-    if permissions.intersects(Permissions::ADMINISTRATOR | Permissions::MANAGE_CHANNELS) {
+    if permissions.intersects(Permissions::ADMINISTRATOR | Permissions::MANAGE_GUILD) {
         None
     } else {
-        Some("You need admin permission or manage channels permission to use this command.")
+        Some("You need Administrator or Manage Server permission to use this command.")
     }
 }

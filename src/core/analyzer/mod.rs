@@ -565,7 +565,7 @@ mod tests {
     use super::*;
     use crate::core::analyzer::beatmap::HitObjectKind;
     use osu_db::replay::Action;
-    use osu_db::{ModSet, Mode};
+    use osu_db::ModSet;
 
     const SAMPLE_OSU: &str = "\
 osu file format v14
@@ -602,8 +602,22 @@ SliderTickRate:1
 156,192,2000,2,0,L|256:192,1,100
 ";
 
+    fn compress_test_actions(actions: &[Action]) -> Vec<u8> {
+        use std::fmt::Write as _;
+        use xz2::stream::{LzmaOptions, Stream};
+        use xz2::write::XzEncoder;
+        let mut text = String::new();
+        for a in actions {
+            let _ = write!(text, "{}|{}|{}|{},", a.delta, a.x, a.y, a.z);
+        }
+        let opts = LzmaOptions::new_preset(1).unwrap();
+        let stream = Stream::new_lzma_encoder(&opts).unwrap();
+        let mut enc = XzEncoder::new_stream(Vec::new(), stream);
+        std::io::Write::write_all(&mut enc, text.as_bytes()).unwrap();
+        enc.finish().unwrap()
+    }
+
     fn make_test_replay(mods: u32, actions: Vec<Action>) -> Vec<u8> {
-        // Parse a tiny valid header via `Replay::from_bytes`? Easier: construct valid raw .osr header + Replay::to_writer!
         let mut raw_header = Vec::new();
         raw_header.push(0u8); // mode = Standard
         raw_header.extend_from_slice(&20240101u32.to_le_bytes());
@@ -625,22 +639,11 @@ SliderTickRate:1
         raw_header.extend_from_slice(&mods.to_le_bytes()); // mods
         raw_header.push(0x00); // empty life_graph
         raw_header.extend_from_slice(&638_000_000_000_000_000i64.to_le_bytes()); // Windows ticks
-        const EMPTY_LZMA: &[u8] = &[
-            93, 0, 0, 128, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 24, 31, 31, 4, 89, 8, 63,
-            255, 255, 255, 124, 0, 0, 0,
-        ];
-        raw_header.extend_from_slice(&(EMPTY_LZMA.len() as u32).to_le_bytes());
-        raw_header.extend_from_slice(EMPTY_LZMA);
+        let comp = compress_test_actions(&actions);
+        raw_header.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+        raw_header.extend_from_slice(&comp);
         raw_header.extend_from_slice(&0u64.to_le_bytes()); // online_score_id
-
-        let mut r = Replay::from_bytes(&raw_header).expect("parse seed replay");
-        assert_eq!(r.mode, Mode::Standard);
-        r.mods = ModSet::from_bits(mods);
-        r.replay_data = Some(actions);
-        r.raw_replay_data = None;
-        let mut buf = Vec::new();
-        r.to_writer(&mut buf, Some(1)).expect("serialize replay");
-        buf
+        raw_header
     }
 
     #[test]
@@ -796,21 +799,17 @@ SliderTickRate:1
         raw_header.extend_from_slice(&mods.to_le_bytes());
         raw_header.push(0x00);
         raw_header.extend_from_slice(&638_000_000_000_000_000i64.to_le_bytes());
-        const EMPTY_LZMA: &[u8] = &[
-            93, 0, 0, 128, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 24, 31, 31, 4, 89, 8, 63,
-            255, 255, 255, 124, 0, 0, 0,
-        ];
-        raw_header.extend_from_slice(&(EMPTY_LZMA.len() as u32).to_le_bytes());
-        raw_header.extend_from_slice(EMPTY_LZMA);
+        let comp = compress_test_actions(&actions);
+        raw_header.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+        raw_header.extend_from_slice(&comp);
         raw_header.extend_from_slice(&0u64.to_le_bytes());
 
         let mut r = Replay::from_bytes(&raw_header).expect("parse seed");
         r.version = version;
         r.mods = ModSet::from_bits(mods);
-        r.replay_data = Some(actions);
-        r.raw_replay_data = None;
+        r.raw_replay_data = Some(comp);
         let mut buf = Vec::new();
-        r.to_writer(&mut buf, Some(1)).expect("serialize");
+        r.to_writer(&mut buf, None).expect("serialize");
 
         if let Some(json) = lazer_json {
             use xz2::stream::{LzmaOptions, Stream};
@@ -1073,12 +1072,10 @@ SliderTickRate:1
         osr.extend_from_slice(&(comp_json.len() as u32).to_le_bytes());
         osr.extend_from_slice(&comp_json);
 
-        // Verify osu-db alone WOULD have truncated at frame 1, whereas our decoder gets ALL 10 frames!
+        // Verify osu-db does not decompress frames (preventing unbounded LZMA bombs),
+        // while our bounded scientific-notation-safe decoder gets ALL 10 frames!
         let parsed = Replay::from_bytes(&osr).unwrap();
-        assert!(
-            parsed.replay_data.as_ref().unwrap().len() <= 2,
-            "confirm osu-db truncates on scientific notation"
-        );
+        assert!(parsed.replay_data.is_none());
         let full_frames = lazer::decode_osr_frames(&osr).unwrap();
         assert_eq!(full_frames.len(), 10);
         assert!((full_frames.last().unwrap().time - 2500.0).abs() < 1.0);

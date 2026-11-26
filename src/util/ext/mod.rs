@@ -2,7 +2,10 @@ use std::{borrow::Cow, slice};
 
 use eyre::Result;
 use twilight_model::{
-    channel::{message::MessageFlags, Message},
+    channel::{
+        message::{AllowedMentions, MessageFlags},
+        Message,
+    },
     http::interaction::InteractionResponseData,
 };
 
@@ -24,7 +27,16 @@ pub(super) fn build_response_data(
     builder: MessageBuilder<'_>,
     ephemeral: bool,
 ) -> InteractionResponseData {
+    let allowed_mentions = if let Some(uid) = builder.allowed_user {
+        AllowedMentions {
+            users: vec![uid],
+            ..Default::default()
+        }
+    } else {
+        AllowedMentions::default()
+    };
     InteractionResponseData {
+        allowed_mentions: Some(allowed_mentions),
         components: builder.components,
         content: builder.content.map(Cow::into_owned),
         embeds: builder.embed.map(|e| vec![e]),
@@ -56,6 +68,16 @@ pub(super) async fn send_update_response(
     if !builder.attachments.is_empty() {
         req = req.attachments(&builder.attachments);
     }
+
+    let mentions = if let Some(uid) = builder.allowed_user {
+        AllowedMentions {
+            users: vec![uid],
+            ..Default::default()
+        }
+    } else {
+        AllowedMentions::default()
+    };
+    req = req.allowed_mentions(Some(&mentions));
 
     Ok(req.await?.model().await?)
 }

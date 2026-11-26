@@ -577,6 +577,7 @@ async fn run_screenshot_inner(
 
     let mm = secs / 60;
     let ss = secs % 60;
-    let caption = format!("📸 `{map_label}` @ `{mm}:{ss:02}`");
+    let safe_label = map_label.replace('`', "'");
+    let caption = format!("📸 `{safe_label}` @ `{mm}:{ss:02}`");
     Ok((png_bytes, caption))
 }

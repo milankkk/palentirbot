@@ -396,6 +396,7 @@ pub(crate) async fn run_danser_attempt(
         .spawn()
         .map_err(|err| Report::from(err).wrap_err("failed to start danser command"))?;
     let pgid = child.id();
+    let mut pgid_guard = ProcessGroupGuard::new(pgid);
 
     let stdout_reader = tokio::io::BufReader::new(child.stdout.take().expect("missing stdout on child"));
     let stderr_reader = tokio::io::BufReader::new(child.stderr.take().expect("missing stderr on child"));
@@ -461,12 +462,14 @@ pub(crate) async fn run_danser_attempt(
     match stop {
         SelectStop::Cancelled => {
             terminate_danser_group(&mut child, pgid).await;
+            pgid_guard.disarm();
             let _ = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
             Ok(DanserAttemptOutcome::Cancelled)
         }
         SelectStop::Fatal => {
             let _ = tokio::time::timeout(Duration::from_millis(250), child.wait()).await;
             terminate_danser_group(&mut child, pgid).await;
+            pgid_guard.disarm();
             let (out_tail, err_tail) = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
             Ok(DanserAttemptOutcome::FatalLine {
                 line: watchdog.take_fatal().unwrap_or_default(),
@@ -475,11 +478,14 @@ pub(crate) async fn run_danser_attempt(
             })
         }
         SelectStop::Exit(Ok(status)) => {
+            // Drain stdio BEFORE checking watchdog.take_fatal() so fatal log lines written
+            // right before exit are never missed.
+            let (out_tail, err_tail) = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
             let fatal = watchdog.take_fatal();
             if fatal.is_some() || !status.success() {
                 terminate_danser_group(&mut child, pgid).await;
             }
-            let (out_tail, err_tail) = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
+            pgid_guard.disarm();
             let out_tail = out_tail.unwrap_or_default();
             let err_tail = err_tail.unwrap_or_default();
             if let Some(line) = fatal {
@@ -502,11 +508,13 @@ pub(crate) async fn run_danser_attempt(
         }
         SelectStop::Exit(Err(err)) => {
             terminate_danser_group(&mut child, pgid).await;
+            pgid_guard.disarm();
             let _ = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
             Err(Report::from(err).wrap_err("failed to run danser command"))
         }
         SelectStop::TotalTimeout => {
             terminate_danser_group(&mut child, pgid).await;
+            pgid_guard.disarm();
             let (out_tail, err_tail) = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
             Ok(DanserAttemptOutcome::TotalTimeout {
                 out_tail: out_tail.unwrap_or_default(),
@@ -518,6 +526,7 @@ pub(crate) async fn run_danser_attempt(
             saw_progress,
         } => {
             terminate_danser_group(&mut child, pgid).await;
+            pgid_guard.disarm();
             let (out_tail, err_tail) = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
             Ok(DanserAttemptOutcome::Stalled {
                 idle_secs,
@@ -599,6 +608,38 @@ async fn read_danser_progress<R: tokio::io::AsyncRead + Unpin>(
 
     push_danser_line(&mut tail, &watchdog, &text_buffer);
     tail.into_iter().collect()
+}
+
+/// Kills the entire danser process group (`-pgid`, including spawned ffmpeg children)
+/// if `run_danser_attempt` is cancelled/dropped abruptly (e.g. during SIGTERM shutdown).
+struct ProcessGroupGuard {
+    pgid: Option<u32>,
+    active: bool,
+}
+
+impl ProcessGroupGuard {
+    fn new(pgid: Option<u32>) -> Self {
+        Self { pgid, active: true }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        #[cfg(unix)]
+        if let Some(pid) = self.pgid.filter(|&p| p > 1) {
+            let pgid_arg = format!("-{pid}");
+            let _ = std::process::Command::new("kill")
+                .args(["-s", "KILL", "--", &pgid_arg])
+                .status();
+        }
+    }
 }
 
 pub(crate) async fn terminate_danser_group(child: &mut Child, pgid: Option<u32>) {

@@ -493,22 +493,31 @@ SliderTickRate:1
         raw_header.extend_from_slice(&mods.to_le_bytes());
         raw_header.push(0x00); // overwritten below
         raw_header.extend_from_slice(&638_000_000_000_000_000i64.to_le_bytes());
-        const EMPTY_LZMA: &[u8] = &[
-            93, 0, 0, 128, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 24, 31, 31, 4, 89, 8, 63,
-            255, 255, 255, 124, 0, 0, 0,
-        ];
-        raw_header.extend_from_slice(&(EMPTY_LZMA.len() as u32).to_le_bytes());
-        raw_header.extend_from_slice(EMPTY_LZMA);
+        let comp = {
+            use std::fmt::Write as _;
+            use xz2::stream::{LzmaOptions, Stream};
+            use xz2::write::XzEncoder;
+            let mut text = String::new();
+            for a in &actions {
+                let _ = write!(text, "{}|{}|{}|{},", a.delta, a.x, a.y, a.z);
+            }
+            let opts = LzmaOptions::new_preset(1).unwrap();
+            let stream = Stream::new_lzma_encoder(&opts).unwrap();
+            let mut enc = XzEncoder::new_stream(Vec::new(), stream);
+            std::io::Write::write_all(&mut enc, text.as_bytes()).unwrap();
+            enc.finish().unwrap()
+        };
+        raw_header.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+        raw_header.extend_from_slice(&comp);
         raw_header.extend_from_slice(&0u64.to_le_bytes());
 
         let mut r = Replay::from_bytes(&raw_header).expect("parse seed");
         assert_eq!(r.mode, Mode::Standard);
         r.mods = ModSet::from_bits(mods);
         r.life_graph = life_graph.map(str::to_owned);
-        r.replay_data = Some(actions);
-        r.raw_replay_data = None;
+        r.raw_replay_data = Some(comp);
         let mut buf = Vec::new();
-        r.to_writer(&mut buf, Some(1)).expect("serialize");
+        r.to_writer(&mut buf, None).expect("serialize");
         buf
     }
 

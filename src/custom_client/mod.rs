@@ -24,11 +24,13 @@ enum Site {
     DownloadCatboy,
     ShishaMezo,
     OsuOsuFile,
+    SkinDownload,
 }
 
 pub struct CustomClient {
     client: Client,
-    ratelimiters: [LeakyBucket; 6],
+    upload_client: Client,
+    ratelimiters: [LeakyBucket; 7],
     upload: UploadData,
 }
 
@@ -55,9 +57,17 @@ impl CustomClient {
         let client = Client::builder()
             .user_agent(MY_USER_AGENT)
             .connect_timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::limited(10))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("failed to create reqwest CustomClient");
+
+        let upload_client = Client::builder()
+            .user_agent(MY_USER_AGENT)
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("failed to create reqwest upload client");
 
         let ratelimiter = |per_second| {
             LeakyBucket::builder()
@@ -75,10 +85,12 @@ impl CustomClient {
             ratelimiter(1), // DownloadCatboy
             ratelimiter(1), // ShishaMezo
             ratelimiter(2), // OsuOsuFile
+            ratelimiter(1), // SkinDownload
         ];
 
         Self {
             client,
+            upload_client,
             ratelimiters,
             upload: UploadData::from(BotConfig::get()),
         }
@@ -135,35 +147,63 @@ impl CustomClient {
         site: Site,
         max_bytes: usize,
     ) -> Result<Bytes> {
-        let url = url.as_ref();
-        let redacted_url = url.split('?').next().unwrap_or(url);
+        const MAX_REDIRECTS: usize = 6;
         self.ratelimit(site).await;
-        tracing::debug!("Sending GET request to: {redacted_url}");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+        let mut current_url = url.as_ref().to_owned();
 
-        let response = self
-            .client
-            .get(url)
-            .timeout(Duration::from_secs(90))
-            .send()
-            .await
-            .with_context(|| format!("failed to receive GET response from {redacted_url}"))?;
+        for _ in 0..=MAX_REDIRECTS {
+            let redacted_url = redact_url_for_log(&current_url);
+            tracing::debug!("Sending GET request to: {redacted_url}");
+            let target = crate::core::ai::search::validate_and_resolve_url(&current_url).await?;
+            let remaining = deadline
+                .checked_duration_since(tokio::time::Instant::now())
+                .ok_or_else(|| eyre::eyre!("timed out requesting {redacted_url}"))?;
 
-        let status = response.status();
-        tracing::debug!("Response status: {status} for url: {redacted_url}");
+            let response = self
+                .client
+                .get(target.url.clone())
+                .timeout(remaining)
+                .send()
+                .await
+                .with_context(|| format!("failed to receive GET response from {redacted_url}"))?;
 
-        if !status.is_success() {
-            bail!("failed with status code {status} when requesting {redacted_url}");
+            let status = response.status();
+            tracing::debug!("Response status: {status} for url: {redacted_url}");
+
+            if status.is_redirection() {
+                let location = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| eyre::eyre!("redirect response missing Location header"))?;
+                current_url = target
+                    .url
+                    .join(location)
+                    .context("invalid redirect Location URL")?
+                    .to_string();
+                continue;
+            }
+
+            if !status.is_success() {
+                bail!("failed with status code {status} when requesting {redacted_url}");
+            }
+
+            let bytes =
+                tokio::time::timeout_at(deadline, Self::read_response_bytes_limited(response, &redacted_url, max_bytes))
+                    .await
+                    .map_err(|_| eyre::eyre!("timed out reading response from {redacted_url}"))??;
+
+            tracing::debug!(
+                "Got {} bytes from {redacted_url}, starts_with PK: {}",
+                bytes.len(),
+                bytes.starts_with(b"PK")
+            );
+
+            return Ok(bytes);
         }
 
-        let bytes = Self::read_response_bytes_limited(response, redacted_url, max_bytes).await?;
-
-        tracing::debug!(
-            "Got {} bytes from {redacted_url}, starts_with PK: {}",
-            bytes.len(),
-            bytes.starts_with(b"PK")
-        );
-
-        Ok(bytes)
+        bail!("too many redirects while requesting {}", redact_url_for_log(url.as_ref()))
     }
 
     pub async fn get_discord_attachment_limited(
@@ -177,16 +217,21 @@ impl CustomClient {
 
     pub async fn get_skin_from_url(&self, url: &str) -> Result<Bytes> {
         const MAX_REDIRECTS: usize = 5;
-        self.ratelimit(Site::DownloadCatboy).await;
+        self.ratelimit(Site::SkinDownload).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
 
         let mut current_url = url.to_owned();
         for _ in 0..=MAX_REDIRECTS {
+            let redacted = redact_url_for_log(&current_url);
             let target = crate::core::ai::search::validate_and_resolve_url(&current_url).await?;
+            let remaining = deadline
+                .checked_duration_since(tokio::time::Instant::now())
+                .ok_or_else(|| eyre::eyre!("timed out downloading skin from {redacted}"))?;
             let mut client_builder = Client::builder()
                 .user_agent(MY_USER_AGENT)
                 .no_proxy()
                 .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(120))
+                .timeout(remaining)
                 .redirect(reqwest::redirect::Policy::none());
             if !target.pinned_addrs.is_empty() && target.host.parse::<std::net::IpAddr>().is_err() {
                 client_builder = client_builder.resolve_to_addrs(&target.host, &target.pinned_addrs);
@@ -199,7 +244,7 @@ impl CustomClient {
                 .get(target.url.clone())
                 .send()
                 .await
-                .with_context(|| format!("failed to receive GET response from {current_url}"))?;
+                .with_context(|| format!("failed to receive GET response from {redacted}"))?;
 
             if response.status().is_redirection() {
                 let location = response
@@ -217,13 +262,17 @@ impl CustomClient {
 
             if !response.status().is_success() {
                 bail!(
-                    "failed with status code {} when requesting {current_url}",
+                    "failed with status code {} when requesting {redacted}",
                     response.status()
                 );
             }
 
-            return Self::read_response_bytes_limited(response, &current_url, MAX_SKIN_BYTES)
-                .await;
+            return tokio::time::timeout_at(
+                deadline,
+                Self::read_response_bytes_limited(response, &redacted, MAX_SKIN_BYTES),
+            )
+            .await
+            .map_err(|_| eyre::eyre!("timed out downloading skin from {redacted}"))?;
         }
 
         bail!("too many redirects while downloading skin")
@@ -332,7 +381,7 @@ impl CustomClient {
         self.ratelimit(Site::ShishaMezo).await;
 
         let response = self
-            .client
+            .upload_client
             .post(self.upload.url)
             .header("X-Upload-Secret", self.upload.secret)
             .timeout(Duration::from_secs(600))
@@ -358,9 +407,25 @@ impl CustomClient {
 
     /// Verify with a quick HEAD request whether a cached replay URL is still reachable.
     pub async fn check_url_exists(&self, url: &str) -> bool {
+        let Ok(parsed) = reqwest::Url::parse(url) else {
+            return false;
+        };
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return false;
+        }
+        let same_as_upload = reqwest::Url::parse(self.upload.url)
+            .ok()
+            .is_some_and(|u| u.host_str() == parsed.host_str());
+        if !same_as_upload
+            && crate::core::ai::search::validate_and_resolve_url(url)
+                .await
+                .is_err()
+        {
+            return false;
+        }
         let Ok(resp) = self
             .client
-            .head(url)
+            .head(parsed)
             .timeout(Duration::from_secs(3))
             .send()
             .await
@@ -368,6 +433,19 @@ impl CustomClient {
             return false;
         };
         resp.status().is_success()
+    }
+}
+
+fn redact_url_for_log(raw: &str) -> String {
+    match reqwest::Url::parse(raw) {
+        Ok(mut parsed) => {
+            let _ = parsed.set_username("");
+            let _ = parsed.set_password(None);
+            parsed.set_query(None);
+            parsed.set_fragment(None);
+            parsed.to_string()
+        }
+        Err(_) => raw.split(['?', '#']).next().unwrap_or(raw).to_owned(),
     }
 }
 

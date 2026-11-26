@@ -100,13 +100,18 @@ async fn async_main() -> Result<()> {
     if unexpected_exit {
         // Allow any in-flight GPU render to finish (up to 3 minutes) before exiting for restart.
         let _ = tokio::time::timeout(std::time::Duration::from_secs(180), ctx.gpu_lock().lock()).await;
+    } else if ctx.replay_queue.cancel_front_on_shutdown().await {
+        info!("Cancelling active render for clean shutdown...");
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), ctx.gpu_lock().lock()).await;
     }
 
-    info!("Shutting down shards");
-    for sender in &ctx.shard_senders {
-        let _ = sender.close(CloseFrame::NORMAL);
+    if !unexpected_exit {
+        info!("Shutting down shards");
+        for sender in &ctx.shard_senders {
+            let _ = sender.close(CloseFrame::NORMAL);
+        }
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), all_shards).await;
     }
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), all_shards).await;
 
     if unexpected_exit {
         eyre::bail!("Discord shard event loop terminated unexpectedly");

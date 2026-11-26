@@ -1588,7 +1588,6 @@ checksum = "81551da2a88af2d4e6e6776def19894f5b17620b3e5ef78bcc9ea57f278b6f03"
 dependencies = [
  "chrono",
  "nom",
- "xz2",
 ]
 
 [[package]]

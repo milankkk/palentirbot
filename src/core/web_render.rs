@@ -73,7 +73,14 @@ impl IpRateLimiter {
                 !q.is_empty()
             });
             if map.len() >= MAX_RATE_TRACKED_KEYS {
-                return false;
+                // Evict the oldest bucket instead of globally locking out all new IPs.
+                if let Some(oldest_key) = map
+                    .iter()
+                    .min_by_key(|(_, q)| q.back().copied().unwrap_or(now))
+                    .map(|(k, _)| k.clone())
+                {
+                    map.remove(&oldest_key);
+                }
             }
         }
 
@@ -133,6 +140,7 @@ pub fn spawn(ctx: Arc<Context>) {
         info!(%bind, "Web render HTTP API listening");
 
         let conn_sem = Arc::new(Semaphore::new(MAX_CONCURRENT_HTTP_CONNS));
+        let busy_sem = Arc::new(Semaphore::new(16));
         let limiter = Arc::new(IpRateLimiter::new());
 
         loop {
@@ -141,13 +149,16 @@ pub fn spawn(ctx: Arc<Context>) {
                     let permit = match conn_sem.clone().try_acquire_owned() {
                         Ok(p) => p,
                         Err(_) => {
-                            let busy = HttpResponse::json(
-                                429,
-                                &serde_json::json!({ "ok": false, "error": "Server is busy. Please try again in a moment." }),
-                            );
-                            tokio::spawn(async move {
-                                let _ = write_http_response(&mut stream, &busy).await;
-                            });
+                            if let Ok(busy_permit) = busy_sem.clone().try_acquire_owned() {
+                                let busy = HttpResponse::json(
+                                    429,
+                                    &serde_json::json!({ "ok": false, "error": "Server is busy. Please try again in a moment." }),
+                                );
+                                tokio::spawn(async move {
+                                    let _busy_permit = busy_permit;
+                                    let _ = write_http_response(&mut stream, &busy).await;
+                                });
+                            }
                             continue;
                         }
                     };
@@ -247,8 +258,9 @@ async fn read_http_request(
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
 
+    let header_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     let header_end = loop {
-        let n = tokio::time::timeout(Duration::from_secs(15), stream.read(&mut tmp))
+        let n = tokio::time::timeout_at(header_deadline, stream.read(&mut tmp))
             .await
             .map_err(|_| (408, "Request timeout"))?
             .map_err(|_| (400, "Failed reading request"))?;
@@ -270,13 +282,17 @@ async fn read_http_request(
     let mut parts = request_line.split_whitespace();
     let method = parts.next().ok_or((400, "Missing method"))?.to_owned();
     let raw_target = parts.next().ok_or((400, "Missing target"))?;
+    let http_version = parts.next().ok_or((400, "Missing HTTP version"))?;
+    if !matches!(http_version, "HTTP/1.1" | "HTTP/1.0") || parts.next().is_some() {
+        return Err((400, "Malformed request line"));
+    }
     let (path, query) = match raw_target.split_once('?') {
         Some((p, q)) => (p.to_owned(), q.to_owned()),
         None => (raw_target.to_owned(), String::new()),
     };
 
     let peer_trusted = is_trusted_proxy_peer(peer_ip);
-    let mut content_length: usize = 0;
+    let mut content_length: Option<usize> = None;
     let mut client_ip = peer_ip.to_string();
     let mut via_proxy = false;
     let mut cookies: Vec<String> = Vec::new();
@@ -289,29 +305,47 @@ async fn read_http_request(
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim();
             let val = v.trim();
-            if key.eq_ignore_ascii_case("content-length") {
-                content_length = val
+            if key.eq_ignore_ascii_case("transfer-encoding") {
+                return Err((501, "Transfer-Encoding is not supported"));
+            } else if key.eq_ignore_ascii_case("content-length") {
+                let parsed = val
                     .parse::<usize>()
                     .map_err(|_| (400, "Invalid Content-Length"))?;
+                if let Some(prev) = content_length {
+                    if prev != parsed {
+                        return Err((400, "Conflicting Content-Length headers"));
+                    }
+                }
+                content_length = Some(parsed);
             } else if key.eq_ignore_ascii_case("x-real-ip") && peer_trusted && !val.is_empty() {
                 client_ip = val.chars().take(64).collect();
                 via_proxy = true;
             } else if key.eq_ignore_ascii_case("cookie") && !val.is_empty() {
                 cookies.push(val.to_owned());
             } else if key.eq_ignore_ascii_case("origin") && !val.is_empty() {
+                if origin.is_some() {
+                    return Err((400, "Duplicate Origin header"));
+                }
                 origin = Some(val.chars().take(256).collect());
             } else if key.eq_ignore_ascii_case("host") && !val.is_empty() {
+                if host.is_some() {
+                    return Err((400, "Duplicate Host header"));
+                }
                 host = Some(val.chars().take(256).collect());
             } else if key.eq_ignore_ascii_case("x-forwarded-proto") && peer_trusted && !val.is_empty() {
                 forwarded_proto = Some(val.chars().take(16).collect());
                 via_proxy = true;
             } else if key.eq_ignore_ascii_case("sec-fetch-site") && !val.is_empty() {
+                if sec_fetch_site.is_some() {
+                    return Err((400, "Duplicate Sec-Fetch-Site header"));
+                }
                 sec_fetch_site = Some(val.chars().take(32).collect());
             } else if key.eq_ignore_ascii_case("range") && !val.is_empty() {
                 range = Some(val.chars().take(64).collect());
             }
         }
     }
+    let content_length = content_length.unwrap_or(0);
 
     let trimmed_path = path.trim_end_matches('/');
     let max_body = if method == "POST"
@@ -334,10 +368,11 @@ async fn read_http_request(
         let take = (buf.len() - body_start).min(content_length);
         body.extend_from_slice(&buf[body_start..body_start + take]);
     }
+    let body_deadline = tokio::time::Instant::now() + Duration::from_secs(45);
     while body.len() < content_length {
         let remaining = content_length - body.len();
         let to_read = remaining.min(tmp.len());
-        let n = tokio::time::timeout(Duration::from_secs(30), stream.read(&mut tmp[..to_read]))
+        let n = tokio::time::timeout_at(body_deadline, stream.read(&mut tmp[..to_read]))
             .await
             .map_err(|_| (408, "Body read timeout"))?
             .map_err(|_| (400, "Failed reading request body"))?;
@@ -385,8 +420,11 @@ async fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> Res
         405 => "Method Not Allowed",
         408 => "Request Timeout",
         413 => "Payload Too Large",
+        416 => "Range Not Satisfiable",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
+        501 => "Not Implemented",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
     let cache_headers = if let Some(cc) = resp.cache_control {
@@ -401,12 +439,16 @@ async fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> Res
     let mut header = format!(
         "HTTP/1.1 {} {reason}\r\n\
          Content-Type: {}\r\n\
+         X-Content-Type-Options: nosniff\r\n\
          {cache_headers}\
          Content-Length: {}\r\n",
         resp.status,
         resp.content_type,
         resp.body.len()
     );
+    if resp.content_type.starts_with("text/html") {
+        header.push_str("X-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\n");
+    }
     if resp.accept_ranges {
         header.push_str("Accept-Ranges: bytes\r\n");
     }
@@ -429,11 +471,17 @@ async fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> Res
         header.push_str("\r\n");
     }
     header.push_str("Connection: close\r\n\r\n");
-    stream.write_all(header.as_bytes()).await?;
-    if !resp.body.is_empty() {
-        stream.write_all(&resp.body).await?;
-    }
-    stream.shutdown().await?;
+    let write_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    tokio::time::timeout_at(write_deadline, async {
+        stream.write_all(header.as_bytes()).await?;
+        if !resp.body.is_empty() {
+            stream.write_all(&resp.body).await?;
+        }
+        stream.shutdown().await?;
+        Ok::<(), std::io::Error>(())
+    })
+    .await
+    .map_err(|_| eyre::eyre!("HTTP response write timed out"))??;
     Ok(())
 }
 
@@ -473,7 +521,19 @@ async fn route_request(
             if !limiter.check_and_record(&req.client_ip, "auth_oauth", 15) {
                 return HttpResponse::redirect("/config?auth_error=rate_limited".to_owned(), Vec::new());
             }
-            crate::core::web_auth::handle_discord_link_start(&ctx, &req).await
+            crate::core::web_auth::handle_discord_link_page(&ctx, &req).await
+        }
+        ("POST", "/api/auth/osu/discord-link") => {
+            if !crate::core::web_auth::passes_same_origin_check(&req) {
+                return HttpResponse::json(
+                    403,
+                    &serde_json::json!({ "ok": false, "error": "Cross-origin request rejected." }),
+                );
+            }
+            if !limiter.check_and_record(&req.client_ip, "auth_oauth", 15) {
+                return HttpResponse::redirect("/config?auth_error=rate_limited".to_owned(), Vec::new());
+            }
+            crate::core::web_auth::handle_discord_link_confirm(&ctx, &req).await
         }
         ("GET", "/api/auth/osu/callback") => {
             if !limiter.check_and_record(&req.client_ip, "auth_oauth", 15) {
@@ -481,7 +541,15 @@ async fn route_request(
             }
             crate::core::web_auth::handle_osu_callback(Arc::clone(&ctx), &req).await
         }
-        ("GET", "/api/auth/me") => crate::core::web_auth::handle_auth_me(&ctx, &req).await,
+        ("GET", "/api/auth/me") => {
+            if !limiter.check_and_record(&req.client_ip, "auth_me", 60) {
+                return HttpResponse::json(
+                    429,
+                    &serde_json::json!({ "ok": false, "error": "Too many requests." }),
+                );
+            }
+            crate::core::web_auth::handle_auth_me(&ctx, &req).await
+        }
         ("POST", "/api/auth/theme") => {
             if !limiter.check_and_record(&req.client_ip, "auth_theme", 30) {
                 return HttpResponse::json(
@@ -491,7 +559,15 @@ async fn route_request(
             }
             crate::core::web_auth::handle_set_theme(&ctx, &req).await
         }
-        ("POST", "/api/auth/logout") => crate::core::web_auth::handle_logout(&ctx, &req).await,
+        ("POST", "/api/auth/logout") => {
+            if !limiter.check_and_record(&req.client_ip, "auth_logout", 20) {
+                return HttpResponse::json(
+                    429,
+                    &serde_json::json!({ "ok": false, "error": "Too many logout requests." }),
+                );
+            }
+            crate::core::web_auth::handle_logout(&ctx, &req).await
+        }
         ("GET", "/api/web-render/health") => {
             let idle_secs = crate::core::events::seconds_since_gateway_event();
             let healthy = idle_secs < 360;
@@ -504,6 +580,12 @@ async fn route_request(
             )
         }
         ("GET", "/api/web-render/config") => {
+            if !limiter.check_and_record(&req.client_ip, "render_config", 60) {
+                return HttpResponse::json(
+                    429,
+                    &serde_json::json!({ "ok": false, "error": "Too many requests." }),
+                );
+            }
             let (s, v) = handle_get_config(&ctx, &req).await;
             HttpResponse::json(s, &v)
         }
@@ -565,11 +647,14 @@ async fn route_request(
                     &serde_json::json!({ "ok": false, "error": "Too many cancel requests. Please wait a moment." }),
                 );
             }
-            let inner = &p["/api/web-render/jobs/".len()..p.len() - "/cancel".len()];
-            let (s, v) = if inner.contains('/') {
-                (404, serde_json::json!({ "ok": false, "error": "Not found" }))
-            } else {
-                handle_cancel_job(&ctx, inner).await
+            let (s, v) = match p
+                .strip_prefix("/api/web-render/jobs/")
+                .and_then(|rest| rest.strip_suffix("/cancel"))
+            {
+                Some(inner) if !inner.is_empty() && !inner.contains('/') => {
+                    handle_cancel_job(&ctx, inner).await
+                }
+                _ => (404, serde_json::json!({ "ok": false, "error": "Not found" })),
             };
             HttpResponse::json(s, &v)
         }
@@ -599,6 +684,12 @@ async fn route_request(
             }
         }
         ("GET", p) if p.starts_with("/api/analyzer/audio/") => {
+            if !limiter.check_and_record(&req.client_ip, "analyzer_audio", 60) {
+                return HttpResponse::json(
+                    429,
+                    &serde_json::json!({ "ok": false, "error": "Too many audio requests." }),
+                );
+            }
             let id = &p["/api/analyzer/audio/".len()..];
             if id.contains('/') {
                 HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Not found" }))
@@ -607,6 +698,12 @@ async fn route_request(
             }
         }
         ("GET", p) if p.starts_with("/api/analyzer/miss-png/") => {
+            if !limiter.check_and_record(&req.client_ip, "analyzer_miss_png", 60) {
+                return HttpResponse::json(
+                    429,
+                    &serde_json::json!({ "ok": false, "error": "Too many miss image requests." }),
+                );
+            }
             let rest = &p["/api/analyzer/miss-png/".len()..];
             if let Some((id, idx_str)) = rest.split_once('/') {
                 if !idx_str.contains('/') {
@@ -619,9 +716,21 @@ async fn route_request(
             }
         }
         ("GET", "/api/analyzer/skins") => {
+            if !limiter.check_and_record(&req.client_ip, "analyzer_skins", 30) {
+                return HttpResponse::json(
+                    429,
+                    &serde_json::json!({ "ok": false, "error": "Too many requests." }),
+                );
+            }
             crate::core::web_analyzer::handle_list_skins(&ctx).await
         }
         ("GET", "/api/analyzer/skin-manifest") => {
+            if !limiter.check_and_record(&req.client_ip, "analyzer_skin_manifest", 60) {
+                return HttpResponse::json(
+                    429,
+                    &serde_json::json!({ "ok": false, "error": "Too many requests." }),
+                );
+            }
             crate::core::web_analyzer::handle_get_skin_manifest(&ctx, &req.query).await
         }
         ("GET", "/api/analyzer/skin-asset") => {
@@ -1290,7 +1399,8 @@ async fn handle_submit(ctx: &Context, http_req: &HttpRequest) -> (u16, serde_jso
         .await
     {
         Ok((position, queue_length)) => {
-            info!(token = %token, position, queue_length, "Enqueued web replay render");
+            let token_prefix = &token[..token.len().min(8)];
+            info!(token_prefix = %token_prefix, position, queue_length, "Enqueued web replay render");
             (
                 200,
                 serde_json::json!({

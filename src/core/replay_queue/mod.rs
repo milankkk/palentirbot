@@ -131,6 +131,8 @@ impl ReplayQueue {
         &self,
         job_id: u64,
         requester: Id<UserMarker>,
+        requester_channel: Id<ChannelMarker>,
+        is_owner: bool,
         is_admin: bool,
     ) -> CancelResult {
         let mut guard = self.queue.lock().await;
@@ -138,7 +140,8 @@ impl ReplayQueue {
             return CancelResult::NotFound;
         };
 
-        if !is_admin && guard[idx].user != requester {
+        let same_channel_admin = is_admin && guard[idx].input_channel == requester_channel;
+        if !is_owner && !same_channel_admin && guard[idx].user != requester {
             return CancelResult::Forbidden;
         }
 
@@ -153,6 +156,18 @@ impl ReplayQueue {
             drop(guard);
             self.notify.notify_waiters();
             CancelResult::RemovedQueued(Box::new(removed))
+        }
+    }
+
+    /// Signal the currently active front render (if any) to cancel cleanly during shutdown.
+    pub async fn cancel_front_on_shutdown(&self) -> bool {
+        let guard = self.queue.lock().await;
+        if let Some(front) = guard.front() {
+            front.cancelled.store(true, Ordering::Release);
+            front.cancel_notify.notify_waiters();
+            true
+        } else {
+            false
         }
     }
 

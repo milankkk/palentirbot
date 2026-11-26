@@ -1260,7 +1260,11 @@ fn lower_text_explicitly_mentions_handle(lower_text: &str, lower_handle: &str) -
         if left_ok && right_ok {
             return true;
         }
-        start = idx + 1;
+        let step = lower_text[idx..]
+            .chars()
+            .next()
+            .map_or(1, char::len_utf8);
+        start = idx + step;
     }
     false
 }
@@ -1428,7 +1432,11 @@ fn contains_ascii_word(haystack_lower: &str, word_lower: &str) -> bool {
         if left_ok && right_ok {
             return true;
         }
-        start = idx + 1;
+        let step = haystack_lower[idx..]
+            .chars()
+            .next()
+            .map_or(1, char::len_utf8);
+        start = idx + step;
     }
     false
 }

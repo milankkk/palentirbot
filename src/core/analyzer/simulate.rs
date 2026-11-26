@@ -7,7 +7,7 @@ use serde::Serialize;
 use super::{
     beatmap::{HitObject, HitObjectKind, ParsedBeatmap, Point},
     fail::{detect_replay_fail_with_config, FailInfo, FailKind},
-    lazer::{decode_osr_frames, LazerRulesetConfig},
+    lazer::{decode_lzma_frames, decode_osr_frames, LazerRulesetConfig},
 };
 
 pub const KEY_M1: u8 = 1;
@@ -202,6 +202,11 @@ pub fn decode_replay_frames_from_osr(replay: &Replay, osr_bytes: Option<&[u8]>) 
             if !decoded.is_empty() || replay.replay_data.as_ref().is_none_or(Vec::is_empty) {
                 return decoded;
             }
+        }
+    }
+    if let Some(raw) = replay.raw_replay_data.as_deref().filter(|b| !b.is_empty()) {
+        if let Some(decoded) = decode_lzma_frames(raw) {
+            return decoded;
         }
     }
     decode_replay_frames(replay)

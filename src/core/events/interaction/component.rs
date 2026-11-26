@@ -315,17 +315,25 @@ async fn handle_render_cancel(
         .strip_prefix("render_cancel:")
         .and_then(|s| s.parse::<u64>().ok())
     else {
+        let _ = component
+            .ephemeral_text(&ctx, "Invalid cancel button payload.")
+            .await;
         return Ok(());
     };
 
     let user_id = component.user_id()?;
     let channel_id = component.message.channel_id;
     let member_perms = component.member.as_ref().and_then(|m| m.permissions);
+    let is_owner = crate::core::BotConfig::get().owners.contains(&user_id);
     let is_admin =
         check_authority_with_perms(&ctx, user_id, channel_id, component.guild_id, member_perms)
             .is_none();
 
-    match ctx.replay_queue.cancel_job(job_id, user_id, is_admin).await {
+    match ctx
+        .replay_queue
+        .cancel_job(job_id, user_id, channel_id, is_owner, is_admin)
+        .await
+    {
         CancelResult::CancelledRunning => {
             component
                 .ephemeral_text(&ctx, "🛑 Cancelling active render...")

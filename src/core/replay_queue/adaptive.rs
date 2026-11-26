@@ -404,13 +404,11 @@ pub(crate) async fn clamp_oversized_mp4(
         return true;
     };
 
-    let stderr_text = match stderr_handle {
-        Some(h) => h.await.unwrap_or_default(),
-        None => String::new(),
-    };
-
     match wait_res {
         Ok(Ok(status)) if status.success() => {
+            if let Some(h) = stderr_handle {
+                let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
+            }
             if let Ok(meta) = tokio::fs::metadata(&clamp_path).await {
                 if meta.len() > 0 && meta.len() < orig_bytes {
                     if let Err(err) = tokio::fs::rename(&clamp_path, mp4_path).await {
@@ -429,10 +427,23 @@ pub(crate) async fn clamp_oversized_mp4(
             let _ = tokio::fs::remove_file(&clamp_path).await;
         }
         Ok(Ok(status)) => {
+            let stderr_text = match stderr_handle {
+                Some(mut h) => match tokio::time::timeout(Duration::from_secs(2), &mut h).await {
+                    Ok(Ok(s)) => s,
+                    _ => {
+                        h.abort();
+                        String::new()
+                    }
+                },
+                None => String::new(),
+            };
             warn!(%status, stderr = %stderr_text.trim(), "Post-render clamp ffmpeg failed; keeping original");
             let _ = tokio::fs::remove_file(&clamp_path).await;
         }
         Ok(Err(err)) => {
+            if let Some(h) = stderr_handle {
+                h.abort();
+            }
             warn!(?err, "Post-render clamp ffmpeg wait failed; keeping original");
             let _ = tokio::fs::remove_file(&clamp_path).await;
         }
@@ -440,6 +451,9 @@ pub(crate) async fn clamp_oversized_mp4(
             warn!("Post-render clamp ffmpeg timed out after 600s; keeping original");
             let _ = child.kill().await;
             let _ = child.wait().await;
+            if let Some(h) = stderr_handle {
+                h.abort();
+            }
             let _ = tokio::fs::remove_file(&clamp_path).await;
         }
     }

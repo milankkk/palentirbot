@@ -38,14 +38,15 @@ impl ChannelExt for Id<ChannelMarker> {
         if let Some(reply_id) = builder.reply {
             req = req.reply(reply_id);
         }
-        let mentions;
-        if let Some(uid) = builder.allowed_user {
-            mentions = AllowedMentions {
+        let mentions = if let Some(uid) = builder.allowed_user {
+            AllowedMentions {
                 users: vec![uid],
                 ..Default::default()
-            };
-            req = req.allowed_mentions(Some(&mentions));
-        }
+            }
+        } else {
+            AllowedMentions::default()
+        };
+        req = req.allowed_mentions(Some(&mentions));
 
         Ok(req.await?.model().await?)
     }

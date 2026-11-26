@@ -223,11 +223,82 @@ pub(crate) async fn handle_osu_login(req: &HttpRequest) -> HttpResponse {
     HttpResponse::redirect(authorize_url, vec![state_cookie, clear_link])
 }
 
-pub(crate) async fn handle_discord_link_start(ctx: &Context, req: &HttpRequest) -> HttpResponse {
+fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Render an explicit confirmation page on GET so an attacker cannot trigger cross-account
+/// Discord<->osu! linking via a silent link/redirect CSRF.
+pub(crate) async fn handle_discord_link_page(ctx: &Context, req: &HttpRequest) -> HttpResponse {
+    let Some(token) = query_param(&req.query, "token").filter(|t| is_valid_hex_64(t)) else {
+        return HttpResponse::redirect("/config?auth_error=link_expired".to_owned(), Vec::new());
+    };
+
+    let token_hash = sha256(token.as_bytes());
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let pending = match ctx.psql().peek_discord_link_token(&token_hash, now).await {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            return HttpResponse::redirect("/config?auth_error=link_expired".to_owned(), Vec::new());
+        }
+        Err(err) => {
+            warn!(?err, "Failed checking pending Discord link token");
+            return HttpResponse::redirect("/config?auth_error=db_error".to_owned(), Vec::new());
+        }
+    };
+
+    let discord_uid = Id::new(pending.discord_id);
+    let discord_name = match ctx.http.user(discord_uid).await {
+        Ok(resp) => resp.model().await.ok().map(|u| u.name),
+        Err(_) => None,
+    };
+    let display_user = match discord_name {
+        Some(name) => format!("{} (ID: {})", escape_html(&name), pending.discord_id),
+        None => format!("Discord ID {}", pending.discord_id),
+    };
+
+    let html = format!(
+        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <title>Confirm Discord Link</title>\
+         <style>body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;\
+         background:#161922;color:#e5e9f0;font-family:system-ui,-apple-system,sans-serif;padding:20px}}\
+         .card{{max-width:440px;width:100%;background:#1e2330;border:1px solid #30384b;border-radius:12px;padding:24px}}\
+         h1{{margin:0 0 10px;font-size:1.25rem}}p{{color:#b9c2d3;line-height:1.5;font-size:.95rem}}\
+         .acct{{background:#151923;border:1px solid #30384b;border-radius:8px;padding:10px 12px;margin:14px 0;font-weight:600;color:#88c0d0}}\
+         .actions{{display:flex;gap:10px;margin-top:18px}}\
+         button{{flex:1;background:#5e81ac;color:#fff;border:0;border-radius:8px;padding:11px 14px;font-weight:600;cursor:pointer;font-size:.95rem}}\
+         a{{padding:11px 14px;border-radius:8px;border:1px solid #3b4459;color:#d8dee9;text-decoration:none;font-size:.95rem}}</style></head>\
+         <body><div class=\"card\"><h1>Confirm Discord &harr; osu! Link</h1>\
+         <p>You are about to link your osu! account to the following Discord account:</p>\
+         <div class=\"acct\">{display_user}</div>\
+         <p>Only continue if <strong>you</strong> ran <code>/link</code> from this Discord account.</p>\
+         <form method=\"POST\" action=\"/api/auth/osu/discord-link\" class=\"actions\">\
+         <input type=\"hidden\" name=\"token\" value=\"{token}\">\
+         <button type=\"submit\">Continue to osu! OAuth</button>\
+         <a href=\"/config\">Cancel</a></form></div></body></html>"
+    );
+
+    HttpResponse::bytes(200, "text/html; charset=utf-8", html.into_bytes())
+}
+
+pub(crate) async fn handle_discord_link_confirm(ctx: &Context, req: &HttpRequest) -> HttpResponse {
     let oauth = load_oauth_config();
     let secure = should_set_secure_cookie(req, &oauth.redirect_uri);
 
-    let Some(token) = query_param(&req.query, "token").filter(|t| is_valid_hex_64(t)) else {
+    let body_str = std::str::from_utf8(&req.body).unwrap_or("");
+    let Some(token) = query_param(body_str, "token").filter(|t| is_valid_hex_64(t)) else {
         return HttpResponse::redirect("/config?auth_error=link_expired".to_owned(), Vec::new());
     };
 
@@ -763,11 +834,25 @@ pub(crate) fn passes_same_origin_check(req: &HttpRequest) -> bool {
         let Some(host) = req.host.as_deref().map(str::trim).filter(|h| !h.is_empty()) else {
             return false;
         };
-        let Some(origin_authority) = origin
-            .trim()
-            .strip_prefix("https://")
-            .or_else(|| origin.trim().strip_prefix("http://"))
-        else {
+        let expected_https = req
+            .forwarded_proto
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case("https"));
+        let trimmed_origin = origin.trim();
+        let origin_authority = if expected_https {
+            trimmed_origin.strip_prefix("https://")
+        } else if req
+            .forwarded_proto
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case("http"))
+        {
+            trimmed_origin.strip_prefix("http://")
+        } else {
+            trimmed_origin
+                .strip_prefix("https://")
+                .or_else(|| trimmed_origin.strip_prefix("http://"))
+        };
+        let Some(origin_authority) = origin_authority else {
             return false;
         };
         if origin_authority.is_empty()

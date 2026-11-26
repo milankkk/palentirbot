@@ -264,6 +264,13 @@ async fn process_single_replay(
             .trim()
             .rsplit(['/', '\\'])
             .find(|seg| !seg.is_empty())?;
+        if bare == "."
+            || bare == ".."
+            || bare.len() > 120
+            || bare.chars().any(|c| c.is_control() || c == '/' || c == '\\')
+        {
+            return None;
+        }
         Some(bare.to_owned())
     });
 
