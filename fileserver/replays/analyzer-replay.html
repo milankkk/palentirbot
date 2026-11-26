@@ -730,7 +730,7 @@
       color: var(--text-muted);
     }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=5">
+  <link rel="stylesheet" href="/themes.css?v=6">
 </head>
 <body>
   <div class="anl-wrap">
@@ -1028,8 +1028,8 @@
 
   <audio id="beatmap-audio-fallback" preload="auto"></audio>
 
-  <script src="/render-shared.js?v=8"></script>
-  <script src="/analyzer-shared.js?v=2"></script>
+  <script src="/render-shared.js?v=10"></script>
+  <script src="/analyzer-shared.js?v=3"></script>
   <script>
     (function () {
       const A = window.OsuAnalyzer;
@@ -1180,6 +1180,15 @@
         if (decodedAudioBuf && !useFallbackAudio) {
           const ctx = ensureAudioCtx();
           if (!ctx) return;
+          if (ctx.state === "suspended") {
+            const seqSnap = audioLoadSeq;
+            ctx.resume().then(() => {
+              if (seqSnap === audioLoadSeq && playing && !audioSourceNode) {
+                startMusicFrom(currentTimeMs);
+              }
+            }).catch(() => {});
+            return;
+          }
           const offsetSec = Math.max(0, ms / 1000);
           if (offsetSec >= decodedAudioBuf.duration) return;
 
@@ -1254,6 +1263,7 @@
           fallbackAudioEl.src = url;
           fallbackAudioEl.load();
           fallbackAudioEl.oncanplay = () => {
+            fallbackAudioEl.oncanplay = null;
             if (mySeq !== audioLoadSeq) return;
             fallbackReady = true;
             if (playing) startMusicFrom(currentTimeMs);
@@ -1305,10 +1315,12 @@
             ctx.decodeAudioData(arrBuf.slice(0))
               .then((decoded) => {
                 skinState.sounds[key] = decoded;
+                delete skinState.rawSounds[key];
               })
               .catch(() => {
                 // Dummy/silent WAVs in osu! skins intentionally fail decode; keep silent instead of fallback.
                 skinState.sounds[key] = SILENT_SOUND;
+                delete skinState.rawSounds[key];
               })
           );
         }
@@ -1417,13 +1429,22 @@
             sounds: {},
             tintCache: new Map(),
           };
+          if (skinCache.has(id)) skinCache.delete(id);
           skinCache.set(id, skinState);
+          while (skinCache.size > 6) {
+            const oldestId = skinCache.keys().next().value;
+            if (oldestId === undefined || oldestId === id) break;
+            skinCache.delete(oldestId);
+          }
           activeSkin = skinState;
           if (analysis) renderFrame();
 
           await Promise.all(sndJobs);
           if (mySeq !== skinLoadSeq) return;
-          if (audioCtx) await decodeSkinSounds(skinState);
+          if (audioCtx) {
+            await decodeSkinSounds(skinState);
+            if (mySeq !== skinLoadSeq) return;
+          }
           if (audioStatusNote.textContent.startsWith("Loading skin")) audioStatusNote.textContent = "";
         } catch (err) {
           if (mySeq !== skinLoadSeq) return;
@@ -1696,14 +1717,28 @@
       // =====================================================================
       // Session Lifecycle (Fresh Reset & Load)
       // =====================================================================
+      let bgLoadSeq = 0;
+      let loadSessionSeq = 0;
+      let scrubberStaticCanvas = null;
+      let scrubberStaticKey = "";
+
       function resetToFreshSession() {
+        loadSessionSeq++;
+        bgLoadSeq++;
         setPlaying(false);
         stopMusicPlayback();
         audioLoadSeq++;
         decodedAudioBuf = null;
+        useFallbackAudio = false;
+        fallbackReady = false;
+        fallbackAudioEl.oncanplay = null;
+        fallbackAudioEl.removeAttribute("src");
+        fallbackAudioEl.load();
         analysis = null;
         bgImage = null;
         bgLoaded = false;
+        scrubberStaticCanvas = null;
+        scrubberStaticKey = "";
         currentTimeMs = 0;
         setSpeed(1.0);
         A.clearUrlQuery();
@@ -1788,11 +1823,20 @@
         document.getElementById("lm-off").textContent =
           (analysis.stats.avg_offset_ms >= 0 ? "+" : "") + analysis.stats.avg_offset_ms.toFixed(1) + "ms";
 
+        bgLoadSeq++;
+        const myBgSeq = bgLoadSeq;
         bgImage = null;
         bgLoaded = false;
+        scrubberStaticCanvas = null;
+        scrubberStaticKey = "";
         if (b.bg_url) {
           const img = new Image();
-          img.onload = () => { bgImage = img; bgLoaded = true; renderFrame(); };
+          img.onload = () => {
+            if (myBgSeq !== bgLoadSeq) return;
+            bgImage = img;
+            bgLoaded = true;
+            renderFrame();
+          };
           img.src = b.bg_url;
         }
 
@@ -1837,6 +1881,7 @@
             currentTimeMs = 0;
           }
           startMusicFrom(currentTimeMs);
+          ensureRaf();
         } else {
           stopMusicPlayback();
         }
@@ -2551,7 +2596,21 @@
           ctx.strokeStyle = "rgba(248, 113, 113, 0.75)";
           ctx.lineWidth = 1.2;
           ctx.beginPath();
-          ctx.roundRect(bx, by, tw, 24, 6);
+          if (typeof ctx.roundRect === "function") {
+            ctx.roundRect(bx, by, tw, 24, 6);
+          } else {
+            const rr = 6;
+            ctx.moveTo(bx + rr, by);
+            ctx.lineTo(bx + tw - rr, by);
+            ctx.quadraticCurveTo(bx + tw, by, bx + tw, by + rr);
+            ctx.lineTo(bx + tw, by + 24 - rr);
+            ctx.quadraticCurveTo(bx + tw, by + 24, bx + tw - rr, by + 24);
+            ctx.lineTo(bx + rr, by + 24);
+            ctx.quadraticCurveTo(bx, by + 24, bx, by + 24 - rr);
+            ctx.lineTo(bx, by + rr);
+            ctx.quadraticCurveTo(bx, by, bx + rr, by);
+            ctx.closePath();
+          }
           ctx.fill();
           ctx.stroke();
           ctx.fillStyle = "#fca5a5";
@@ -2786,94 +2845,108 @@
         const ctx = canvas.getContext("2d");
         ctx.save();
         ctx.scale(dpr, dpr);
-        ctx.fillStyle = "#111620";
-        ctx.fillRect(0, 0, cssW, cssH);
-
         const dur = Math.max(1, analysis.replay.duration_ms);
-        const strains = analysis.strains;
-        const maxS = analysis._prepared.maxStrain || 1;
-        const clampX = (ms) => Math.max(0, Math.min(cssW, (ms / dur) * cssW));
+        const staticKey = analysis.session_id + "|" + Math.round(cssW * dpr) + "x" + Math.round(cssH * dpr);
+        if (!scrubberStaticCanvas || scrubberStaticKey !== staticKey) {
+          const off = document.createElement("canvas");
+          off.width = Math.round(cssW * dpr);
+          off.height = Math.round(cssH * dpr);
+          const sctx = off.getContext("2d");
+          sctx.save();
+          sctx.scale(dpr, dpr);
+          sctx.fillStyle = "#111620";
+          sctx.fillRect(0, 0, cssW, cssH);
 
-        if (strains && strains.length >= 2) {
-          const firstX = clampX(strains[0].time_ms);
-          const lastX = clampX(strains[strains.length - 1].time_ms);
-          ctx.beginPath();
-          ctx.moveTo(firstX, cssH);
-          for (let i = 0; i < strains.length; i++) {
-            const x = clampX(strains[i].time_ms);
-            const y = cssH - (strains[i].total / maxS) * (cssH * 0.78) - 2;
-            ctx.lineTo(x, y);
-          }
-          ctx.lineTo(lastX, cssH);
-          ctx.closePath();
-          ctx.fillStyle = "rgba(136, 192, 208, 0.22)";
-          ctx.fill();
+          const strains = analysis.strains;
+          const maxS = analysis._prepared.maxStrain || 1;
+          const clampX = (ms) => Math.max(0, Math.min(cssW, (ms / dur) * cssW));
 
-          ctx.beginPath();
-          for (let i = 0; i < strains.length; i++) {
-            const x = clampX(strains[i].time_ms);
-            const y = cssH - (strains[i].aim / maxS) * (cssH * 0.78) - 2;
-            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-          }
-          ctx.strokeStyle = "rgba(56, 214, 255, 0.65)";
-          ctx.lineWidth = 1.25;
-          ctx.stroke();
+          if (strains && strains.length >= 2) {
+            const firstX = clampX(strains[0].time_ms);
+            const lastX = clampX(strains[strains.length - 1].time_ms);
+            sctx.beginPath();
+            sctx.moveTo(firstX, cssH);
+            for (let i = 0; i < strains.length; i++) {
+              const x = clampX(strains[i].time_ms);
+              const y = cssH - (strains[i].total / maxS) * (cssH * 0.78) - 2;
+              sctx.lineTo(x, y);
+            }
+            sctx.lineTo(lastX, cssH);
+            sctx.closePath();
+            sctx.fillStyle = "rgba(136, 192, 208, 0.22)";
+            sctx.fill();
 
-          ctx.beginPath();
-          for (let i = 0; i < strains.length; i++) {
-            const x = clampX(strains[i].time_ms);
-            const y = cssH - (strains[i].speed / maxS) * (cssH * 0.78) - 2;
-            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            sctx.beginPath();
+            for (let i = 0; i < strains.length; i++) {
+              const x = clampX(strains[i].time_ms);
+              const y = cssH - (strains[i].aim / maxS) * (cssH * 0.78) - 2;
+              if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+            }
+            sctx.strokeStyle = "rgba(56, 214, 255, 0.65)";
+            sctx.lineWidth = 1.25;
+            sctx.stroke();
+
+            sctx.beginPath();
+            for (let i = 0; i < strains.length; i++) {
+              const x = clampX(strains[i].time_ms);
+              const y = cssH - (strains[i].speed / maxS) * (cssH * 0.78) - 2;
+              if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+            }
+            sctx.strokeStyle = "rgba(192, 132, 252, 0.62)";
+            sctx.lineWidth = 1.25;
+            sctx.stroke();
           }
-          ctx.strokeStyle = "rgba(192, 132, 252, 0.62)";
-          ctx.lineWidth = 1.25;
-          ctx.stroke();
+
+          const hits = analysis.hits;
+          for (let i = 0; i < hits.length; i++) {
+            const j = hits[i].judgment;
+            if (j !== "hit100" && j !== "hit50") continue;
+            const x = (hits[i].time / dur) * cssW;
+            sctx.fillStyle = j === "hit100" ? "rgba(74, 222, 128, 0.55)" : "rgba(251, 191, 36, 0.85)";
+            sctx.fillRect(x - 0.75, cssH - 8, 1.5, 8);
+          }
+
+          const misses = analysis.misses;
+          for (let i = 0; i < misses.length; i++) {
+            const m = misses[i];
+            const x = (m.time / dur) * cssW;
+            sctx.fillStyle = m.is_sliderbreak ? "#fb923c" : "#f87171";
+            sctx.fillRect(x - 1.25, 0, 2.5, cssH);
+            sctx.beginPath();
+            sctx.arc(x, 5, 3, 0, Math.PI * 2);
+            sctx.fill();
+          }
+
+          const rFail = analysis.replay;
+          if (rFail.fail_time_ms != null && (rFail.fail_kind === "normal_fail" || rFail.fail_kind === "multiplayer_fail")) {
+            const isNormal = rFail.fail_kind === "normal_fail";
+            const fx = Math.max(2, Math.min(cssW - 2, (rFail.fail_time_ms / dur) * cssW));
+            sctx.save();
+            sctx.strokeStyle = isNormal ? "#ef4444" : "#fbbf24";
+            sctx.lineWidth = 2;
+            if (!isNormal) sctx.setLineDash([4, 3]);
+            sctx.beginPath();
+            sctx.moveTo(fx, 0);
+            sctx.lineTo(fx, cssH);
+            sctx.stroke();
+            sctx.setLineDash([]);
+            sctx.font = "800 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+            sctx.fillStyle = isNormal ? "#fca5a5" : "#fcd34d";
+            sctx.textAlign = fx > cssW - 42 ? "right" : "left";
+            sctx.textBaseline = "top";
+            sctx.fillText("FAIL", fx > cssW - 42 ? fx - 4 : fx + 4, 3);
+            sctx.restore();
+          }
+
+          sctx.restore();
+          scrubberStaticCanvas = off;
+          scrubberStaticKey = staticKey;
         }
 
+        ctx.drawImage(scrubberStaticCanvas, 0, 0, cssW, cssH);
         const progX = (currentTimeMs / dur) * cssW;
         ctx.fillStyle = "rgba(136, 192, 208, 0.14)";
         ctx.fillRect(0, 0, progX, cssH);
-
-        const hits = analysis.hits;
-        for (let i = 0; i < hits.length; i++) {
-          const j = hits[i].judgment;
-          if (j !== "hit100" && j !== "hit50") continue;
-          const x = (hits[i].time / dur) * cssW;
-          ctx.fillStyle = j === "hit100" ? "rgba(74, 222, 128, 0.55)" : "rgba(251, 191, 36, 0.85)";
-          ctx.fillRect(x - 0.75, cssH - 8, 1.5, 8);
-        }
-
-        const misses = analysis.misses;
-        for (let i = 0; i < misses.length; i++) {
-          const m = misses[i];
-          const x = (m.time / dur) * cssW;
-          ctx.fillStyle = m.is_sliderbreak ? "#fb923c" : "#f87171";
-          ctx.fillRect(x - 1.25, 0, 2.5, cssH);
-          ctx.beginPath();
-          ctx.arc(x, 5, 3, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        const rFail = analysis.replay;
-        if (rFail.fail_time_ms != null && (rFail.fail_kind === "normal_fail" || rFail.fail_kind === "multiplayer_fail")) {
-          const isNormal = rFail.fail_kind === "normal_fail";
-          const fx = Math.max(2, Math.min(cssW - 2, (rFail.fail_time_ms / dur) * cssW));
-          ctx.save();
-          ctx.strokeStyle = isNormal ? "#ef4444" : "#fbbf24";
-          ctx.lineWidth = 2;
-          if (!isNormal) ctx.setLineDash([4, 3]);
-          ctx.beginPath();
-          ctx.moveTo(fx, 0);
-          ctx.lineTo(fx, cssH);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.font = "800 9px ui-monospace, SFMono-Regular, Menlo, monospace";
-          ctx.fillStyle = isNormal ? "#fca5a5" : "#fcd34d";
-          ctx.textAlign = fx > cssW - 42 ? "right" : "left";
-          ctx.textBaseline = "top";
-          ctx.fillText("FAIL", fx > cssW - 42 ? fx - 4 : fx + 4, 3);
-          ctx.restore();
-        }
 
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(progX - 1.25, 0, 2.5, cssH);
@@ -3641,7 +3714,15 @@
       // =====================================================================
       // Hardware-Clock Locked Animation Loop
       // =====================================================================
+      let rafId = null;
+      function ensureRaf() {
+        if (rafId == null && analysis && playing) {
+          lastRafTs = performance.now();
+          rafId = requestAnimationFrame(rafLoop);
+        }
+      }
       function rafLoop(ts) {
+        rafId = null;
         if (analysis && playing) {
           const prevT = currentTimeMs;
           if (audioSourceNode && audioCtx && audioCtx.state === "running") {
@@ -3662,11 +3743,10 @@
             setPlaying(false);
           } else {
             renderFrame();
+            rafId = requestAnimationFrame(rafLoop);
           }
         }
-        requestAnimationFrame(rafLoop);
       }
-      requestAnimationFrame(rafLoop);
 
       // =====================================================================
       // Interactions
@@ -3680,7 +3760,7 @@
       }
       scrubberWrap.addEventListener("pointerdown", (e) => {
         scrubbing = true;
-        scrubberWrap.setPointerCapture(e.pointerId);
+        try { scrubberWrap.setPointerCapture(e.pointerId); } catch (_) {}
         scrubFromEvent(e);
       });
       scrubberWrap.addEventListener("pointermove", (e) => {
@@ -3706,7 +3786,10 @@
         scrubberTip.textContent = label;
         if (scrubbing) scrubFromEvent(e);
       });
-      scrubberWrap.addEventListener("pointerup", () => { scrubbing = false; });
+      const endScrub = () => { scrubbing = false; };
+      scrubberWrap.addEventListener("pointerup", endScrub);
+      scrubberWrap.addEventListener("pointercancel", endScrub);
+      scrubberWrap.addEventListener("lostpointercapture", endScrub);
       scrubberWrap.addEventListener("pointerleave", () => { if (!scrubbing) scrubberTip.style.display = "none"; });
 
       playfieldCanvas.addEventListener("click", () => setPlaying(!playing));
@@ -3846,15 +3929,18 @@
       });
 
       async function handleOsr(file) {
+        const mySeq = ++loadSessionSeq;
         setPlaying(false);
         workspace.classList.remove("ready");
         loaderShell.classList.remove("collapsed");
         setStatus("Analyzing " + file.name + "…", "loading");
         try {
           const payload = await A.analyzeOsrFile(file);
+          if (mySeq !== loadSessionSeq) return;
           setStatus("", "");
           loadAnalysis(payload, {});
         } catch (err) {
+          if (mySeq !== loadSessionSeq) return;
           setStatus(err.message || "Failed to analyze replay.", "error");
         }
       }
@@ -3869,13 +3955,16 @@
         e.preventDefault();
         const val = document.getElementById("replay-score-input").value.trim();
         if (!val) return;
+        const mySeq = ++loadSessionSeq;
         setPlaying(false);
         setStatus("Fetching replay & beatmap…", "loading");
         try {
           const payload = await A.analyzeScoreUrl(val);
+          if (mySeq !== loadSessionSeq) return;
           setStatus("", "");
           loadAnalysis(payload, {});
         } catch (err) {
+          if (mySeq !== loadSessionSeq) return;
           setStatus(err.message || "Failed to analyze score.", "error");
         }
       });
@@ -3891,13 +3980,16 @@
       initSkinList();
 
       if (qId) {
+        const mySeq = ++loadSessionSeq;
         setStatus("Loading replay…", "loading");
         A.fetchSession(qId)
           .then((payload) => {
+            if (mySeq !== loadSessionSeq) return;
             setStatus("", "");
             loadAnalysis(payload, { startTimeMs: qT, speed: qSpeed, autoplay: qAutoplay });
           })
           .catch((err) => {
+            if (mySeq !== loadSessionSeq) return;
             A.clearUrlQuery();
             A.initAnalyzerNav(null);
             setStatus(err.message || "Session expired. Upload a .osr to start a new analysis.", "error");

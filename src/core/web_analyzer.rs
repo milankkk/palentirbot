@@ -1,20 +1,30 @@
 //! HTTP API handlers for the Web Replay Analyzer and Web Miss Analyzer.
 //! Served on `127.0.0.1:5556` under `/api/analyzer/*`.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     commands::danser::render_score::parse_osu_score_ref,
     core::{
         analyzer::{
             analyze_osr_bytes, analyze_score_ref, get_cached_session, is_valid_session_id,
-            skin::{build_skin_manifest, get_query_param, list_installed_skins, read_skin_asset},
+            skin::{
+                build_skin_manifest_async, get_query_param, list_installed_skins_async,
+                read_skin_asset,
+            },
+            AnalysisPayload,
         },
         web_auth::passes_same_origin_check,
         web_render::{decode_base64_limited, HttpRequest, HttpResponse},
         Context,
     },
 };
+
+#[derive(Serialize)]
+struct AnalysisOkResponse<'a> {
+    ok: bool,
+    analysis: &'a AnalysisPayload,
+}
 
 const MAX_ANALYZE_OSR_BYTES: usize = 5 * 1024 * 1024;
 const MAX_MEDIA_BYTES: u64 = 24 * 1024 * 1024;
@@ -72,12 +82,12 @@ pub(crate) async fn handle_analyze(ctx: &Context, req: &HttpRequest) -> HttpResp
     };
 
     match result {
-        Ok(analysis) => HttpResponse::json(
+        Ok(analysis) => HttpResponse::json_serializable(
             200,
-            &serde_json::json!({
-                "ok": true,
-                "analysis": analysis.payload,
-            }),
+            &AnalysisOkResponse {
+                ok: true,
+                analysis: &analysis.payload,
+            },
         ),
         Err(msg) => HttpResponse::json(400, &serde_json::json!({ "ok": false, "error": msg })),
     }
@@ -96,12 +106,12 @@ pub(crate) async fn handle_get_session(session_id: &str) -> HttpResponse {
             &serde_json::json!({ "ok": false, "error": "Analysis session not found or expired. Re-upload the .osr file." }),
         );
     };
-    HttpResponse::json(
+    HttpResponse::json_serializable(
         200,
-        &serde_json::json!({
-            "ok": true,
-            "analysis": analysis.payload,
-        }),
+        &AnalysisOkResponse {
+            ok: true,
+            analysis: &analysis.payload,
+        },
     )
 }
 
@@ -213,14 +223,20 @@ pub(crate) async fn handle_get_miss_png(
         return HttpResponse::json(400, &serde_json::json!({ "ok": false, "error": "Invalid miss index" }));
     };
     let dark_mode = !query.contains("theme=light");
-    match analysis.render_miss_png_by_index(idx, dark_mode) {
-        Ok(png) => HttpResponse::bytes(200, "image/png", png),
-        Err(err) => HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": err.to_string() })),
+    match tokio::task::spawn_blocking(move || analysis.render_miss_png_by_index(idx, dark_mode)).await {
+        Ok(Ok(png)) => HttpResponse::bytes(200, "image/png", png),
+        Ok(Err(err)) => {
+            HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": err.to_string() }))
+        }
+        Err(_) => HttpResponse::json(
+            500,
+            &serde_json::json!({ "ok": false, "error": "Failed rendering miss image." }),
+        ),
     }
 }
 
 pub(crate) async fn handle_list_skins(ctx: &Context) -> HttpResponse {
-    let skins = list_installed_skins(ctx);
+    let skins = list_installed_skins_async(ctx).await;
     HttpResponse::json(
         200,
         &serde_json::json!({
@@ -237,7 +253,7 @@ pub(crate) async fn handle_get_skin_manifest(ctx: &Context, query: &str) -> Http
             &serde_json::json!({ "ok": false, "error": "Missing skin parameter." }),
         );
     };
-    match build_skin_manifest(ctx, &skin_id) {
+    match build_skin_manifest_async(ctx, &skin_id).await {
         Ok(manifest) => {
             let mut resp = HttpResponse::json(
                 200,

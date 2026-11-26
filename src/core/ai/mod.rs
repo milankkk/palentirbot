@@ -292,9 +292,10 @@ impl AiClient {
         search_mode: SearchMode,
         osu: Option<OsuToolContext<'_>>,
         stream_tx: Option<tokio::sync::mpsc::UnboundedSender<AiStreamEvent>>,
+        gpu_lock: Option<&tokio::sync::Mutex<()>>,
     ) -> Result<AiReply> {
         self.ollama
-            .ask_with_stream(channel_id, messages, search_mode, osu, stream_tx)
+            .ask_with_stream(channel_id, messages, search_mode, osu, stream_tx, gpu_lock)
             .await
     }
 
@@ -387,11 +388,23 @@ impl AiClient {
 
     /// Mark a cutoff for a channel — messages older than or equal to `now` will be ignored.
     pub async fn clear_context(&self, channel_id: Id<ChannelMarker>) {
+        const MAX_CUTOFF_CHANNELS: usize = 2048;
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let _save_guard = self.cutoffs_save_lock.lock().await;
         let snapshot = {
             let mut guard = self.context_cutoffs.write().await;
             guard.insert(channel_id, now);
+            while guard.len() > MAX_CUTOFF_CHANNELS {
+                if let Some(oldest_key) = guard
+                    .iter()
+                    .min_by_key(|(_, &ts)| ts)
+                    .map(|(&k, _)| k)
+                {
+                    guard.remove(&oldest_key);
+                } else {
+                    break;
+                }
+            }
             guard.clone()
         };
         if let Err(err) = Self::save_cutoffs_to_disk(&snapshot).await {

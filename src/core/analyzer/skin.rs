@@ -506,18 +506,27 @@ fn read_skin_ini_from_dir(dir: &Path) -> ParsedSkinIni {
     parse_skin_ini(&text)
 }
 
-/// Return the list of selectable skins for the Replay Analyzer.
-pub fn list_installed_skins(ctx: &Context) -> Vec<SkinListItem> {
-    let mut out = Vec::new();
-    let skins_root = BotConfig::get().paths.skins();
+static SKIN_LIST_CACHE: std::sync::LazyLock<std::sync::RwLock<Option<Vec<SkinListItem>>>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new(None));
+static SKIN_MANIFEST_CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, SkinManifest>>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
 
-    if default_skin_dir().is_some() {
-        out.push(SkinListItem {
-            id: DEFAULT_SKIN_ID.to_owned(),
-            label: "osu! Default".to_owned(),
-            ini_name: Some("osu! Default".to_owned()),
-            author: Some("osu!".to_owned()),
-        });
+/// Invalidate cached analyzer skin listings & manifests (called when skins are added/removed).
+pub fn clear_skin_caches() {
+    if let Ok(mut guard) = SKIN_LIST_CACHE.write() {
+        *guard = None;
+    }
+    if let Ok(mut guard) = SKIN_MANIFEST_CACHE.write() {
+        guard.clear();
+    }
+}
+
+/// Return the list of selectable skins for the Replay Analyzer (cached in memory).
+pub async fn list_installed_skins_async(ctx: &Context) -> Vec<SkinListItem> {
+    if let Ok(guard) = SKIN_LIST_CACHE.read() {
+        if let Some(ref cached) = *guard {
+            return cached.clone();
+        }
     }
 
     let raw_ids: Vec<String> = {
@@ -534,45 +543,89 @@ pub fn list_installed_skins(ctx: &Context) -> Vec<SkinListItem> {
         }
     };
 
-    for id in raw_ids {
-        let dir = skins_root.join(&id);
-        let ini = read_skin_ini_from_dir(&dir);
-        let label = clean_skin_label(&id);
-        let ini_name = {
-            let cleaned: String = ini.general.name.split_whitespace().collect::<Vec<_>>().join(" ");
-            (!cleaned.is_empty()).then_some(cleaned)
-        };
-        let author = (!ini.general.author.trim().is_empty()).then(|| ini.general.author.trim().to_owned());
-        out.push(SkinListItem {
-            id,
-            label,
-            ini_name,
-            author,
-        });
-    }
+    let built = tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        let skins_root = BotConfig::get().paths.skins();
 
-    out
+        if default_skin_dir().is_some() {
+            out.push(SkinListItem {
+                id: DEFAULT_SKIN_ID.to_owned(),
+                label: "osu! Default".to_owned(),
+                ini_name: Some("osu! Default".to_owned()),
+                author: Some("osu!".to_owned()),
+            });
+        }
+
+        for id in raw_ids {
+            let dir = skins_root.join(&id);
+            let ini = read_skin_ini_from_dir(&dir);
+            let label = clean_skin_label(&id);
+            let ini_name = {
+                let cleaned: String = ini.general.name.split_whitespace().collect::<Vec<_>>().join(" ");
+                (!cleaned.is_empty()).then_some(cleaned)
+            };
+            let author =
+                (!ini.general.author.trim().is_empty()).then(|| ini.general.author.trim().to_owned());
+            out.push(SkinListItem {
+                id,
+                label,
+                ini_name,
+                author,
+            });
+        }
+        out
+    })
+    .await
+    .unwrap_or_default();
+
+    if let Ok(mut guard) = SKIN_LIST_CACHE.write() {
+        *guard = Some(built.clone());
+    }
+    built
 }
 
-/// Build a full resolved sprite + hitsound + `skin.ini` manifest for a single skin.
-pub fn build_skin_manifest(ctx: &Context, skin_id: &str) -> Result<SkinManifest, String> {
+/// Build (or return cached) resolved sprite + hitsound + `skin.ini` manifest for a single skin.
+pub async fn build_skin_manifest_async(ctx: &Context, skin_id: &str) -> Result<SkinManifest, String> {
+    if let Ok(guard) = SKIN_MANIFEST_CACHE.read() {
+        if let Some(cached) = guard.get(skin_id) {
+            return Ok(cached.clone());
+        }
+    }
+
     let skin_dir = resolve_skin_dir(ctx, skin_id)
         .ok_or_else(|| "Selected skin was not found.".to_owned())?;
+    let skin_id_owned = skin_id.to_owned();
+    let manifest = tokio::task::spawn_blocking(move || {
+        build_skin_manifest_from_dir(&skin_dir, &skin_id_owned)
+    })
+    .await
+    .map_err(|_| "Failed building skin manifest.".to_owned())?;
+
+    if let Ok(mut guard) = SKIN_MANIFEST_CACHE.write() {
+        if guard.len() >= 128 {
+            guard.clear();
+        }
+        guard.insert(skin_id.to_owned(), manifest.clone());
+    }
+    Ok(manifest)
+}
+
+fn build_skin_manifest_from_dir(skin_dir: &Path, skin_id: &str) -> SkinManifest {
     let fb_owned = default_skin_dir();
     let fb = fb_owned.as_deref();
-    let ini = read_skin_ini_from_dir(&skin_dir);
+    let ini = read_skin_ini_from_dir(skin_dir);
 
-    let has_custom_cursor = resolve_sprite_in_dir(&skin_dir, skin_id, &["cursor"]).is_some();
+    let has_custom_cursor = resolve_sprite_in_dir(skin_dir, skin_id, &["cursor"]).is_some();
 
     let mut digits: HashMap<String, SkinAssetRef> = HashMap::new();
     let prefix = ini.fonts.hit_circle_prefix.trim_end_matches('/');
     for d in 0..=9u8 {
         let pref_stem = format!("{prefix}-{d}");
         let def_stem = format!("default-{d}");
-        let asset = resolve_sprite_in_dir(&skin_dir, skin_id, &[&pref_stem])
+        let asset = resolve_sprite_in_dir(skin_dir, skin_id, &[&pref_stem])
             .or_else(|| {
                 if prefix != "default" {
-                    resolve_sprite_in_dir(&skin_dir, skin_id, &[&def_stem])
+                    resolve_sprite_in_dir(skin_dir, skin_id, &[&def_stem])
                 } else {
                     None
                 }
@@ -590,28 +643,28 @@ pub fn build_skin_manifest(ctx: &Context, skin_id: &str) -> Result<SkinManifest,
     }
 
     let sprites = SkinSprites {
-        hitcircle: resolve_sprite(&skin_dir, skin_id, fb, &["hitcircle"], true),
-        hitcircleoverlay: resolve_sprite(&skin_dir, skin_id, fb, &["hitcircleoverlay"], true),
-        approachcircle: resolve_sprite(&skin_dir, skin_id, fb, &["approachcircle"], true),
-        cursor: resolve_sprite(&skin_dir, skin_id, fb, &["cursor"], true),
+        hitcircle: resolve_sprite(skin_dir, skin_id, fb, &["hitcircle"], true),
+        hitcircleoverlay: resolve_sprite(skin_dir, skin_id, fb, &["hitcircleoverlay"], true),
+        approachcircle: resolve_sprite(skin_dir, skin_id, fb, &["approachcircle"], true),
+        cursor: resolve_sprite(skin_dir, skin_id, fb, &["cursor"], true),
         // In osu!, `cursormiddle` is ONLY inherited from default skin if `cursor` itself wasn't skinned.
-        cursormiddle: resolve_sprite(&skin_dir, skin_id, fb, &["cursormiddle"], !has_custom_cursor),
-        cursortrail: resolve_sprite(&skin_dir, skin_id, fb, &["cursortrail"], true),
-        sliderb: resolve_sprite(&skin_dir, skin_id, fb, &["sliderb0", "sliderb", "sliderb-0"], true),
+        cursormiddle: resolve_sprite(skin_dir, skin_id, fb, &["cursormiddle"], !has_custom_cursor),
+        cursortrail: resolve_sprite(skin_dir, skin_id, fb, &["cursortrail"], true),
+        sliderb: resolve_sprite(skin_dir, skin_id, fb, &["sliderb0", "sliderb", "sliderb-0"], true),
         sliderfollowcircle: resolve_sprite(
-            &skin_dir,
+            skin_dir,
             skin_id,
             fb,
             &["sliderfollowcircle", "sliderfollowcircle-0"],
             true,
         ),
-        reversearrow: resolve_sprite(&skin_dir, skin_id, fb, &["reversearrow"], true),
-        sliderscorepoint: resolve_sprite(&skin_dir, skin_id, fb, &["sliderscorepoint"], true),
-        followpoint: resolve_sprite(&skin_dir, skin_id, fb, &["followpoint", "followpoint-0"], true),
-        hit0: resolve_sprite(&skin_dir, skin_id, fb, &["hit0", "hit0-0"], true),
-        hit50: resolve_sprite(&skin_dir, skin_id, fb, &["hit50", "hit50-0"], true),
-        hit100: resolve_sprite(&skin_dir, skin_id, fb, &["hit100", "hit100-0"], true),
-        hit300: resolve_sprite(&skin_dir, skin_id, fb, &["hit300", "hit300-0"], true),
+        reversearrow: resolve_sprite(skin_dir, skin_id, fb, &["reversearrow"], true),
+        sliderscorepoint: resolve_sprite(skin_dir, skin_id, fb, &["sliderscorepoint"], true),
+        followpoint: resolve_sprite(skin_dir, skin_id, fb, &["followpoint", "followpoint-0"], true),
+        hit0: resolve_sprite(skin_dir, skin_id, fb, &["hit0", "hit0-0"], true),
+        hit50: resolve_sprite(skin_dir, skin_id, fb, &["hit50", "hit50-0"], true),
+        hit100: resolve_sprite(skin_dir, skin_id, fb, &["hit100", "hit100-0"], true),
+        hit300: resolve_sprite(skin_dir, skin_id, fb, &["hit300", "hit300-0"], true),
         digits,
     };
 
@@ -619,12 +672,12 @@ pub fn build_skin_manifest(ctx: &Context, skin_id: &str) -> Result<SkinManifest,
     for set in ["normal", "soft", "drum"] {
         for kind in ["hitnormal", "hitwhistle", "hitfinish", "hitclap", "slidertick"] {
             let key = format!("{set}-{kind}");
-            if let Some(url) = resolve_sound(&skin_dir, skin_id, fb, &key) {
+            if let Some(url) = resolve_sound(skin_dir, skin_id, fb, &key) {
                 sounds.insert(key, url);
             }
         }
     }
-    if let Some(url) = resolve_sound(&skin_dir, skin_id, fb, "combobreak") {
+    if let Some(url) = resolve_sound(skin_dir, skin_id, fb, "combobreak") {
         sounds.insert("combobreak".to_owned(), url);
     }
 
@@ -634,7 +687,7 @@ pub fn build_skin_manifest(ctx: &Context, skin_id: &str) -> Result<SkinManifest,
         clean_skin_label(skin_id)
     };
 
-    Ok(SkinManifest {
+    SkinManifest {
         id: skin_id.to_owned(),
         label,
         general: ini.general,
@@ -642,7 +695,7 @@ pub fn build_skin_manifest(ctx: &Context, skin_id: &str) -> Result<SkinManifest,
         fonts: ini.fonts,
         sprites,
         sounds,
-    })
+    }
 }
 
 /// Safely read a single sprite or hitsound file from a validated skin directory.
@@ -664,8 +717,11 @@ pub async fn read_skin_asset(
         }
     }
 
-    let (canon_path, _) =
-        find_file_case_insensitive(&skin_dir, &clean).ok_or((404, "Skin asset not found"))?;
+    let (canon_path, _) = tokio::task::spawn_blocking(move || find_file_case_insensitive(&skin_dir, &clean))
+        .await
+        .ok()
+        .flatten()
+        .ok_or((404, "Skin asset not found"))?;
     let content_type = is_allowed_asset_ext(&canon_path).ok_or((403, "Disallowed file type"))?;
 
     let meta = tokio::fs::metadata(&canon_path)

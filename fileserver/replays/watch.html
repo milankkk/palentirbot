@@ -16,8 +16,9 @@
 {{- $hasThumb := fileExists $thumbPath -}}
 {{- $hasWebp := fileExists $webpPath -}}
 {{- $meta := dict -}}
+{{- $rawMeta := "" -}}
 {{- if $hasMeta -}}
-  {{- $rawMeta := trim (readFile $metaPath) -}}
+  {{- $rawMeta = trim (readFile $metaPath) -}}
   {{- if and (hasPrefix "{" $rawMeta) (hasSuffix "}" $rawMeta) -}}
     {{- $meta = $rawMeta | fromJson -}}
   {{- end -}}
@@ -56,6 +57,9 @@
 {{- $host := "replays.insertdomainname.be" -}}
 {{- if and .Req.Host (regexMatch "^(replays\\.insertdomainname\\.be|localhost(:[0-9]+)?|127\\.0\\.0\\.1(:[0-9]+)?)$" .Req.Host) -}}
   {{- $host = .Req.Host -}}
+{{- end -}}
+{{- if regexMatch "^(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$" $host -}}
+  {{- $scheme = "http" -}}
 {{- end -}}
 {{- $base := printf "%s://%s" $scheme $host -}}
 {{- $rawShortId := toString (or (index $meta "short_id") "") -}}
@@ -248,7 +252,7 @@
       transition: all 0.14s;
     }
     .nav-btn:hover { color: var(--text); border-color: var(--border-hover); background: rgba(150, 223, 227, 0.1); }
-    .nav-btn[disabled] { opacity: 0.32; pointer-events: none; }
+    .nav-btn[aria-disabled="true"] { opacity: 0.32; pointer-events: none; }
 
     /* Player Frame */
     .player-card {
@@ -765,15 +769,15 @@
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=4">
+  <link rel="stylesheet" href="/themes.css?v=6">
 </head>
 <body>
   <div class="wrap">
     <header class="topbar">
       <a class="back-btn" href="/">&larr; Gallery</a>
       <div class="top-nav">
-        <a class="nav-btn" id="prev-replay-btn" href="/" disabled title="Newer replay (Shift+P)">&larr; Prev</a>
-        <a class="nav-btn" id="next-replay-btn" href="/" disabled title="Older replay (Shift+N)">Next &rarr;</a>
+        <a class="nav-btn" id="prev-replay-btn" href="/" aria-disabled="true" tabindex="-1" title="Newer replay (Shift+P)">&larr; Prev</a>
+        <a class="nav-btn" id="next-replay-btn" href="/" aria-disabled="true" tabindex="-1" title="Older replay (Shift+N)">Next &rarr;</a>
         <a class="nav-btn" href="/render">Render</a>
         <a class="nav-btn" href="/analyzer">Analyzer</a>
         <a class="nav-btn" href="/config">Config</a>
@@ -941,7 +945,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script id="replay-meta" type="application/json">{{- if $hasMeta -}}{{ readFile $metaPath | replace "<" "\\u003c" }}{{- else -}}{}{{- end -}}</script>
+  <script id="replay-meta" type="application/json">{{- if $rawMeta -}}{{ $rawMeta | replace "<" "\\u003c" }}{{- else -}}{}{{- end -}}</script>
   <script>
     (function () {
       const SLUG = {{printf "%q" $slug | replace "<" "\\u003c"}};
@@ -1238,7 +1242,7 @@
 
       const startAt = parseTimestampParam();
       let didInitPlay = false;
-      video.addEventListener("loadedmetadata", () => {
+      function onVideoMetaReady() {
         if (startAt != null && isFinite(video.duration)) {
           video.currentTime = Math.max(0, Math.min(video.duration - 0.1, startAt));
         }
@@ -1250,7 +1254,9 @@
             p.catch(() => { playOverlay.classList.add("show"); });
           }
         }
-      });
+      }
+      video.addEventListener("loadedmetadata", onVideoMetaReady);
+      if (video.readyState >= 1) onVideoMetaReady();
 
       playOverlay.addEventListener("click", () => {
         playOverlay.classList.remove("show");
@@ -1299,7 +1305,7 @@
       }
 
       function enforceABLoop() {
-        if (loopA != null && loopB != null && loopB > loopA + 0.05) {
+        if (loopA != null && loopB != null && loopB > loopA + 0.05 && !video.paused) {
           if (video.currentTime >= loopB || video.currentTime < loopA - 0.15) {
             video.currentTime = loopA;
           }
@@ -1309,7 +1315,7 @@
       function updateTimecode() {
         const cur = video.currentTime || 0;
         const frame = Math.round(cur * fps);
-        timecodeEl.innerHTML = "<strong>" + fmtTc(cur) + "</strong> &middot; F" + frame;
+        timecodeEl.textContent = fmtTc(cur) + " · F" + frame;
       }
 
       if (typeof video.requestVideoFrameCallback === "function") {
@@ -1321,11 +1327,18 @@
         video.requestVideoFrameCallback(onFrame);
       }
       video.addEventListener("timeupdate", () => { updateTimecode(); enforceABLoop(); });
+      video.addEventListener("ended", () => {
+        if (loopA != null && loopB != null && loopB > loopA + 0.05) {
+          video.currentTime = loopA;
+          video.play().catch(() => {});
+        }
+      });
       video.addEventListener("seeked", updateTimecode);
 
       function stepFrame(delta) {
         video.pause();
-        const next = Math.max(0, Math.min(video.duration || 0, (video.currentTime || 0) + delta * frameDur));
+        const maxDur = Number.isFinite(video.duration) ? video.duration : Infinity;
+        const next = Math.max(0, Math.min(maxDur, (video.currentTime || 0) + delta * frameDur));
         video.currentTime = next;
         updateTimecode();
         showHud((delta > 0 ? "+1" : "-1") + " frame (" + fmtTc(next) + ")");
@@ -1379,7 +1392,10 @@
         dragStartY = e.clientY;
         applyZoomTransform();
       });
-      stage.addEventListener("pointerup", () => { isDragging = false; stage.classList.remove("dragging"); });
+      const endStageDrag = () => { isDragging = false; stage.classList.remove("dragging"); };
+      stage.addEventListener("pointerup", endStageDrag);
+      stage.addEventListener("pointercancel", endStageDrag);
+      stage.addEventListener("lostpointercapture", endStageDrag);
       stage.addEventListener("dblclick", () => {
         if (ZOOMS[zoomIdx] > 1) { zoomIdx = 0; applyZoomTransform(); showHud("Zoom Reset 1×"); }
       });
@@ -1473,14 +1489,16 @@
               prevHref = "/watch/" + encodeURIComponent(list[idx - 1].short_id || list[idx - 1].slug);
               const pb = document.getElementById("prev-replay-btn");
               pb.href = prevHref;
-              pb.removeAttribute("disabled");
+              pb.removeAttribute("aria-disabled");
+              pb.removeAttribute("tabindex");
               pb.title = "Newer: " + (list[idx - 1].map_title || list[idx - 1].slug) + " (Shift+P)";
             }
             if (idx < list.length - 1) {
               nextHref = "/watch/" + encodeURIComponent(list[idx + 1].short_id || list[idx + 1].slug);
               const nb = document.getElementById("next-replay-btn");
               nb.href = nextHref;
-              nb.removeAttribute("disabled");
+              nb.removeAttribute("aria-disabled");
+              nb.removeAttribute("tabindex");
               nb.title = "Older: " + (list[idx + 1].map_title || list[idx + 1].slug) + " (Shift+N)";
             }
           }
@@ -1510,7 +1528,7 @@
               ? "/" + encodeURIComponent(item.slug) + ".jpg"
               : "/fallback-thumb.jpg";
             im.alt = item.map_title || item.title || item.slug;
-            im.onerror = function () { this.src = "/fallback-thumb.jpg"; };
+            im.onerror = function () { this.onerror = null; this.src = "/fallback-thumb.jpg"; };
             th.appendChild(im);
             if (item.duration) {
               const dur = document.createElement("span");
@@ -1590,6 +1608,6 @@
       }, true);
     })();
   </script>
-  <script src="/render-shared.js?v=8"></script>
+  <script src="/render-shared.js?v=10"></script>
 </body>
 </html>

@@ -227,13 +227,16 @@
     };
     try {
       const db = await openDropDb();
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(DB_STORE, "readwrite");
-        tx.objectStore(DB_STORE).put(record, "latest");
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-      db.close();
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(DB_STORE, "readwrite");
+          tx.objectStore(DB_STORE).put(record, "latest");
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
       return record;
     } catch (_) {
       const b64 = arrayBufferToBase64(buffer);
@@ -248,13 +251,17 @@
   async function loadPendingReplay() {
     try {
       const db = await openDropDb();
-      const rec = await new Promise((resolve, reject) => {
-        const tx = db.transaction(DB_STORE, "readonly");
-        const req = tx.objectStore(DB_STORE).get("latest");
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
-      });
-      db.close();
+      let rec = null;
+      try {
+        rec = await new Promise((resolve, reject) => {
+          const tx = db.transaction(DB_STORE, "readonly");
+          const req = tx.objectStore(DB_STORE).get("latest");
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => reject(req.error);
+        });
+      } finally {
+        db.close();
+      }
       if (rec && rec.buffer && Date.now() - (rec.savedAt || 0) < PENDING_TTL_MS) {
         return rec;
       }
@@ -279,13 +286,16 @@
     try { sessionStorage.removeItem("osu_pending_osr_v1"); } catch (_) {}
     try {
       const db = await openDropDb();
-      await new Promise((resolve) => {
-        const tx = db.transaction(DB_STORE, "readwrite");
-        tx.objectStore(DB_STORE).delete("latest");
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      });
-      db.close();
+      try {
+        await new Promise((resolve) => {
+          const tx = db.transaction(DB_STORE, "readwrite");
+          tx.objectStore(DB_STORE).delete("latest");
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      } finally {
+        db.close();
+      }
     } catch (_) {}
   }
 
@@ -321,7 +331,8 @@
       const val = encodeURIComponent(
         "save=" + (saveConfig ? "1" : "0") + "&skip=" + (skipSettings ? "1" : "0")
       );
-      document.cookie = COOKIE_KEY + "=" + val + "; Path=/; Max-Age=31536000; SameSite=Lax";
+      const sec = location.protocol === "https:" ? "; Secure" : "";
+      document.cookie = COOKIE_KEY + "=" + val + "; Path=/; Max-Age=31536000; SameSite=Lax" + sec;
     } catch (_) {}
   }
 
@@ -789,34 +800,45 @@
     window.dispatchEvent(new CustomEvent("osu-auth-change", { detail: authState }));
   }
 
+  let inflightAuthRefresh = null;
+
   async function refreshAuthStatus() {
-    try {
-      const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
-      const data = await res.json();
-      if (res.ok && data && data.ok) {
-        authState = {
-          loaded: true,
-          ok: true,
-          logged_in: Boolean(data.logged_in && data.user),
-          user: data.logged_in ? data.user : null,
-        };
-      } else {
+    if (inflightAuthRefresh) return inflightAuthRefresh;
+    inflightAuthRefresh = (async () => {
+      try {
+        const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
+        const data = await res.json();
+        if (res.ok && data && data.ok) {
+          authState = {
+            loaded: true,
+            ok: true,
+            logged_in: Boolean(data.logged_in && data.user),
+            user: data.logged_in ? data.user : null,
+          };
+        } else {
+          authState = { loaded: true, ok: false, logged_in: false, user: null };
+        }
+      } catch (_) {
         authState = { loaded: true, ok: false, logged_in: false, user: null };
       }
-    } catch (_) {
-      authState = { loaded: true, ok: false, logged_in: false, user: null };
+      notifyAuthChanged();
+      return authState;
+    })();
+    try {
+      return await inflightAuthRefresh;
+    } finally {
+      inflightAuthRefresh = null;
     }
-    notifyAuthChanged();
-    return authState;
   }
 
   async function logoutOsu() {
     try {
-      await fetch("/api/auth/logout", {
+      const res = await fetch("/api/auth/logout", {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
       });
+      if (!res.ok) throw new Error("Logout failed");
       authState = { loaded: true, ok: true, logged_in: false, user: null };
       userPickedThemeThisSession = false;
       notifyAuthChanged();

@@ -305,7 +305,7 @@
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=4">
+  <link rel="stylesheet" href="/themes.css?v=6">
 </head>
 <body>
   <div class="wrap">
@@ -507,7 +507,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="/render-shared.js?v=8"></script>
+  <script src="/render-shared.js?v=10"></script>
   <script>
     (function () {
       const Shared = window.OsuRenderShared;
@@ -516,6 +516,7 @@
       let osuLoggedIn = false;
       let userChoseResolution = false;
       let importedRawJson = "";
+      let formTouched = false;
 
       let toastTimer = null;
       function showToast(msg) {
@@ -719,7 +720,11 @@
         try {
           const text = await file.text();
           const parsed = JSON.parse(text);
-          if (parsed && parsed.settings && typeof parsed.settings === "object") {
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error("Expected a JSON object");
+          }
+          formTouched = true;
+          if (parsed.settings && typeof parsed.settings === "object" && !Array.isArray(parsed.settings)) {
             applyToForm(parsed.settings, parsed.options || null);
             importedRawJson = typeof parsed.rawSettingsJson === "string" ? parsed.rawSettingsJson : "";
           } else {
@@ -995,14 +1000,18 @@
             pg.appendChild(btn);
           });
 
-          const stored = Shared.loadStoredConfig();
-          userChoseResolution = Boolean(stored.userChoseResolution);
-          chkSave.checked = stored.saveConfig;
-          chkSkip.checked = stored.saveConfig && stored.skipSettings;
-          importedRawJson = stored.rawSettingsJson || "";
-          applyToForm(stored.settings || serverConfig.defaults, stored.options);
-          updateJsonStatus();
+          if (!formTouched) {
+            const stored = Shared.loadStoredConfig();
+            userChoseResolution = Boolean(stored.userChoseResolution);
+            chkSave.checked = stored.saveConfig;
+            chkSkip.checked = stored.saveConfig && stored.skipSettings;
+            importedRawJson = stored.rawSettingsJson || "";
+            applyToForm(stored.settings || serverConfig.defaults, stored.options);
+            updateJsonStatus();
+          }
         });
+      document.addEventListener("input", () => { formTouched = true; }, true);
+      document.addEventListener("change", () => { formTouched = true; }, true);
     })();
   </script>
 </body>

@@ -368,7 +368,7 @@
       vertical-align: middle;
     }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=5">
+  <link rel="stylesheet" href="/themes.css?v=6">
 </head>
 <body>
   <div class="anl-wrap">
@@ -505,8 +505,8 @@
     </div>
   </div>
 
-  <script src="/render-shared.js?v=8"></script>
-  <script src="/analyzer-shared.js?v=2"></script>
+  <script src="/render-shared.js?v=10"></script>
+  <script src="/analyzer-shared.js?v=3"></script>
   <script>
     (function () {
       const A = window.OsuAnalyzer;
@@ -545,12 +545,17 @@
         loaderStatus.innerHTML = (mode === "loading" ? '<span class="anl-spinner"></span>' : "") + "<span>" + A.escapeHtml(msg) + "</span>";
       }
 
+      let missLoadSeq = 0;
+
       function resetToFreshSession() {
+        missLoadSeq++;
         if (gridObserver) { gridObserver.disconnect(); gridObserver = null; }
         analysis = null;
         filteredIndices = [];
         selectedPos = 0;
         activeFilter = "all";
+        gridOverview.innerHTML = "";
+        document.getElementById("miss-list").innerHTML = "";
         A.clearUrlQuery();
         A.initAnalyzerNav(null);
         document.getElementById("tab-miss-count").style.display = "none";
@@ -617,12 +622,15 @@
         chips.forEach((c) => {
           const btn = document.createElement("button");
           btn.type = "button";
+          btn.dataset.filterId = c.id;
           btn.className = "chip-btn" + (activeFilter === c.id ? " active" : "");
           btn.textContent = c.lbl;
           btn.addEventListener("click", () => {
             activeFilter = c.id;
             selectedPos = 0;
-            renderSummary();
+            chipBox.querySelectorAll(".chip-btn").forEach((b) => {
+              b.classList.toggle("active", b.dataset.filterId === activeFilter);
+            });
             computeFiltered();
             renderList();
             renderInspector();
@@ -682,7 +690,18 @@
       }
 
       function renderInspector() {
-        if (!analysis || !filteredIndices.length) return;
+        if (!analysis) return;
+        if (!filteredIndices.length) {
+          const ctx = missCanvas.getContext("2d");
+          if (ctx) ctx.clearRect(0, 0, missCanvas.width, missCanvas.height);
+          document.getElementById("detail-title").textContent = "No matching events";
+          document.getElementById("detail-desc").textContent = "No misses or sliderbreaks match the selected filter.";
+          document.getElementById("btn-prev").disabled = true;
+          document.getElementById("btn-next").disabled = true;
+          document.getElementById("btn-dl-canvas").disabled = true;
+          return;
+        }
+        document.getElementById("btn-dl-canvas").disabled = false;
         const idx = filteredIndices[selectedPos];
         const m = analysis.misses[idx];
         const vm = A.getVerdictMeta(m.verdict, m.is_sliderbreak);
@@ -944,19 +963,27 @@
       window.addEventListener("osu-theme-change", () => {
         if (drawOpts.themeMode === "site") redrawCurrent();
       });
+      let resizeRafId = null;
       window.addEventListener("resize", () => {
-        if (analysis && viewMode === "inspector") renderInspector();
+        if (resizeRafId != null) return;
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = null;
+          if (analysis && viewMode === "inspector") renderInspector();
+        });
       });
 
       async function handleOsr(file) {
+        const mySeq = ++missLoadSeq;
         workspace.classList.remove("ready");
         loaderShell.classList.remove("collapsed");
         setStatus("Analyzing " + file.name + "…", "loading");
         try {
           const payload = await A.analyzeOsrFile(file);
+          if (mySeq !== missLoadSeq) return;
           setStatus("", "");
           loadAnalysis(payload, 0);
         } catch (err) {
+          if (mySeq !== missLoadSeq) return;
           setStatus(err.message || "Failed to analyze replay.", "error");
         }
       }
@@ -971,12 +998,15 @@
         e.preventDefault();
         const val = document.getElementById("miss-score-input").value.trim();
         if (!val) return;
+        const mySeq = ++missLoadSeq;
         setStatus("Fetching replay & beatmap…", "loading");
         try {
           const payload = await A.analyzeScoreUrl(val);
+          if (mySeq !== missLoadSeq) return;
           setStatus("", "");
           loadAnalysis(payload, 0);
         } catch (err) {
+          if (mySeq !== missLoadSeq) return;
           setStatus(err.message || "Failed to analyze score.", "error");
         }
       });
@@ -989,13 +1019,16 @@
       A.initAnalyzerNav(qId || null);
 
       if (qId) {
+        const mySeq = ++missLoadSeq;
         setStatus("Loading miss analysis…", "loading");
         A.fetchSession(qId)
           .then((payload) => {
+            if (mySeq !== missLoadSeq) return;
             setStatus("", "");
-            loadAnalysis(payload, qMiss);
+            loadAnalysis(payload, isFinite(qMiss) ? qMiss : 0);
           })
           .catch((err) => {
+            if (mySeq !== missLoadSeq) return;
             A.clearUrlQuery();
             A.initAnalyzerNav(null);
             setStatus(err.message || "Session expired. Upload a .osr to start a new analysis.", "error");

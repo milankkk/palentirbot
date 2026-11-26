@@ -337,8 +337,22 @@
     if (!res.ok || !data || !data.ok || !data.analysis) {
       throw new Error((data && data.error) || "Failed to analyze replay.");
     }
-    const prepared = prepareAnalysis(data.analysis);
+  const MAX_SESSION_MEM_CACHE = 6;
+  function putSessionMemCache(prepared) {
+    if (!prepared || !prepared.session_id) return;
+    if (sessionMemCache.has(prepared.session_id)) {
+      sessionMemCache.delete(prepared.session_id);
+    }
     sessionMemCache.set(prepared.session_id, prepared);
+    while (sessionMemCache.size > MAX_SESSION_MEM_CACHE) {
+      const oldestKey = sessionMemCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      sessionMemCache.delete(oldestKey);
+    }
+  }
+
+    const prepared = prepareAnalysis(data.analysis);
+    putSessionMemCache(prepared);
     saveLastSessionMeta(prepared);
     return prepared;
   }
@@ -357,7 +371,7 @@
       throw new Error((data && data.error) || "Failed to fetch or analyze osu! score.");
     }
     const prepared = prepareAnalysis(data.analysis);
-    sessionMemCache.set(prepared.session_id, prepared);
+    putSessionMemCache(prepared);
     saveLastSessionMeta(prepared);
     return prepared;
   }
@@ -365,7 +379,12 @@
   async function fetchSession(sessionId) {
     const id = String(sessionId || "").trim();
     if (!id) throw new Error("Missing analysis session ID.");
-    if (sessionMemCache.has(id)) return sessionMemCache.get(id);
+    if (sessionMemCache.has(id)) {
+      const hit = sessionMemCache.get(id);
+      sessionMemCache.delete(id);
+      sessionMemCache.set(id, hit);
+      return hit;
+    }
     const res = await fetch("/api/analyzer/session/" + encodeURIComponent(id), {
       credentials: "same-origin",
       cache: "no-store",
@@ -375,7 +394,7 @@
       throw new Error((data && data.error) || "Analysis session expired or not found.");
     }
     const prepared = prepareAnalysis(data.analysis);
-    sessionMemCache.set(prepared.session_id, prepared);
+    putSessionMemCache(prepared);
     saveLastSessionMeta(prepared);
     return prepared;
   }

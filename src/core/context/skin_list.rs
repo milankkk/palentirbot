@@ -46,6 +46,7 @@ impl SkinList {
 
     pub fn clear(&mut self) {
         self.skins = None;
+        crate::core::analyzer::skin::clear_skin_caches();
 
         info!("Cleared skin list cache");
     }

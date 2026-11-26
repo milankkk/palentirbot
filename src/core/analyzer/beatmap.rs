@@ -198,6 +198,7 @@ pub struct ParsedBeatmap {
 use super::lazer::{LazerRulesetConfig, MirrorAxis};
 
 impl ParsedBeatmap {
+    #[allow(dead_code)]
     pub fn parse(osu_bytes: &[u8], mods: u32) -> eyre::Result<Self> {
         let cfg = LazerRulesetConfig::stable(mods);
         Self::parse_with_lazer(osu_bytes, mods, &cfg)

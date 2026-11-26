@@ -523,11 +523,16 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
 
     command.defer(&ctx, is_ephemeral).await?;
 
-    if let Some(len) = ctx.ai().queue().full_len() {
-        let builder = MessageBuilder::new().content(format_queue_full(len));
-        command.update(&ctx, &builder).await?;
-        return Ok(());
-    }
+    // Enter the fair FIFO AI queue BEFORE downloading attachments to avoid wasting bandwidth if rejected.
+    let ticket = match try_enter_ai_queue(&ctx, user.id).await {
+        Ok(ticket) => ticket,
+        Err(content) => {
+            command
+                .update(&ctx, &MessageBuilder::new().content(content))
+                .await?;
+            return Ok(());
+        }
+    };
 
     let images = if let Some(ref att) = image {
         collect_images_from_attachments(&ctx, std::slice::from_ref(att)).await
@@ -565,17 +570,6 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
 
     let attached_file_names: Vec<String> = text_files.iter().map(|f| f.filename.clone()).collect();
 
-    // Enter the fair FIFO AI queue to avoid overloading the backend
-    let ticket = match try_enter_ai_queue(&ctx, user.id).await {
-        Ok(ticket) => ticket,
-        Err(content) => {
-            command
-                .update(&ctx, &MessageBuilder::new().content(content))
-                .await?;
-            return Ok(());
-        }
-    };
-
     let position = ticket.position();
     if position > 0 {
         let content = format!("⏳ Waiting in AI queue (position #{position})...");
@@ -583,8 +577,19 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
         let _ = command.update(&ctx, &builder).await;
     }
 
-    // Wait until it is this request's turn
-    let _permit = ticket.wait().await;
+    // Wait until it is this request's turn (bounded well within Discord's 15-minute token lifetime)
+    let _permit = match tokio::time::timeout(Duration::from_secs(720), ticket.wait()).await {
+        Ok(permit) => permit,
+        Err(_) => {
+            let _ = command
+                .error(
+                    &ctx,
+                    "Timed out waiting in the AI queue. Please try again in a moment.",
+                )
+                .await;
+            return Ok(());
+        }
+    };
 
     let (stream_tx, updater_handle) = spawn_stream_updater(
         StreamTarget::Interaction {
@@ -2030,22 +2035,8 @@ fn build_history_messages(
     }
 }
 
-async fn acquire_gpu_lock<'a>(
-    ctx: &'a Context,
-    stream_tx: Option<&UnboundedSender<AiStreamEvent>>,
-) -> tokio::sync::MutexGuard<'a, ()> {
-    match ctx.gpu_lock().try_lock() {
-        Ok(guard) => guard,
-        Err(_) => {
-            if let Some(tx) = stream_tx {
-                let _ = tx.send(AiStreamEvent::Status(
-                    "🧠 Waiting for active render/screenshot to finish GPU work...".to_owned(),
-                ));
-            }
-            ctx.gpu_lock().lock().await
-        }
-    }
-}
+// GPU lock is acquired per-LLM inference round inside `OllamaClient::ask_with_stream`
+// so web searches, page browsing, and osu! API tool calls never block GPU replay rendering.
 
 /// Core entry point accepting image attachments and search-mode overrides.
 pub async fn execute_ai_question_with_options(
@@ -2238,12 +2229,10 @@ pub async fn execute_ai_question_with_options(
     }
     messages.push(AiMessage::user_with_images(current_user_msg, opts.images));
 
-    let _gpu_guard = acquire_gpu_lock(ctx, opts.stream_tx.as_ref()).await;
-
     let osu_client = ctx.osu();
-    let reply = ctx
-        .ai()
-        .ask_with_stream(
+    let reply = tokio::time::timeout(
+        Duration::from_secs(600),
+        ctx.ai().ask_with_stream(
             channel_id,
             &messages,
             opts.search_mode,
@@ -2255,9 +2244,11 @@ pub async fn execute_ai_question_with_options(
                 include_osu_tools,
             }),
             opts.stream_tx,
-        )
-        .await?;
-    drop(_gpu_guard);
+            Some(ctx.gpu_lock()),
+        ),
+    )
+    .await
+    .map_err(|_| eyre::eyre!("AI request exceeded the 10-minute overall deadline"))??;
 
     let mut answer = clean_ai_response(&reply.content);
     if answer.trim().is_empty() {

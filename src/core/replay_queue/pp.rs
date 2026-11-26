@@ -6,7 +6,12 @@ use std::{
 use eyre::{Context as _, Result};
 use rosu_pp::Beatmap;
 use rosu_v2::prelude::GameModsLegacy;
-use tokio::{sync::OnceCell, time::Duration};
+use tokio::{
+    sync::{OnceCell, Semaphore},
+    time::Duration,
+};
+
+static DOTNET_SIM_SEM: Semaphore = Semaphore::const_new(3);
 
 use super::{adaptive::show_pp_select_menu, data::ReplaySlim, PpTriple};
 
@@ -55,6 +60,9 @@ async fn calc_single_latest_pp(
     mode: SimulateMode,
     is_lazer: bool,
 ) -> Option<(f64, Option<f64>, Option<f64>, Option<f64>)> {
+    let Ok(_dotnet_permit) = DOTNET_SIM_SEM.acquire().await else {
+        return None;
+    };
     let mut cmd = tokio::process::Command::new(dotnet_path);
     cmd.env("DOTNET_ROLL_FORWARD", "Major");
     cmd.arg(perf_calc_path);

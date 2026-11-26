@@ -1567,6 +1567,7 @@ impl OllamaClient {
         search_mode: SearchMode,
         osu: Option<OsuToolContext<'_>>,
         stream_tx: Option<UnboundedSender<AiStreamEvent>>,
+        gpu_lock: Option<&tokio::sync::Mutex<()>>,
     ) -> Result<AiReply> {
         let mut working_messages = messages.to_vec();
         let mut session = ToolExecSession::new(channel_id, search_mode, osu, stream_tx.as_ref());
@@ -1607,6 +1608,7 @@ impl OllamaClient {
         let num_predict = cfg.num_predict;
 
         for round in 0..MAX_TOOL_ROUNDS {
+            let gpu_guard = Self::acquire_gpu_if_needed(gpu_lock, stream_tx.as_ref()).await;
             if round == 0 {
                 session.emit_status("🧠 Waiting for AI model...");
             }
@@ -1619,6 +1621,7 @@ impl OllamaClient {
                     stream_tx.as_ref(),
                 )
                 .await?;
+            drop(gpu_guard);
             self.record_stats(channel_id, &resp).await;
 
             let mut executed = Vec::new();
@@ -1722,6 +1725,7 @@ impl OllamaClient {
             ));
         }
 
+        let gpu_guard = Self::acquire_gpu_if_needed(gpu_lock, stream_tx.as_ref()).await;
         session.emit_status("⚡ Writing response...");
         let fallback = self
             .send_chat_request(
@@ -1732,18 +1736,44 @@ impl OllamaClient {
                 stream_tx.as_ref(),
             )
             .await?;
+        drop(gpu_guard);
         self.record_stats(channel_id, &fallback).await;
         Ok(Self::finalize_reply(&fallback.message.content, session.state))
     }
 
+    async fn acquire_gpu_if_needed<'a>(
+        gpu_lock: Option<&'a tokio::sync::Mutex<()>>,
+        stream_tx: Option<&UnboundedSender<AiStreamEvent>>,
+    ) -> Option<tokio::sync::MutexGuard<'a, ()>> {
+        let lock = gpu_lock?;
+        match lock.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(_) => {
+                if let Some(tx) = stream_tx {
+                    let _ = tx.send(AiStreamEvent::Status(
+                        "🎬 Waiting for replay render to finish on GPU...".to_owned(),
+                    ));
+                }
+                Some(lock.lock().await)
+            }
+        }
+    }
+
     async fn record_stats(&self, channel_id: Id<ChannelMarker>, response: &OllamaResponse) {
+        const MAX_LAST_STATS_CHANNELS: usize = 512;
         if let Some(prompt_tokens) = response.prompt_eval_count {
             let stats = LastGenerationStats {
                 prompt_tokens,
                 response_tokens: response.eval_count.unwrap_or(0),
                 eval_duration_ms: response.eval_duration.map(|ns| ns / 1_000_000).unwrap_or(0),
             };
-            self.last_stats.write().await.insert(channel_id, stats);
+            let mut guard = self.last_stats.write().await;
+            if guard.len() >= MAX_LAST_STATS_CHANNELS && !guard.contains_key(&channel_id) {
+                if let Some(evict_key) = guard.keys().next().copied() {
+                    guard.remove(&evict_key);
+                }
+            }
+            guard.insert(channel_id, stats);
         }
     }
 

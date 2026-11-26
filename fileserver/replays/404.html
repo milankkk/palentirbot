@@ -312,7 +312,7 @@
       .search-row { flex-direction: column; }
     }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=4">
+  <link rel="stylesheet" href="/themes.css?v=6">
 </head>
 <body>
   <nav class="nav">
@@ -438,7 +438,7 @@
               ? "/" + encodeURIComponent(item.slug) + ".jpg"
               : "/fallback-thumb.jpg";
             img.alt = item.map_title || item.title || item.slug;
-            img.onerror = function () { this.src = "/fallback-thumb.jpg"; };
+            img.onerror = function () { this.onerror = null; this.src = "/fallback-thumb.jpg"; };
             thumb.appendChild(img);
 
             if (item.duration) {
@@ -471,6 +471,6 @@
         .catch(() => {});
     })();
   </script>
-  <script src="/render-shared.js?v=8"></script>
+  <script src="/render-shared.js?v=10"></script>
 </body>
 </html>

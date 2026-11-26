@@ -564,7 +564,7 @@
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=4">
+  <link rel="stylesheet" href="/themes.css?v=6">
 </head>
 <body>
   <div class="wrap">
@@ -980,13 +980,17 @@
 
           thumbA.append(spriteLayer, scrubBar);
           let spriteLoaded = false;
+          let cachedRect = null;
 
+          thumbA.addEventListener("mouseenter", () => {
+            cachedRect = thumbA.getBoundingClientRect();
+          });
           thumbA.addEventListener("mousemove", (ev) => {
             if (!spriteLoaded) {
               spriteLoaded = true;
               spriteLayer.style.backgroundImage = 'url("/sprites/' + slugEnc + '.webp")';
             }
-            const rect = thumbA.getBoundingClientRect();
+            const rect = cachedRect || (cachedRect = thumbA.getBoundingClientRect());
             const ratio = Math.max(0, Math.min(0.999, (ev.clientX - rect.left) / Math.max(1, rect.width)));
             const idx = Math.floor(ratio * frames);
             const posPct = frames > 1 ? (idx / (frames - 1)) * 100 : 0;
@@ -994,7 +998,10 @@
             scrubFill.style.width = ((idx + 1) / frames * 100).toFixed(1) + "%";
             thumbA.classList.add("scrubbing");
           });
-          thumbA.addEventListener("mouseleave", () => thumbA.classList.remove("scrubbing"));
+          thumbA.addEventListener("mouseleave", () => {
+            cachedRect = null;
+            thumbA.classList.remove("scrubbing");
+          });
         }
 
         const grad = document.createElement("div");
@@ -1236,8 +1243,8 @@
       applyFilters();
     })();
   </script>
-  <script src="/render-shared.js?v=9"></script>
-  <script src="/analyzer-shared.js?v=2"></script>
+  <script src="/render-shared.js?v=10"></script>
+  <script src="/analyzer-shared.js?v=3"></script>
   <script>
     (function () {
       const Shared = window.OsuRenderShared;

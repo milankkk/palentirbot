@@ -488,7 +488,7 @@
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=4">
+  <link rel="stylesheet" href="/themes.css?v=6">
 </head>
 <body>
   <div class="wrap">
@@ -743,7 +743,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="/render-shared.js?v=8"></script>
+  <script src="/render-shared.js?v=10"></script>
   <script>
     (function () {
       const Shared = window.OsuRenderShared;
@@ -1063,15 +1063,24 @@
         subEl.textContent = "Inspecting .osr replay…";
         setStage("configure");
 
-        // Inspect replay via backend
+        // Inspect replay via backend (sequence-guarded & abortable so rapid drops can't race)
+        const myInspectSeq = ++window.__renderInspectSeq || (window.__renderInspectSeq = 1);
+        if (window.__renderInspectAbort) {
+          try { window.__renderInspectAbort.abort(); } catch (_) {}
+        }
+        const inspectController = new AbortController();
+        window.__renderInspectAbort = inspectController;
+
         let inspectOk = true;
         try {
           const res = await fetch("/api/web-render/inspect", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ filename: name, osr_base64: b64 }),
+            signal: inspectController.signal,
           });
           const data = await res.json();
+          if (myInspectSeq !== window.__renderInspectSeq) return;
           if (!res.ok || !data.ok) {
             inspectOk = false;
             showError(data.error || "Could not parse replay file.");
@@ -1103,9 +1112,12 @@
               : null,
           ].filter(Boolean);
           subEl.textContent = subParts.join(" · ");
-        } catch (_) {
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+          if (myInspectSeq !== window.__renderInspectSeq) return;
           subEl.textContent = (size / 1024).toFixed(1) + " KB .osr ready to render";
         }
+        if (myInspectSeq !== window.__renderInspectSeq) return;
 
         // If user enabled "Skip settings from the next render on", auto-start cleanly!
         const stored = Shared.loadStoredConfig();
@@ -1198,16 +1210,25 @@
         }
       }
 
+      let pollSeq = 0;
       function stopTimers() {
-        clearInterval(pollTimer); pollTimer = null;
+        pollSeq++;
+        clearTimeout(pollTimer); pollTimer = null;
         clearInterval(elapsedTimer); elapsedTimer = null;
         clearInterval(redirectTimer); redirectTimer = null;
       }
 
       function startPollingJob() {
         stopTimers();
-        pollJobOnce();
-        pollTimer = setInterval(pollJobOnce, 1000);
+        const myPollSeq = pollSeq;
+        const loop = async () => {
+          if (myPollSeq !== pollSeq || !activeJobId) return;
+          await pollJobOnce();
+          if (myPollSeq === pollSeq && activeJobId) {
+            pollTimer = setTimeout(loop, 1000);
+          }
+        };
+        loop();
       }
 
       async function pollJobOnce() {

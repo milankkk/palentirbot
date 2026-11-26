@@ -183,11 +183,30 @@ pub fn get_cached_session(id: &str) -> Option<Arc<CachedAnalysis>> {
     Some(Arc::clone(entry))
 }
 
+fn estimate_session_bytes(entry: &CachedAnalysis) -> usize {
+    let p = &entry.payload;
+    64 * 1024
+        + p.frames.t.len().saturating_mul(24)
+        + p.objects.len().saturating_mul(192)
+        + p.hits.len().saturating_mul(64)
+        + p.misses.len().saturating_mul(160)
+        + entry.map.objects.len().saturating_mul(192)
+        + entry.frames.len().saturating_mul(24)
+}
+
 fn store_cached_session(entry: Arc<CachedAnalysis>) {
+    const MAX_CACHED_SESSION_BYTES: usize = 96 * 1024 * 1024;
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let incoming_bytes = estimate_session_bytes(&entry);
     let mut guard = ANALYZER_SESSIONS.write().unwrap_or_else(|p| p.into_inner());
     guard.retain(|_, v| now.saturating_sub(v.created_at) <= SESSION_TTL_SECS);
-    while guard.len() >= MAX_CACHED_SESSIONS {
+    loop {
+        let total_bytes: usize = guard.values().map(|v| estimate_session_bytes(v)).sum();
+        if guard.len() < MAX_CACHED_SESSIONS
+            && (guard.is_empty() || total_bytes.saturating_add(incoming_bytes) <= MAX_CACHED_SESSION_BYTES)
+        {
+            break;
+        }
         if let Some(oldest_key) = guard
             .iter()
             .min_by_key(|(_, v)| v.created_at)
@@ -213,6 +232,61 @@ fn generate_session_id() -> String {
         "{:024x}",
         time::OffsetDateTime::now_utc().unix_timestamp_nanos() as u128
     )
+}
+
+fn extract_osu_media_filenames(osu_bytes: &[u8]) -> (Option<String>, Option<String>) {
+    let text = String::from_utf8_lossy(osu_bytes);
+    let mut section = "";
+    let mut audio: Option<String> = None;
+    let mut bg: Option<String> = None;
+
+    for raw in text.lines() {
+        let line = raw.trim_start_matches('\u{feff}').trim();
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = &line[1..line.len() - 1];
+            if section == "TimingPoints" || section == "HitObjects" {
+                break;
+            }
+            continue;
+        }
+        match section {
+            "General" => {
+                if audio.is_none() {
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.trim() == "AudioFilename" {
+                            let val = v.trim();
+                            if !val.is_empty() {
+                                audio = Some(val.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+            "Events" => {
+                if bg.is_none() {
+                    let mut parts = line.split(',');
+                    let ev_type = parts.next().map(str::trim).unwrap_or("");
+                    if ev_type == "0" || ev_type.eq_ignore_ascii_case("Background") {
+                        let _ = parts.next();
+                        if let Some(fname_raw) = parts.next() {
+                            let fname = fname_raw.trim().trim_matches('"');
+                            if !fname.is_empty() && !fname.contains("..") {
+                                bg = Some(fname.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        if audio.is_some() && bg.is_some() {
+            break;
+        }
+    }
+    (bg, audio)
 }
 
 /// Resolve a safe child file inside a beatmap directory (no path traversal, allowlisted extension,
@@ -504,16 +578,16 @@ pub async fn analyze_osr_bytes(
         .songs()
         .join(resolved.mapset_id.to_string());
 
-    // Quick-peek background & audio filenames from .osu so we can resolve safe asset paths
-    let quick_meta = ParsedBeatmap::parse(&resolved.osu_bytes, 0).ok();
-    let bg_path = match quick_meta.as_ref().and_then(|m| m.background_filename.as_deref()) {
+    // Lightweight header-only scan for background & audio filenames (avoids parsing HitObjects twice)
+    let (raw_bg, raw_audio) = extract_osu_media_filenames(&resolved.osu_bytes);
+    let bg_path = match raw_bg.as_deref() {
         Some(bg) => {
             resolve_mapset_asset(&mapset_dir, bg, &["jpg", "jpeg", "png", "webp", "gif", "bmp"])
                 .await
         }
         None => None,
     };
-    let audio_path = match quick_meta.as_ref().map(|m| m.audio_filename.as_str()) {
+    let audio_path = match raw_audio.as_deref() {
         Some(aud) if !aud.is_empty() => {
             resolve_mapset_asset(&mapset_dir, aud, &["mp3", "ogg", "wav", "flac"]).await
         }

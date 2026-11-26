@@ -278,7 +278,7 @@
       border-radius: var(--radius);
     }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=4">
+  <link rel="stylesheet" href="/themes.css?v=6">
 </head>
 <body>
   <div class="wrap">
@@ -424,8 +424,8 @@
         });
 
         // Highlights
-        const byStars = [...replays].sort((a, b) => (b.stars || 0) - (a.stars || 0))[0];
-        const byDur = [...replays].sort((a, b) => (b.duration || 0) - (a.duration || 0))[0];
+        const byStars = [...replays].filter((r) => r.stars > 0).sort((a, b) => (b.stars || 0) - (a.stars || 0))[0];
+        const byDur = [...replays].filter((r) => r.duration > 0).sort((a, b) => (b.duration || 0) - (a.duration || 0))[0];
         const byPP = [...replays].filter((r) => r.pp > 0).sort((a, b) => (b.pp || 0) - (a.pp || 0))[0];
         const byAcc = [...replays].filter((r) => r.accuracy > 0).sort((a, b) => (b.accuracy || 0) - (a.accuracy || 0))[0];
         const byExp = [...replays].filter((r) => r.expires_at).sort((a, b) => a.expires_at - b.expires_at)[0];
@@ -457,7 +457,7 @@
             ? "/" + encodeURIComponent(r.slug) + ".jpg"
             : "/fallback-thumb.jpg";
           img.alt = r.map_title || r.title || r.slug;
-          img.onerror = function () { this.src = "/fallback-thumb.jpg"; };
+          img.onerror = function () { this.onerror = null; this.src = "/fallback-thumb.jpg"; };
           const tag = document.createElement("span");
           tag.className = "hl-tag";
           tag.textContent = h.tag;
@@ -486,13 +486,14 @@
         // Players leaderboard
         const pMap = new Map();
         replays.forEach((r) => {
-          const p = r.player || "Unknown";
-          const cur = pMap.get(p) || { name: p, count: 0, dur: 0, starsSum: 0, starsN: 0, accSum: 0, accN: 0 };
+          const p = (r.player || "Unknown").trim() || "Unknown";
+          const key = p.toLowerCase();
+          const cur = pMap.get(key) || { name: p, count: 0, dur: 0, starsSum: 0, starsN: 0, accSum: 0, accN: 0 };
           cur.count += 1;
           cur.dur += Number(r.duration || 0);
           if (r.stars > 0) { cur.starsSum += Number(r.stars); cur.starsN += 1; }
           if (r.accuracy > 0) { cur.accSum += Number(r.accuracy); cur.accN += 1; }
-          pMap.set(p, cur);
+          pMap.set(key, cur);
         });
         const players = [...pMap.values()].sort((a, b) => b.count - a.count || b.dur - a.dur).slice(0, 12);
         const maxP = players[0] ? players[0].count : 1;
@@ -594,6 +595,6 @@
       }
     })();
   </script>
-  <script src="/render-shared.js?v=8"></script>
+  <script src="/render-shared.js?v=10"></script>
 </body>
 </html>

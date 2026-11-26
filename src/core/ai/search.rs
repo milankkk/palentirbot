@@ -193,7 +193,7 @@ impl WebSearchClient {
         Err(last_err.unwrap_or_else(|| eyre::eyre!("failed to query DuckDuckGo")))
     }
 
-    /// Fetch raw bytes from a URL using up to 3 SSRF-validated redirects and DNS-pinned lookup.
+    /// Fetch raw bytes from a URL using up to 3 SSRF-validated redirects and shared DNS-filtering client.
     async fn fetch_ssrf_safe_bytes(
         &self,
         raw_url: &str,
@@ -201,9 +201,9 @@ impl WebSearchClient {
         max_bytes: usize,
     ) -> Result<(reqwest::Url, Option<String>, Vec<u8>)> {
         let mut current = validate_and_resolve_url(raw_url).await?;
+        let client = shared_ssrf_client();
 
         for _ in 0..4 {
-            let client = build_pinned_client(&current.host, &current.pinned_addrs)?;
             let mut res = client
                 .get(current.url.clone())
                 .header(reqwest::header::USER_AGENT, USER_AGENT)
@@ -773,20 +773,46 @@ pub struct ValidatedTarget {
     pub pinned_addrs: Vec<SocketAddr>,
 }
 
-fn build_pinned_client(host: &str, addrs: &[SocketAddr]) -> Result<Client> {
-    let mut builder = Client::builder()
-        .timeout(Duration::from_secs(8))
-        .connect_timeout(Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy();
+struct SsrfSafeResolver;
 
-    if !addrs.is_empty() && host.parse::<IpAddr>().is_err() {
-        builder = builder.resolve_to_addrs(host, addrs);
+impl reqwest::dns::Resolve for SsrfSafeResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?
+                .collect();
+            if addrs.is_empty() {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "host resolved to no addresses",
+                )) as Box<dyn std::error::Error + Send + Sync>);
+            }
+            if addrs.iter().any(|a| is_private_or_local_ip(a.ip())) {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "resolved address is private or local",
+                )) as Box<dyn std::error::Error + Send + Sync>);
+            }
+            let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
     }
+}
 
-    builder
-        .build()
-        .context("failed to build SSRF-pinned HTTP client")
+fn shared_ssrf_client() -> &'static Client {
+    static SSRF_CLIENT: std::sync::LazyLock<Client> = std::sync::LazyLock::new(|| {
+        Client::builder()
+            .timeout(Duration::from_secs(8))
+            .connect_timeout(Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .dns_resolver(std::sync::Arc::new(SsrfSafeResolver))
+            .build()
+            .expect("failed to build shared SSRF-safe HTTP client")
+    });
+    &SSRF_CLIENT
 }
 
 /// Format search results into a compact text block for the LLM tool turn.

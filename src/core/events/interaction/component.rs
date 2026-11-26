@@ -74,7 +74,7 @@ static PP_SELECT_ACTIVITY: ActivityMap = ActivityMap::new();
 static INTERACTION_EXPIRY: ActivityMap = ActivityMap::new();
 
 pub(crate) fn touch_pp_select(msg_id: Id<MessageMarker>) {
-    PP_SELECT_ACTIVITY.insert(msg_id, Instant::now(), None);
+    PP_SELECT_ACTIVITY.insert(msg_id, Instant::now(), Some(Duration::from_secs(900)));
 }
 
 pub(crate) fn last_pp_select_activity(msg_id: Id<MessageMarker>) -> Option<Instant> {

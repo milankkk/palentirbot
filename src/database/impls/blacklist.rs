@@ -121,26 +121,31 @@ impl Database {
         self.clear_blacklisted(BlacklistKind::User, user_id).await
     }
 
-    /// Check both user and optional server blacklists, returning any matching hit or propagating DB errors.
+    /// Check both user and optional server blacklists concurrently, returning user hit first if both match.
     pub async fn check_blacklisted(
         &self,
         user_id: Id<UserMarker>,
         guild_id: Option<Id<GuildMarker>>,
     ) -> Result<Option<BlacklistHit>> {
+        if let Some(gid) = guild_id {
+            let ((user_hit, user_reason), (guild_hit, guild_reason)) = tokio::try_join!(
+                self.fetch_blacklist_entry(BlacklistKind::User, user_id.get()),
+                self.fetch_blacklist_entry(BlacklistKind::Server, gid.get()),
+            )?;
+            if user_hit {
+                return Ok(Some(BlacklistHit::User(user_reason)));
+            }
+            if guild_hit {
+                return Ok(Some(BlacklistHit::Server(guild_reason)));
+            }
+            return Ok(None);
+        }
+
         if let (true, reason) = self
             .fetch_blacklist_entry(BlacklistKind::User, user_id.get())
             .await?
         {
             return Ok(Some(BlacklistHit::User(reason)));
-        }
-
-        if let Some(gid) = guild_id {
-            if let (true, reason) = self
-                .fetch_blacklist_entry(BlacklistKind::Server, gid.get())
-                .await?
-            {
-                return Ok(Some(BlacklistHit::Server(reason)));
-            }
         }
 
         Ok(None)

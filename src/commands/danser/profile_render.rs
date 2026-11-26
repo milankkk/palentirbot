@@ -652,6 +652,8 @@ fn register_session_and_spawn_expiry(
     session: ProfileScoreSession,
 ) {
     {
+        const MAX_PROFILE_SESSIONS: usize = 512;
+        const MAX_PROFILE_SESSIONS_PER_USER: usize = 8;
         let mut map = session_map().lock().unwrap_or_else(|p| p.into_inner());
         let now = Instant::now();
         // Defense-in-depth pruning of any orphaned old sessions
@@ -659,6 +661,31 @@ fn register_session_and_spawn_expiry(
             now.saturating_duration_since(s.created_at)
                 < Duration::from_secs(SESSION_HARD_CAP_SECS + 120)
         });
+        let owner_id = session.owner_id;
+        while map.values().filter(|s| s.owner_id == owner_id).count() >= MAX_PROFILE_SESSIONS_PER_USER
+        {
+            if let Some(oldest_key) = map
+                .iter()
+                .filter(|(_, s)| s.owner_id == owner_id)
+                .min_by_key(|(_, s)| s.last_activity)
+                .map(|(&k, _)| k)
+            {
+                map.remove(&oldest_key);
+            } else {
+                break;
+            }
+        }
+        while map.len() >= MAX_PROFILE_SESSIONS {
+            if let Some(oldest_key) = map
+                .iter()
+                .min_by_key(|(_, s)| s.last_activity)
+                .map(|(&k, _)| k)
+            {
+                map.remove(&oldest_key);
+            } else {
+                break;
+            }
+        }
         map.insert(msg_id, session);
     }
 
