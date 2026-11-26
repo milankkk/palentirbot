@@ -730,7 +730,7 @@
       color: var(--text-muted);
     }
   </style>
-  <link rel="stylesheet" href="/themes.css?v=4">
+  <link rel="stylesheet" href="/themes.css?v=5">
 </head>
 <body>
   <div class="anl-wrap">
@@ -780,7 +780,6 @@
           <select class="anl-select" id="sel-skin" title="Replay skin (visuals &amp; hitsounds)" style="max-width:210px;">
             <option value="">Analyzer Default</option>
           </select>
-          <a class="anl-btn sm primary" id="open-miss-btn" href="/analyzer/miss">Inspect Misses</a>
           <button type="button" class="anl-btn sm" id="new-session-btn">New Replay</button>
         </div>
       </div>
@@ -1755,8 +1754,6 @@
         const badge = document.getElementById("tab-miss-count");
         badge.textContent = String(missCount);
         badge.style.display = "inline-block";
-        document.getElementById("open-miss-btn").href = "/analyzer/miss?id=" + encodeURIComponent(analysis.session_id);
-        document.getElementById("open-miss-btn").textContent = "Inspect Misses (" + missCount + ")";
         document.getElementById("btn-tab-misses").textContent = "Misses (" + missCount + ")";
 
         const r = analysis.replay;

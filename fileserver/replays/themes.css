@@ -1415,11 +1415,11 @@ kbd,
   border-color: transparent;
 }
 .anl-pill-count {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   font-weight: 800;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.22);
+  background: rgba(0, 0, 0, 0.24);
   color: inherit;
 }
 .anl-panel {
@@ -1677,12 +1677,26 @@ kbd,
 .preset-btn,
 .tool-btn,
 .seg-btn,
-.chip-btn,
-.tab-btn,
-.anl-subtab {
+.chip-btn {
   padding: 4px 9px !important;
   font-size: 0.77rem !important;
   border-radius: 6px !important;
+  box-shadow: none !important;
+  transition: background 0.1s, border-color 0.1s, color 0.1s !important;
+}
+.anl-subtab {
+  padding: 8px 16px !important;
+  font-size: 0.9rem !important;
+  font-weight: 800 !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+  transition: background 0.1s, border-color 0.1s, color 0.1s !important;
+}
+.tab-btn {
+  padding: 9px 18px !important;
+  font-size: 0.88rem !important;
+  font-weight: 800 !important;
+  border-radius: 8px !important;
   box-shadow: none !important;
   transition: background 0.1s, border-color 0.1s, color 0.1s !important;
 }
@@ -1745,9 +1759,9 @@ kbd,
   border-radius: 10px !important;
 }
 .anl-subnav {
-  padding: 3px !important;
-  border-radius: 8px !important;
-  gap: 4px !important;
+  padding: 4px !important;
+  border-radius: 10px !important;
+  gap: 5px !important;
 }
 .anl-panel {
   border-radius: 10px !important;
