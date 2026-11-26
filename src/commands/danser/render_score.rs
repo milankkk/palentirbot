@@ -55,14 +55,17 @@ pub enum ParsedScoreUrl {
     UnsupportedMode,
 }
 
-/// Sanitize filenames so slashes and special characters don't break file paths.
+/// Sanitize filenames so slashes, control chars, and special characters don't break file paths.
 pub fn sanitize_filename(name: &str) -> String {
-    name.chars()
+    let cleaned: String = name
+        .chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            other if other.is_control() => '_',
             other => other,
         })
-        .collect()
+        .collect();
+    cleaned.trim_start_matches('.').to_owned()
 }
 
 /// Parse an osu! score URL or numeric ID while distinguishing mode-qualified URLs.
@@ -389,12 +392,12 @@ pub async fn enqueue_replay_interaction(
     command: &InteractionCommand,
     mut replay_data: ReplayData,
     note: Option<&str>,
-) {
+) -> bool {
     let job_id = ctx.replay_queue.allocate_job_id();
     replay_data.job_id = job_id;
     let builder = build_queue_added_message(job_id, note);
     let queue_msg = command.update(&ctx, &builder).await.ok();
-    finalize_enqueue(ctx, replay_data, queue_msg).await;
+    finalize_enqueue(ctx, replay_data, queue_msg).await
 }
 
 /// Allocate a job ID, post a queue card in `channel_id`, and enqueue the job.
@@ -403,12 +406,12 @@ pub async fn enqueue_replay_in_channel(
     channel_id: Id<ChannelMarker>,
     mut replay_data: ReplayData,
     note: Option<&str>,
-) {
+) -> bool {
     let job_id = ctx.replay_queue.allocate_job_id();
     replay_data.job_id = job_id;
     let builder = build_queue_added_message(job_id, note);
     let queue_msg = channel_id.create_message(&ctx, &builder).await.ok();
-    finalize_enqueue(ctx, replay_data, queue_msg).await;
+    finalize_enqueue(ctx, replay_data, queue_msg).await
 }
 
 /// Attach `queue_message` to `replay_data`, push it onto `ReplayQueue`, and start status updates if idle.
@@ -416,7 +419,7 @@ async fn finalize_enqueue(
     ctx: Arc<Context>,
     mut replay_data: ReplayData,
     queue_msg: Option<Message>,
-) {
+) -> bool {
     let input_channel = replay_data.input_channel;
     let user = replay_data.user;
     let osr_path = replay_data.path.clone();
@@ -431,6 +434,7 @@ async fn finalize_enqueue(
             tokio::spawn(async move {
                 let _ = send_queue_status(ctx_clone, input_channel).await;
             });
+            true
         }
         Err(active) => {
             let _ = tokio::fs::remove_file(&osr_path).await;
@@ -443,6 +447,7 @@ async fn finalize_enqueue(
             } else {
                 let _ = input_channel.error(&ctx, err_msg).await;
             }
+            false
         }
     }
 }
@@ -672,7 +677,11 @@ pub async fn prepare_attachment_replay_data(
     opts: RenderOptions,
 ) -> std::result::Result<ReplayData, String> {
     const MAX_OSR_BYTES: u64 = 10 * 1024 * 1024;
-    if !matches!(att.filename.rsplit('.').next(), Some(ext) if ext.eq_ignore_ascii_case("osr")) {
+    if !att
+        .filename
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("osr"))
+    {
         return Err("The attachment must be a `.osr` file!".to_owned());
     }
     if att.size > MAX_OSR_BYTES {
@@ -764,7 +773,16 @@ pub(crate) async fn resolve_prefix_replay_input(
     opts: RenderOptions,
     missing_msg: &'static str,
 ) -> std::result::Result<(ReplayData, Option<&'static str>), String> {
-    if let Some(att) = msg.attachments.first() {
+    if let Some(att) = msg
+        .attachments
+        .iter()
+        .find(|a| {
+            a.filename
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("osr"))
+        })
+        .or_else(|| msg.attachments.first())
+    {
         let data =
             prepare_attachment_replay_data(ctx, att, msg.id, msg.channel_id, msg.author.id, opts)
                 .await?;

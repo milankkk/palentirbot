@@ -745,16 +745,14 @@ impl OllamaClient {
         F: FnOnce(&mut RuntimeAiConfig),
     {
         let _save_guard = self.runtime_save_lock.lock().await;
-        let snapshot = {
-            let mut guard = write_lock(&self.runtime);
-            f(&mut guard);
-            guard.clamp_bounds();
-            guard.clone()
-        };
+        let mut snapshot = read_lock(&self.runtime).clone();
+        f(&mut snapshot);
+        snapshot.clamp_bounds();
 
         let path = super::data_file_path(AI_RUNTIME_FILE_NAME);
         write_json_atomic(&path, &snapshot, true).await?;
 
+        *write_lock(&self.runtime) = snapshot.clone();
         Ok(snapshot)
     }
 
@@ -1216,7 +1214,7 @@ impl OllamaClient {
             "web_search" => {
                 let query = Self::extract_arg(args, "query");
                 if query.is_empty() {
-                    return None;
+                    return Some("[web_search error: missing `query` string]".to_owned());
                 }
                 tracing::info!(%channel_id, %query, "Executing AI web search");
                 Some(self.exec_web_search(session, &query, false).await)
@@ -1224,7 +1222,7 @@ impl OllamaClient {
             "browse_url" => {
                 let url = Self::extract_arg(args, "url");
                 if url.is_empty() {
-                    return None;
+                    return Some("[browse_url error: missing `url` string]".to_owned());
                 }
                 tracing::info!(%channel_id, %url, "Executing AI URL browse");
                 session.emit_status("🌐 Reading webpage...");
@@ -1247,7 +1245,7 @@ impl OllamaClient {
             "image_search" => {
                 let query = Self::extract_arg(args, "query");
                 if query.is_empty() {
-                    return None;
+                    return Some("[image_search error: missing `query` string]".to_owned());
                 }
                 session.state.image_search_ran = true;
                 tracing::info!(%channel_id, %query, "Executing verified AI image search");
@@ -1987,6 +1985,7 @@ impl OllamaClient {
                 }
             };
 
+            const MAX_NDJSON_LINE_BYTES: usize = 2 * 1024 * 1024;
             received_any_chunk = true;
             buf.extend_from_slice(&chunk);
             let mut start = 0;
@@ -1998,6 +1997,12 @@ impl OllamaClient {
             if start > 0 {
                 buf.drain(..start);
             }
+            if buf.len() > MAX_NDJSON_LINE_BYTES {
+                return Err(SendChatFailure::Fatal(eyre::eyre!(
+                    "Ollama NDJSON line exceeded {} byte limit",
+                    MAX_NDJSON_LINE_BYTES
+                )));
+            }
         }
         if !buf.is_empty() {
             Self::apply_ndjson_line(&buf, &mut acc, stream_tx);
@@ -2006,6 +2011,12 @@ impl OllamaClient {
         if let Some(err) = acc.error.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             return Err(SendChatFailure::Fatal(eyre::eyre!(
                 "Ollama returned error: {err}"
+            )));
+        }
+
+        if !acc.done {
+            return Err(SendChatFailure::Fatal(eyre::eyre!(
+                "Ollama stream ended prematurely before completion"
             )));
         }
 

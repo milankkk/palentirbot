@@ -129,12 +129,22 @@ pub fn sanitize_llm_text(text: &str) -> String {
         "<|im_start|>",
         "<|im_end|>",
         "<|endoftext|>",
+        "<|tool_call|>",
+        "<|/tool_call|>",
+        "<|thought|>",
+        "<|/thought|>",
         "<tool_call>",
         "</tool_call>",
         "<search>",
         "</search>",
         "<browse>",
         "</browse>",
+        "<think>",
+        "</think>",
+        "<thought>",
+        "</thought>",
+        "<reasoning>",
+        "</reasoning>",
     ];
 
     let mut current: String = text
@@ -145,7 +155,7 @@ pub fn sanitize_llm_text(text: &str) -> String {
         return current;
     }
 
-    for _ in 0..5 {
+    for _ in 0..16 {
         let mut lower = current.to_ascii_lowercase();
         let mut changed = false;
         for tag in DISALLOWED_TAGS {

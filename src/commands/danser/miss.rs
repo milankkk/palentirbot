@@ -748,16 +748,15 @@ async fn resolve_prefix_miss_source(
         .await
         {
             Ok(EmbedRenderOutcome::Enqueued { data, .. }) => {
-                let bytes = tokio::fs::read(&data.path)
-                    .await
-                    .map_err(|_| "Failed reading downloaded replay.".to_owned())?;
+                let read_res = tokio::fs::read(&data.path).await;
+                let _ = tokio::fs::remove_file(&data.path).await;
+                let bytes = read_res.map_err(|_| "Failed reading downloaded replay.".to_owned())?;
                 let fname = data
                     .path
                     .file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or("replay.osr")
                     .to_owned();
-                let _ = tokio::fs::remove_file(&data.path).await;
                 return analyze_osr_bytes(ctx, bytes, fname).await;
             }
             Ok(EmbedRenderOutcome::ReplayUnavailable(reason)) => return Err(reason.to_owned()),
@@ -765,12 +764,13 @@ async fn resolve_prefix_miss_source(
         }
     }
 
-    // 4. Optional player name or linked account recent play
-    if !first_tok.is_empty() {
+    // 4. Optional player name (supports spaces) or linked account recent play
+    let trimmed_args = args_str.trim();
+    if !trimmed_args.is_empty() {
         return resolve_and_analyze_player_score(
             ctx,
             msg.author.id,
-            Some(first_tok),
+            Some(trimmed_args),
             MissScoreKind::Recent,
             1,
         )

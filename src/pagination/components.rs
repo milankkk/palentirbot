@@ -159,6 +159,7 @@ pub async fn handle_pagination_modal(ctx: Arc<Context>, modal: InteractionModal)
         let mut guard = ctx.paginations.lock(&msg.id).await;
 
         let Some(pagination) = guard.get_mut() else {
+            drop(guard);
             let _ = modal
                 .callback(
                     &ctx,
@@ -169,6 +170,7 @@ pub async fn handle_pagination_modal(ctx: Arc<Context>, modal: InteractionModal)
         };
 
         if !pagination.is_author(modal.user_id()?) {
+            drop(guard);
             let _ = modal
                 .callback(
                     &ctx,
@@ -181,6 +183,7 @@ pub async fn handle_pagination_modal(ctx: Arc<Context>, modal: InteractionModal)
         let max_page = pagination.pages.last_page();
 
         if !(1..=max_page).contains(&page) {
+            drop(guard);
             debug!("page {page} is not between 1 and {max_page}");
             let _ = modal
                 .callback(

@@ -25,12 +25,20 @@ pub async fn view(ctx: Arc<Context>, command: InteractionCommand) -> Result<()> 
             let no_ai = if blocked.is_empty() {
                 "None".to_owned()
             } else {
+                const MAX_LIST_LEN: usize = 3200;
                 let mut text = String::new();
                 for (i, ch) in blocked.iter().enumerate() {
-                    if i > 0 {
-                        text.push_str(", ");
+                    let piece = if i > 0 {
+                        format!(", <#{ch}>")
+                    } else {
+                        format!("<#{ch}>")
+                    };
+                    if text.len() + piece.len() > MAX_LIST_LEN {
+                        let remaining = blocked.len() - i;
+                        let _ = write!(text, " ...and {remaining} more");
+                        break;
                     }
-                    let _ = write!(text, "<#{ch}>");
+                    text.push_str(&piece);
                 }
                 text
             };

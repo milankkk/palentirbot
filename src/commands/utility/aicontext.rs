@@ -5,7 +5,10 @@ use eyre::Result;
 use twilight_interactions::command::{CommandModel, CreateCommand};
 use twilight_model::{
     channel::message::embed::{Embed, EmbedField},
-    id::{marker::ChannelMarker, Id},
+    id::{
+        marker::{ChannelMarker, GuildMarker},
+        Id,
+    },
 };
 
 use super::ask::{estimate_tokens, HISTORY_MESSAGE_CHAR_LIMIT};
@@ -27,15 +30,21 @@ pub struct AiContext;
 
 async fn slash_aicontext(ctx: Arc<Context>, command: InteractionCommand) -> Result<()> {
     let user_id = command.user_id()?;
-    if let Err(reason) =
-        super::ask::check_ai_access(&ctx, user_id, command.guild_id, command.channel_id).await
+    if let Err(reason) = super::ask::check_ai_access_with_parent(
+        &ctx,
+        user_id,
+        command.guild_id,
+        command.channel_id,
+        command.channel_parent_id,
+    )
+    .await
     {
         command.error_callback(&ctx, reason, true).await?;
         return Ok(());
     }
 
     command.defer(&ctx, true).await?;
-    let embed = create_context_embed(&ctx, command.channel_id).await;
+    let embed = create_context_embed(&ctx, command.guild_id, command.channel_id).await;
     let builder = MessageBuilder::new().embed(embed);
     command.update(&ctx, &builder).await?;
 
@@ -43,14 +52,19 @@ async fn slash_aicontext(ctx: Arc<Context>, command: InteractionCommand) -> Resu
 }
 
 /// Build the rich context breakdown embed for both slash and prefix commands.
-pub async fn create_context_embed(ctx: &Context, channel_id: Id<ChannelMarker>) -> Embed {
+pub async fn create_context_embed(
+    ctx: &Context,
+    explicit_guild_id: Option<Id<GuildMarker>>,
+    channel_id: Id<ChannelMarker>,
+) -> Embed {
     let bot_id = ctx.bot_user_id();
 
     // 1. System prompt metrics
     let (prompt_chars, prompt_bytes) = ctx.ai().prompt_metrics().await;
     let prompt_tokens = estimate_tokens(prompt_chars);
 
-    let guild_id = ctx.cache.channel(channel_id, |c| c.guild_id).ok().flatten();
+    let guild_id = explicit_guild_id
+        .or_else(|| ctx.cache.channel(channel_id, |c| c.guild_id).ok().flatten());
     let guild_prefix = ctx.guild_prefix(guild_id);
 
     // 2. Channel conversation history metrics (filtered using the same rules as ask.rs)

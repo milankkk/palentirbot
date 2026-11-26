@@ -11,7 +11,7 @@ use crate::{
 
 use super::{
     create_settings_embed,
-    edit::{load_or_init_user_settings, save_user_settings},
+    edit::{load_or_init_user_settings, lock_user_settings, save_user_settings},
     PresetChoice, SettingsPreset,
 };
 
@@ -71,7 +71,17 @@ pub async fn preset(
     args: SettingsPreset,
 ) -> Result<()> {
     let author = command.user_id()?;
-    let (user_path, mut settings) = load_or_init_user_settings(author).await?;
+    let user_lock = lock_user_settings(author).await;
+    let _user_guard = user_lock.lock().await;
+    let (user_path, mut settings) = match load_or_init_user_settings(author).await {
+        Ok(v) => v,
+        Err(err) => {
+            let _ = command
+                .error_callback(&ctx, "Failed to load your settings", true)
+                .await;
+            return Err(err);
+        }
+    };
     let is_linked = ctx
         .psql()
         .get_linked_osu_user(author)

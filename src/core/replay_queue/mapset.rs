@@ -12,7 +12,7 @@ use std::{
 
 use bytes::Bytes;
 use eyre::{Context as _, Report, Result};
-use tokio::sync::{Mutex as AsyncMutex, Notify};
+use tokio::sync::{Mutex as AsyncMutex, Notify, RwLock as AsyncRwLock};
 use zip::ZipArchive;
 
 use crate::core::{BotConfig, Context, ReplayStatus};
@@ -47,15 +47,18 @@ impl StdError for MapsetDownloadError {
     }
 }
 
-static MAPSET_LOCKS: LazyLock<AsyncMutex<HashMap<u32, Arc<AsyncMutex<()>>>>> =
+static MAPSET_LOCKS: LazyLock<AsyncMutex<HashMap<u32, Arc<AsyncRwLock<()>>>>> =
     LazyLock::new(|| AsyncMutex::new(HashMap::new()));
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-async fn lock_for_mapset(mapset_id: u32) -> Arc<AsyncMutex<()>> {
+async fn lock_for_mapset(mapset_id: u32) -> Arc<AsyncRwLock<()>> {
     let mut map = MAPSET_LOCKS.lock().await;
+    if map.len() > 256 {
+        map.retain(|_, lock| Arc::strong_count(lock) > 1);
+    }
     Arc::clone(
         map.entry(mapset_id)
-            .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
+            .or_insert_with(|| Arc::new(AsyncRwLock::new(()))),
     )
 }
 
@@ -65,6 +68,7 @@ pub(crate) fn extract_zip_safely(
     dest: &Path,
     max_total_bytes: u64,
     max_entries: usize,
+    aborted: Option<&AtomicBool>,
 ) -> Result<()> {
     let cursor = Cursor::new(bytes);
     let mut archive = ZipArchive::new(cursor).context("failed to create zip archive")?;
@@ -78,6 +82,9 @@ pub(crate) fn extract_zip_safely(
 
     let mut written_total: u64 = 0;
     for i in 0..archive.len() {
+        if aborted.is_some_and(|a| a.load(Ordering::Acquire)) {
+            eyre::bail!("zip extraction aborted");
+        }
         let entry = archive
             .by_index(i)
             .context("corrupt zip entry in archive")?;
@@ -163,7 +170,7 @@ async fn download_mapset_inner(
     const MAX_MAPSET_ENTRIES: usize = 4_096;
 
     let mapset_lock = lock_for_mapset(mapset_id).await;
-    let _guard = mapset_lock.lock().await;
+    let _guard = mapset_lock.write().await;
 
     let songs_root = BotConfig::get().paths.songs();
     let out_path = songs_root.join(mapset_id.to_string());
@@ -189,6 +196,7 @@ async fn download_mapset_inner(
             &tmp_clone,
             MAX_UNCOMPRESSED_MAPSET_BYTES,
             MAX_MAPSET_ENTRIES,
+            Some(&aborted_clone),
         );
         if res.is_err() || aborted_clone.load(Ordering::Acquire) {
             let _ = std::fs::remove_dir_all(&tmp_clone);
@@ -214,7 +222,9 @@ async fn download_mapset_inner(
                 return Err(err).context("failed moving extracted beatmapset into place");
             }
             tmp_guard.armed = false;
-            let _ = tokio::fs::remove_dir_all(&old_tmp).await;
+            tokio::spawn(async move {
+                let _ = tokio::fs::remove_dir_all(&old_tmp).await;
+            });
         } else {
             let _ = tokio::fs::remove_dir_all(&out_path).await;
             if let Err(err) = tokio::fs::rename(&tmp_path, &out_path).await {
@@ -301,6 +311,8 @@ async fn find_beatmap_osu_file(
     version: &str,
     expected_md5: Option<&str>,
 ) -> Result<(PathBuf, Vec<u8>, bool)> {
+    let mapset_lock = lock_for_mapset(mapset_id).await;
+    let _read_guard = mapset_lock.read().await;
     let items_dir = BotConfig::get().paths.songs().join(mapset_id.to_string());
     let mut entries = tokio::fs::read_dir(&items_dir)
         .await
@@ -472,14 +484,68 @@ pub(crate) async fn resolve_and_ensure_beatmap(
         found = find_beatmap_osu_file(mapset_id, map_id, &map_version, Some(hash)).await;
     }
 
-    let (osu_path, mut osu_bytes, md5_ok) = found.map_err(|err| {
-        let report = err.wrap_err("failed to find beatmap osu file");
-        warn!("{report:?}");
-        BeatmapResolveError::Failure {
-            user_msg: "Could not find matching difficulty file in beatmapset.",
-            report,
+    let (osu_path, mut osu_bytes, md5_ok) = match found {
+        Ok(res) => res,
+        Err(err) => {
+            // If the mapset folder exists on disk (e.g., mirror .osz lacked a newly added diff)
+            // and we have a beatmap ID, try fetching the authoritative .osu directly from osu.ppy.sh.
+            if map_id > 0 && tokio::fs::try_exists(&mapset_path).await.unwrap_or(false) {
+                let official_res = match cancel {
+                    Some((cancelled, cancel_notify)) => {
+                        match run_cancellable(
+                            cancelled,
+                            cancel_notify,
+                            ctx.client().download_official_osu_file(map_id),
+                        )
+                        .await
+                        {
+                            Some(res) => res,
+                            None => return Err(BeatmapResolveError::Cancelled),
+                        }
+                    }
+                    None => ctx.client().download_official_osu_file(map_id).await,
+                };
+                if let Ok(official_bytes) = official_res {
+                    let official_vec = official_bytes.to_vec();
+                    let target_path = mapset_path.join(format!("{map_id}.osu"));
+                    let mapset_lock = lock_for_mapset(mapset_id).await;
+                    let _guard = mapset_lock.write().await;
+                    if crate::util::fs::write_bytes_atomic(&target_path, &official_vec)
+                        .await
+                        .is_ok()
+                    {
+                        tracing::info!(
+                            mapset_id,
+                            map_id,
+                            "Fetched missing difficulty .osu directly from osu.ppy.sh"
+                        );
+                        (target_path, official_vec, true)
+                    } else {
+                        let report = err.wrap_err("failed to find beatmap osu file");
+                        warn!("{report:?}");
+                        return Err(BeatmapResolveError::Failure {
+                            user_msg: "Could not find matching difficulty file in beatmapset.",
+                            report,
+                        });
+                    }
+                } else {
+                    let report = err.wrap_err("failed to find beatmap osu file");
+                    warn!("{report:?}");
+                    return Err(BeatmapResolveError::Failure {
+                        user_msg: "Could not find matching difficulty file in beatmapset.",
+                        report,
+                    });
+                }
+            } else {
+                let report = err.wrap_err("failed to find beatmap osu file");
+                warn!("{report:?}");
+                return Err(BeatmapResolveError::Failure {
+                    user_msg: "Could not find matching difficulty file in beatmapset.",
+                    report,
+                });
+            }
         }
-    })?;
+    };
 
     // Mirrors occasionally serve stale .osz archives for recently updated WIP/Pending maps.
     // If the extracted .osu MD5 does not match the replay's beatmap hash, fetch the authoritative
@@ -507,18 +573,10 @@ pub(crate) async fn resolve_and_ensure_beatmap(
                 let official_md5 = md5_hex(&official_vec);
                 if official_md5.eq_ignore_ascii_case(hash) {
                     let mapset_lock = lock_for_mapset(mapset_id).await;
-                    let _guard = mapset_lock.lock().await;
-                    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-                    let tmp_osu = osu_path.with_extension(format!("tmp_osu_{map_id}_{seq}"));
-                    if let Err(err) = tokio::fs::write(&tmp_osu, &official_vec).await {
-                        warn!(
-                            mapset_id,
-                            map_id,
-                            ?err,
-                            "Failed writing temporary official .osu file"
-                        );
-                    } else if let Err(err) = tokio::fs::rename(&tmp_osu, &osu_path).await {
-                        let _ = tokio::fs::remove_file(&tmp_osu).await;
+                    let _guard = mapset_lock.write().await;
+                    if let Err(err) =
+                        crate::util::fs::write_bytes_atomic(&osu_path, &official_vec).await
+                    {
                         warn!(
                             mapset_id,
                             map_id,

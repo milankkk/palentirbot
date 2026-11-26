@@ -478,6 +478,7 @@ pub fn simulate_replay_with_config(
 
         let mut matched_click: Option<usize> = None;
         let mut early_miss_click: Option<usize> = None;
+        let mut was_notelocked = false;
 
         for ci in click_cursor..clicks.len() {
             let c = clicks[ci];
@@ -498,11 +499,15 @@ pub fn simulate_replay_with_config(
             //   previous unhit object's start time (`c.time < prev_obj_start_time`); once past
             //   `prev_obj_start_time`, clicking note N hits freely with no notelock.
             if prev_obj_missed {
-                if cfg.classic_notelock {
-                    if c.time < prev_obj_end_time + hit50 && dt < 0.0 {
-                        continue;
+                let blocked_by_notelock = if cfg.classic_notelock {
+                    c.time < prev_obj_end_time + hit50 && dt < 0.0
+                } else {
+                    c.time < prev_obj_start_time
+                };
+                if blocked_by_notelock {
+                    if dt.abs() <= hit50 && Point::new(c.x, c.y).dist_sq(obj_pos) <= radius_sq {
+                        was_notelocked = true;
                     }
-                } else if c.time < prev_obj_start_time {
                     continue;
                 }
             }
@@ -574,6 +579,8 @@ pub fn simulate_replay_with_config(
                         combo_before,
                         &frames,
                         &clicks,
+                        &click_used,
+                        was_notelocked,
                         map,
                         early_miss_click.map(|ci| clicks[ci]),
                         None,
@@ -601,7 +608,7 @@ pub fn simulate_replay_with_config(
                 let mut head_hit = false;
                 let mut head_err: Option<f64> = None;
                 let mut head_click_xy: Option<(f32, f32)> = None;
-                let mut slider_broke_at: Option<(f64, Point, &'static str)> = None;
+                let mut slider_broke_at: Option<(f64, Point, &'static str, u32)> = None;
 
                 if let Some(ci) = matched_click {
                     click_used[ci] = true;
@@ -617,8 +624,8 @@ pub fn simulate_replay_with_config(
                             break;
                         }
                     }
-                    // Missed slider head = sliderbreak at head!
-                    slider_broke_at = Some((obj.start_time, obj_pos, "Missed slider head"));
+                    // Missed slider head = sliderbreak at head! Snapshot combo BEFORE zeroing.
+                    slider_broke_at = Some((obj.start_time, obj_pos, "Missed slider head", combo));
                 }
 
                 // Evaluate slider ticks & repeats (skip ticks occurring after a NormalFail cutoff)
@@ -660,7 +667,7 @@ pub fn simulate_replay_with_config(
                             } else {
                                 "Left slider follow circle"
                             };
-                            slider_broke_at = Some((tick.time, tick_pt, reason));
+                            slider_broke_at = Some((tick.time, tick_pt, reason, combo));
                         }
                         combo = 0;
                     }
@@ -748,9 +755,8 @@ pub fn simulate_replay_with_config(
                     Judgment::Hit50
                 };
 
-                if let Some((sb_time, sb_pt, reason)) = slider_broke_at {
+                if let Some((sb_time, sb_pt, reason, combo_before)) = slider_broke_at {
                     let is_pure_miss = parts_hit == 0;
-                    let combo_before = if is_pure_miss { max_combo.min(combo) } else { combo };
                     let record = classify_miss(
                         misses.len(),
                         obj,
@@ -760,6 +766,8 @@ pub fn simulate_replay_with_config(
                         combo_before,
                         &frames,
                         &clicks,
+                        &click_used,
+                        was_notelocked && !head_hit,
                         map,
                         None,
                         Some(reason),
@@ -841,6 +849,8 @@ fn classify_miss(
     combo_before: u32,
     frames: &[ReplayFrame],
     clicks: &[ClickEvent],
+    click_used: &[bool],
+    was_notelocked: bool,
     map: &ParsedBeatmap,
     early_miss_click: Option<ClickEvent>,
     sb_reason: Option<&'static str>,
@@ -849,16 +859,20 @@ fn classify_miss(
     let radius = map.radius;
     let hit50 = map.hit_window_50;
 
-    // Find closest rising-edge click within ±hit50 (matching osuMissAnalyzer),
-    // falling back to ±350ms for informative early/late diagnosis.
+    // Find closest unused rising-edge click within ±hit50 (matching osuMissAnalyzer),
+    // falling back to ±400ms for informative early/late diagnosis.
     let mut best_in_50: Option<(f64, f32)> = None;
     let mut best_wide: Option<(f64, f32)> = None;
 
     let start_idx = clicks.partition_point(|c| c.time < event_time - 400.0);
-    for c in &clicks[start_idx..] {
+    for (offset, c) in clicks[start_idx..].iter().enumerate() {
         let dt = c.time - event_time;
         if dt > 400.0 {
             break;
+        }
+        let ci = start_idx + offset;
+        if click_used.get(ci).copied().unwrap_or(false) {
+            continue;
         }
         let dist_off = Point::new(c.x, c.y).dist(target_pt) - radius;
         if dt.abs() <= hit50 && best_in_50.is_none_or(|(bdt, _)| dt.abs() < bdt.abs()) {
@@ -894,19 +908,19 @@ fn classify_miss(
             chosen.map(|(_, d)| round2_f32(d.max(0.0))),
         )
     } else if let Some((dt, dist_off)) = best_in_50 {
-        if dist_off <= 0.0 {
+        if dist_off <= 0.0 && was_notelocked {
             (
                 MissVerdict::Notelock,
                 format!("Clicked inside circle ({:+.0}ms) while notelocked", dt),
                 Some(round2(dt)),
                 Some(0.0),
             )
-        } else if cursor_at_time.dist(target_pt) <= radius {
+        } else if dist_off <= 0.0 || cursor_at_time.dist(target_pt) <= radius {
             (
                 MissVerdict::Misclick,
-                format!("Cursor on note at hit time, clicked {:+.0}ms ({:.1}px off)", dt, dist_off),
+                format!("Cursor on note at hit time, clicked {:+.0}ms ({:.1}px off)", dt, dist_off.max(0.0)),
                 Some(round2(dt)),
-                Some(round2_f32(dist_off)),
+                Some(round2_f32(dist_off.max(0.0))),
             )
         } else {
             (

@@ -40,12 +40,12 @@ pub async fn remove(
     };
 
     let Some(skin) = skin_to_remove else {
-        command
-            .error(
-                &ctx,
-                format!("Invalid skin index, must be between 1 and {total_len}"),
-            )
-            .await?;
+        let msg = if total_len == 0 {
+            "There are no skins installed to remove.".to_owned()
+        } else {
+            format!("Invalid skin index, must be between 1 and {total_len}")
+        };
+        command.error(&ctx, msg).await?;
         return Ok(());
     };
 

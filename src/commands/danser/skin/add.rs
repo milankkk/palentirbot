@@ -172,39 +172,36 @@ pub async fn add(
     let skins_root = BotConfig::get().paths.skins();
     let mut skin_file = skins_root.clone();
 
-    let filename_bytes = filename.as_bytes();
-    let search_res = {
+    let existing_lower: std::collections::HashSet<String> = {
         let mut skin_list = ctx.skin_list();
         let skins = skin_list.get()?;
-        skins.binary_search_by(|skin| {
-            skin.as_encoded_bytes()
-                .iter()
-                .map(u8::to_ascii_lowercase)
-                .cmp(filename_bytes.iter().map(u8::to_ascii_lowercase))
-        })
+        skins
+            .iter()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase())
+            .collect()
     };
 
-    let idx = match search_res {
-        Ok(idx) => {
-            let mut suffix = 1;
-
-            loop {
-                skin_file.push(format!("{filename}_{suffix}"));
-
-                if !tokio::fs::try_exists(&skin_file).await.unwrap_or(false) {
-                    break idx + suffix + 1;
-                }
-
-                skin_file.pop();
-                suffix += 1;
+    let target_name = if !existing_lower.contains(&filename.to_ascii_lowercase())
+        && !tokio::fs::try_exists(skins_root.join(&filename))
+            .await
+            .unwrap_or(false)
+    {
+        filename.clone()
+    } else {
+        let mut suffix = 1usize;
+        loop {
+            let candidate = format!("{filename}_{suffix}");
+            if !existing_lower.contains(&candidate.to_ascii_lowercase())
+                && !tokio::fs::try_exists(skins_root.join(&candidate))
+                    .await
+                    .unwrap_or(false)
+            {
+                break candidate;
             }
-        }
-        Err(idx) => {
-            skin_file.push(&filename);
-
-            idx + 1
+            suffix += 1;
         }
     };
+    skin_file.push(&target_name);
 
     if skin_file.parent() != Some(skins_root.as_path()) {
         let _ = command.error(&ctx, "Invalid target skin directory.").await;
@@ -227,6 +224,7 @@ pub async fn add(
             &staging_dir_clone,
             MAX_UNCOMPRESSED_SKIN_BYTES,
             MAX_SKIN_ENTRIES,
+            None,
         )?;
 
         let mut skin_ini_path = staging_dir_clone.clone();
@@ -282,10 +280,22 @@ pub async fn add(
         }
     }
 
-    // Reset the skin list cache
+    // Reset the skin list cache and look up the exact sorted 1-based index
     ctx.skin_list().clear();
+    let idx = {
+        let mut skin_list = ctx.skin_list();
+        skin_list.get().ok().and_then(|skins| {
+            skins
+                .iter()
+                .position(|s| s.to_string_lossy().eq_ignore_ascii_case(&target_name))
+                .map(|i| i + 1)
+        })
+    };
 
-    let content = format!("Added skin to list at index `{idx}`");
+    let content = match idx {
+        Some(i) => format!("Added skin `{target_name}` to list at index `{i}`"),
+        None => format!("Added skin `{target_name}` to list"),
+    };
     builder = builder.embed(content);
     command.update(&ctx, &builder).await?;
 

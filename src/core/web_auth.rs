@@ -416,19 +416,14 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
         );
     };
 
-    let http = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-    {
-        Ok(c) => c,
-        Err(err) => {
-            warn!(?err, "Failed building HTTP client for osu! OAuth");
-            return HttpResponse::redirect(
-                append_query_param(&return_to, "auth_error", "server_error"),
-                vec![clear_state, clear_link],
-            );
-        }
-    };
+    static OAUTH_HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> =
+        std::sync::LazyLock::new(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(15))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        });
+    let http = &*OAUTH_HTTP_CLIENT;
 
     let client_id_str = oauth.client_id.to_string();
     let token_res = http
@@ -553,25 +548,18 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
 
     let session_cookie = build_session_cookie(&session_token, expires_at, secure);
 
-    // If this OAuth flow was started from Discord /link or !link, verify & link the Discord account!
+    // If this OAuth flow was started from Discord /link or !link, atomically consume & link!
     if let Some(link_tok) = pending_discord_link {
         let link_hash = sha256(link_tok.as_bytes());
-        match ctx.psql().consume_discord_link_token(&link_hash, now).await {
+        match ctx
+            .psql()
+            .consume_discord_link_and_link_osu(&link_hash, now, me.id, &me.username)
+            .await
+        {
             Ok(Some(pending)) => {
                 let discord_id = Id::new(pending.discord_id);
                 let channel_id = Id::new(pending.channel_id);
                 let guild_id = pending.guild_id.map(Id::new);
-                if let Err(err) = ctx
-                    .psql()
-                    .link_osu_user(discord_id, me.id, &me.username)
-                    .await
-                {
-                    warn!(?err, %discord_id, osu_user_id = me.id, "Failed saving verified Discord osu! link");
-                    return HttpResponse::redirect(
-                        "/config?auth_error=db_error".to_owned(),
-                        vec![clear_state, clear_link, session_cookie],
-                    );
-                }
 
                 info!(
                     %discord_id,
@@ -633,7 +621,7 @@ pub(crate) async fn resolve_web_session_osu_id(ctx: &Context, req: &HttpRequest)
     let token_hash = sha256(token.as_bytes());
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     ctx.psql()
-        .get_web_session_user(&token_hash, now)
+        .get_web_session_user(&token_hash, now, false)
         .await
         .ok()
         .flatten()
@@ -676,7 +664,7 @@ pub(crate) async fn handle_auth_me(ctx: &Context, req: &HttpRequest) -> HttpResp
     let token_hash = sha256(token.as_bytes());
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
-    match ctx.psql().get_web_session_user(&token_hash, now).await {
+    match ctx.psql().get_web_session_user(&token_hash, now, true).await {
         Ok(Some(profile)) => {
             let mut resp = HttpResponse::json(
                 200,

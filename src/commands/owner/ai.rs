@@ -252,7 +252,15 @@ where
     F: FnOnce(&mut RuntimeAiConfig),
     M: FnOnce(&RuntimeAiConfig) -> String,
 {
-    let cfg = ctx.ai().update_runtime_config(mutate).await?;
+    let cfg = match ctx.ai().update_runtime_config(mutate).await {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            let _ = command
+                .error_callback(ctx, format!("Failed to update AI settings: {err}"), true)
+                .await;
+            return Err(err);
+        }
+    };
     reply_embed(ctx, command, title, describe(&cfg), None).await
 }
 
@@ -282,10 +290,19 @@ pub async fn handle_owner_ai(
             command.defer(&ctx, true).await?;
 
             let installed = ctx.ai().list_models().await.unwrap_or_default();
-            let cfg = ctx
+            let cfg = match ctx
                 .ai()
                 .update_runtime_config(|c| c.model = next_model.clone())
-                .await?;
+                .await
+            {
+                Ok(cfg) => cfg,
+                Err(err) => {
+                    let _ = command
+                        .error(&ctx, format!("Failed to update AI model: {err}"))
+                        .await;
+                    return Err(err);
+                }
+            };
 
             let tag_matches = installed.is_empty()
                 || installed.iter().any(|m| {
@@ -377,7 +394,12 @@ pub async fn handle_owner_ai(
             .await
         }
         OwnerAi::ReloadPrompt(_) => {
-            ctx.ai().reload_prompt().await?;
+            if let Err(err) = ctx.ai().reload_prompt().await {
+                let _ = command
+                    .error_callback(&ctx, format!("Failed to reload `prompt.txt`: {err}"), true)
+                    .await;
+                return Err(err);
+            }
             let chars = ctx.ai().prompt_metrics().await.0;
             reply_embed(
                 &ctx,

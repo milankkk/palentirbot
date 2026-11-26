@@ -136,7 +136,9 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                 return;
             }
             use crate::util::builder::MessageBuilder;
-            let embed = crate::commands::utility::create_context_embed(&ctx, msg.channel_id).await;
+            let embed =
+                crate::commands::utility::create_context_embed(&ctx, msg.guild_id, msg.channel_id)
+                    .await;
             send_prefix_message(&ctx, &msg, &MessageBuilder::new().embed(embed), "aicontext").await;
         }
 

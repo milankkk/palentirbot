@@ -55,6 +55,7 @@ pub async fn handle_interaction(ctx: Arc<Context>, interaction: Interaction) {
         ..
     } = interaction;
 
+    let channel_parent_id = channel.as_ref().and_then(|c| c.parent_id);
     let channel_id = match channel.map(|c| c.id).or(channel_id) {
         Some(channel_id) => channel_id,
         None => return warn!("no channel id for interaction kind {kind:?}"),
@@ -64,6 +65,7 @@ pub async fn handle_interaction(ctx: Arc<Context>, interaction: Interaction) {
         Some(InteractionData::ApplicationCommand(data)) => {
             let cmd = InteractionCommand {
                 channel_id,
+                channel_parent_id,
                 data,
                 guild_id,
                 id,

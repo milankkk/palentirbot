@@ -1312,17 +1312,8 @@ async fn handle_submit(ctx: &Context, http_req: &HttpRequest) -> (u16, serde_jso
         }
         if !raw_json.trim().is_empty() {
             match serde_json::from_str::<DanserSettings>(raw_json) {
-                Ok(mut uploaded) => {
-                    uploaded.sanitize_user_upload();
-                    danser_settings.audio = uploaded.audio;
-                    danser_settings.input = uploaded.input;
-                    danser_settings.gameplay = uploaded.gameplay;
-                    danser_settings.cursor = uploaded.cursor;
-                    danser_settings.objects = uploaded.objects;
-                    danser_settings.playfield = uploaded.playfield;
-                    danser_settings.skin.use_colors_from_skin = uploaded.skin.use_colors_from_skin;
-                    danser_settings.skin.use_beatmap_colors = uploaded.skin.use_beatmap_colors;
-                    danser_settings.skin.cursor = uploaded.skin.cursor;
+                Ok(uploaded) => {
+                    danser_settings.merge_sanitized_user_settings(uploaded);
                 }
                 Err(err) => {
                     return (
@@ -1339,7 +1330,7 @@ async fn handle_submit(ctx: &Context, http_req: &HttpRequest) -> (u16, serde_jso
             return (400, serde_json::json!({ "ok": false, "error": msg }));
         }
     }
-    danser_settings.sanitize_user_upload();
+    danser_settings.clamp_safe_user_fields();
     danser_settings.clamp_render_quality(can_use_900p);
 
     let token = generate_token();

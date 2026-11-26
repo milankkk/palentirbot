@@ -208,7 +208,11 @@ pub fn detect_replay_fail_with_config(
         cfg.has_auto_or_relax || (mods & (MOD_RX | MOD_AT | MOD_AP | MOD_CN)) != 0;
     let has_ez = cfg.has_easy || (mods & MOD_EZ) != 0;
     let easy_max_revives = if has_ez {
-        cfg.easy_retries.max(2) as usize
+        if cfg.is_lazer {
+            cfg.easy_retries as usize
+        } else {
+            cfg.easy_retries.max(2) as usize
+        }
     } else {
         0
     };

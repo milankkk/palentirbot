@@ -368,32 +368,30 @@ impl DanserSettings {
             && !s.chars().any(char::is_control)
     }
 
-    /// Sanitize user-uploaded JSON settings before saving to disk.
-    pub fn sanitize_user_upload(&mut self) {
-        self.extra.clear();
-        self.general.extra.clear();
-        self.graphics.extra.clear();
-        self.audio.extra.clear();
-        self.input.extra.clear();
-        self.gameplay.extra.clear();
-        self.skin.extra.clear();
-        self.cursor.extra.clear();
-        self.objects.extra.clear();
-        self.playfield.extra.clear();
-        self.cursor_dance.extra.clear();
-        self.knockout.extra.clear();
-        self.recording.extra.clear();
-
+    /// Clamp safe user-editable visual/audio/gameplay fields without touching server-managed
+    /// `general`, `recording` encoder/output paths, or unknown `extra` keys from `default.json`.
+    pub fn clamp_safe_user_fields(&mut self) {
         self.gameplay.underlay.path.clear();
         if self.gameplay.hud_font.contains(['/', '\\']) || self.gameplay.hud_font.contains("..") {
             self.gameplay.hud_font.clear();
         }
         self.gameplay.results_screen_time = self.gameplay.results_screen_time.clamp(0, 15);
+        self.gameplay.pp_counter.decimals = self.gameplay.pp_counter.decimals.clamp(0, 3);
+
+        clamp_finite(&mut self.audio.general_volume, 0.0, 1.0);
+        clamp_finite(&mut self.audio.music_volume, 0.0, 1.0);
+        clamp_finite(&mut self.audio.sample_volume, 0.0, 1.0);
 
         clamp_finite(&mut self.playfield.lead_in_time, 0.0, 10.0);
         clamp_finite(&mut self.playfield.lead_in_hold, 0.0, 10.0);
         clamp_finite(&mut self.playfield.fade_out_time, 0.0, 10.0);
         clamp_finite(&mut self.playfield.seizure_warning.duration, 0.0, 10.0);
+        clamp_finite(&mut self.playfield.background.dim.intro, 0.0, 1.0);
+        clamp_finite(&mut self.playfield.background.dim.normal, 0.0, 1.0);
+        clamp_finite(&mut self.playfield.background.dim.breaks, 0.0, 1.0);
+        clamp_finite(&mut self.playfield.background.blur.values.intro, 0.0, 1.0);
+        clamp_finite(&mut self.playfield.background.blur.values.normal, 0.0, 1.0);
+        clamp_finite(&mut self.playfield.background.blur.values.breaks, 0.0, 1.0);
 
         self.objects.sliders.distortions.viewport_size =
             self.objects.sliders.distortions.viewport_size.min(3840);
@@ -410,6 +408,9 @@ impl DanserSettings {
             .custom_resolution_y
             .min(3840);
 
+        clamp_finite(&mut self.skin.cursor.scale, 0.1, 2.0);
+        clamp_finite(&mut self.skin.cursor.trail_scale, 0.1, 2.0);
+        self.cursor.cursor_size = self.cursor.cursor_size.clamp(1, 50);
         self.skin.cursor.long_trail_length = self.skin.cursor.long_trail_length.clamp(0, 10_000);
         self.cursor.trail_max_length = self.cursor.trail_max_length.clamp(0, 10_000);
 
@@ -429,8 +430,76 @@ impl DanserSettings {
 
         self.objects.colors.combo_colors.truncate(16);
         self.normalize_current_skin();
+        let fb = self.skin.fallback_skin.trim();
+        if fb.is_empty()
+            || matches!(fb, "." | "..")
+            || fb.len() > 120
+            || fb.contains(['/', '\\'])
+            || fb.chars().any(char::is_control)
+        {
+            self.skin.fallback_skin = "default".to_owned();
+        }
         let normalized_quality = self.current_render_quality();
         self.apply_render_quality(normalized_quality);
+    }
+
+    /// Merge sanitized user-uploaded settings into a server-default `DanserSettings`,
+    /// preserving server-owned `general`, `recording`, and `extra` fields.
+    pub fn merge_sanitized_user_settings(&mut self, mut uploaded: DanserSettings) {
+        uploaded.sanitize_user_upload();
+        self.audio = uploaded.audio;
+        self.input = uploaded.input;
+        self.gameplay = uploaded.gameplay;
+        self.cursor = uploaded.cursor;
+        self.objects = uploaded.objects;
+        self.playfield = uploaded.playfield;
+        self.skin.use_colors_from_skin = uploaded.skin.use_colors_from_skin;
+        self.skin.use_beatmap_colors = uploaded.skin.use_beatmap_colors;
+        self.skin.cursor = uploaded.skin.cursor;
+        self.clamp_safe_user_fields();
+    }
+
+    /// Sanitize user-uploaded JSON settings before saving to disk.
+    pub fn sanitize_user_upload(&mut self) {
+        self.extra.clear();
+        self.general.extra.clear();
+        self.graphics.extra.clear();
+        self.audio.extra.clear();
+        self.input.extra.clear();
+        self.gameplay.extra.clear();
+        self.skin.extra.clear();
+        self.cursor.extra.clear();
+        self.objects.extra.clear();
+        self.playfield.extra.clear();
+        self.cursor_dance.extra.clear();
+        self.knockout.extra.clear();
+        self.recording.extra.clear();
+
+        // Clear server-controlled filesystem paths & raw FFmpeg filter/option injection vectors
+        self.general.osu_songs_dir.clear();
+        self.general.osu_skins_dir.clear();
+        self.general.osu_replays_dir.clear();
+        self.recording.output_dir.clear();
+        self.recording.filters.clear();
+        self.recording.audio_filters.clear();
+        self.recording.custom.custom_options.clear();
+        self.recording.custom_audio.custom_options.clear();
+        self.recording.libx264.additional_options.clear();
+        self.recording.libx265.additional_options.clear();
+        self.recording.h264_nvenc.additional_options.clear();
+        self.recording.hevc_nvenc.additional_options.clear();
+        self.recording.h264_qsv.additional_options.clear();
+        self.recording.hevc_qsv.additional_options.clear();
+        self.recording.aac.additional_options.clear();
+        self.recording.libmp3lame.additional_options.clear();
+        self.recording.libopus.additional_options.clear();
+        self.recording.flac.additional_options.clear();
+        self.recording.motion_blur.oversample_multiplier =
+            self.recording.motion_blur.oversample_multiplier.clamp(1, 16);
+        self.recording.motion_blur.blend_frames =
+            self.recording.motion_blur.blend_frames.clamp(1, 64);
+
+        self.clamp_safe_user_fields();
     }
 }
 

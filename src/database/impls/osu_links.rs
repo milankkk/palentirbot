@@ -5,6 +5,7 @@ use twilight_model::id::{marker::UserMarker, Id};
 use crate::database::Database;
 
 impl Database {
+    #[allow(dead_code)]
     pub async fn link_osu_user(
         &self,
         discord_id: Id<UserMarker>,

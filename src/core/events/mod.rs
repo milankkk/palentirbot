@@ -232,7 +232,11 @@ fn handle_sync_event(
         }
         Event::Ready(ready) => {
             info!("Shard {shard_id} is ready");
+            let single_shard = ctx.shard_senders.len() <= 1;
             update_presence_guilds(ctx, true, |guilds| {
+                if single_shard {
+                    guilds.clear();
+                }
                 for g in &ready.guilds {
                     guilds.insert(g.id);
                 }

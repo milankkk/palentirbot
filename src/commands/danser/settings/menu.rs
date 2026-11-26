@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     create_settings_embed, current_skin_basename, default_settings_path,
-    edit::{load_or_init_user_settings, resolve_skin_name, save_user_settings},
+    edit::{load_or_init_user_settings, lock_user_settings, resolve_skin_name, save_user_settings},
     preset::apply_preset,
     rewrite_current_skin_path, user_settings_path, PresetChoice,
 };
@@ -359,10 +359,15 @@ fn build_skin_select_row(
         }
     }
 
+    let mut marked_default = false;
     let options: Vec<SelectMenuOption> = names
         .into_iter()
         .map(|raw| {
-            let is_current = !current_raw.is_empty() && raw.eq_ignore_ascii_case(&current_raw);
+            let is_current =
+                !marked_default && !current_raw.is_empty() && raw.eq_ignore_ascii_case(&current_raw);
+            if is_current {
+                marked_default = true;
+            }
             let display: String = super::format_skin_display_name(&raw).chars().take(100).collect();
             SelectMenuOption {
                 default: is_current,
@@ -384,8 +389,8 @@ fn build_skin_select_row(
 fn parse_uid_and_rest<'a>(custom_id: &'a str, prefix: &str) -> Option<(Id<UserMarker>, &'a str)> {
     let after = custom_id.strip_prefix(prefix)?;
     match after.split_once(':') {
-        Some((uid_str, rest)) => Some((Id::new(uid_str.parse::<u64>().ok()?), rest)),
-        None => Some((Id::new(after.parse::<u64>().ok()?), "")),
+        Some((uid_str, rest)) => Some((Id::new_checked(uid_str.parse::<u64>().ok()?)?, rest)),
+        None => Some((Id::new_checked(after.parse::<u64>().ok()?)?, "")),
     }
 }
 
@@ -509,9 +514,12 @@ pub async fn handle_user_settings_skin(
     };
 
     let user = component.user()?.clone();
+    let user_lock = lock_user_settings(owner_uid).await;
+    let _user_guard = user_lock.lock().await;
     let (user_path, mut settings) = load_or_init_user_settings(owner_uid).await?;
     rewrite_current_skin_path(&mut settings, &skin_name);
     save_user_settings(&user_path, &settings).await?;
+    drop(_user_guard);
 
     let display = super::format_skin_display_name(&skin_name);
     let notice = format!("✅ Skin set to `{display}`");
@@ -537,13 +545,21 @@ pub async fn handle_user_settings_toggle(
         return Ok(());
     };
     let Some((tab_str, key)) = rest.split_once(':') else {
+        component
+            .ephemeral_text(&ctx, "Invalid settings action.")
+            .await?;
         return Ok(());
     };
     let Some(tab) = SettingsTab::from_str(tab_str) else {
+        component
+            .ephemeral_text(&ctx, "Invalid settings tab.")
+            .await?;
         return Ok(());
     };
 
     let user = component.user()?.clone();
+    let user_lock = lock_user_settings(owner_uid).await;
+    let _user_guard = user_lock.lock().await;
     let (user_path, mut settings) = load_or_init_user_settings(owner_uid).await?;
     let is_linked = is_discord_linked(&ctx, owner_uid).await;
     let notice = if key == "quality" {
@@ -575,11 +591,16 @@ pub async fn handle_user_settings_toggle(
         }
     } else {
         let Some(notice) = apply_toggle(&mut settings, key) else {
+            drop(_user_guard);
+            component
+                .ephemeral_text(&ctx, "Unknown settings toggle.")
+                .await?;
             return Ok(());
         };
         save_user_settings(&user_path, &settings).await?;
         notice
     };
+    drop(_user_guard);
 
     let builder = build_menu_message(&ctx, &user, &settings, is_linked, tab, Some(&notice));
     component.callback(&ctx, builder).await?;
@@ -656,13 +677,20 @@ pub async fn handle_user_settings_open_modal(
             .add_input("cursor_scale", "Cursor Scale (0.1 - 2.0)")
             .placeholder("1.0")
             .max_len(6)
-            .value(format!("{:.2}", settings.skin.cursor.scale)),
+            .value(format!(
+                "{:.2}",
+                if settings.skin.cursor.scale.is_finite() {
+                    settings.skin.cursor.scale.clamp(0.1, 2.0)
+                } else {
+                    1.0
+                }
+            )),
         SettingsTab::Hud => ModalBuilder::new("pp_decimals", "PP Counter Decimals (0 - 3)")
             .modal_id(modal_id)
             .title("Counter Precision")
             .placeholder("2")
             .max_len(1)
-            .value(settings.gameplay.pp_counter.decimals.to_string())
+            .value(settings.gameplay.pp_counter.decimals.min(3).to_string())
             .add_input("hit_error_decimals", "Hit Error UR Decimals (0 - 3)")
             .placeholder("2")
             .max_len(1)
@@ -671,6 +699,7 @@ pub async fn handle_user_settings_open_modal(
                     .gameplay
                     .hit_error_meter
                     .unstable_rate_decimals
+                    .min(3)
                     .to_string(),
             )
             .add_input("aim_error_decimals", "Aim Error UR Decimals (0 - 3)")
@@ -681,6 +710,7 @@ pub async fn handle_user_settings_open_modal(
                     .gameplay
                     .aim_error_meter
                     .unstable_rate_decimals
+                    .min(3)
                     .to_string(),
             ),
         SettingsTab::Audio => ModalBuilder::new("music_volume", "Music Volume (0 - 100%)")
@@ -701,7 +731,12 @@ pub async fn handle_user_settings_open_modal(
                     .clamp(0, 100)
                     .to_string(),
             ),
-        SettingsTab::Presets => return Ok(()),
+        SettingsTab::Presets => {
+            component
+                .ephemeral_text(&ctx, "The Presets tab has no numeric modal settings.")
+                .await?;
+            return Ok(());
+        }
     };
 
     component.modal(&ctx, modal).await?;
@@ -800,10 +835,13 @@ pub async fn handle_user_settings_modal(
         .map(|inp| (inp.custom_id.as_str(), inp.value.as_deref().unwrap_or("")))
         .collect();
 
+    let user_lock = lock_user_settings(owner_uid).await;
+    let _user_guard = user_lock.lock().await;
     let (user_path, mut settings) = load_or_init_user_settings(owner_uid).await?;
     let notice = match parse_and_apply_menu_modal(tab, &pair_refs, &mut settings) {
         Ok(msg) => msg,
         Err(reason) => {
+            drop(_user_guard);
             modal
                 .callback(&ctx, MessageBuilder::new().content(format!("❌ {reason}")))
                 .await?;
@@ -812,6 +850,7 @@ pub async fn handle_user_settings_modal(
     };
 
     save_user_settings(&user_path, &settings).await?;
+    drop(_user_guard);
     let user = modal.user()?.clone();
     let is_linked = is_discord_linked(&ctx, owner_uid).await;
     let builder = build_menu_message(&ctx, &user, &settings, is_linked, tab, Some(&notice));
@@ -834,14 +873,22 @@ pub async fn handle_user_settings_preset(
         "clean" => PresetChoice::CleanRecord,
         "fast720p" => PresetChoice::Performance720p,
         "blur" => PresetChoice::CinematicBlur,
-        _ => return Ok(()),
+        _ => {
+            component
+                .ephemeral_text(&ctx, "Unknown settings preset.")
+                .await?;
+            return Ok(());
+        }
     };
 
     let user = component.user()?.clone();
+    let user_lock = lock_user_settings(owner_uid).await;
+    let _user_guard = user_lock.lock().await;
     let (user_path, mut settings) = load_or_init_user_settings(owner_uid).await?;
     let is_linked = is_discord_linked(&ctx, owner_uid).await;
     let label = apply_preset(&mut settings, choice, is_linked);
     save_user_settings(&user_path, &settings).await?;
+    drop(_user_guard);
 
     let notice = format!("✅ Applied preset **{label}**");
     let builder = build_menu_message(
@@ -876,8 +923,11 @@ pub async fn handle_user_settings_reset(
         crate::core::settings::RenderQuality::HdPlus900p60.cap_for_entitlement(is_linked),
     );
 
+    let user_lock = lock_user_settings(owner_uid).await;
+    let _user_guard = user_lock.lock().await;
     let user_path = user_settings_path(owner_uid);
     save_user_settings(&user_path, &default_settings).await?;
+    drop(_user_guard);
 
     let user = component.user()?.clone();
     let builder = build_menu_message(

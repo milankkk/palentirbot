@@ -1,6 +1,6 @@
 use std::{io::ErrorKind, sync::Arc};
 
-use eyre::{Context as _, Report, Result};
+use eyre::{Report, Result};
 use tokio::fs;
 use twilight_model::channel::message::component::ButtonStyle;
 
@@ -53,11 +53,24 @@ pub async fn view(
             }
 
             let default_path = default_settings_path();
-            let bytes = fs::read(&default_path)
-                .await
-                .context("failed to read default.json")?;
-            let settings: DanserSettings = serde_json::from_slice(&bytes)
-                .context("failed to deserialize default.json")?;
+            let bytes = match fs::read(&default_path).await {
+                Ok(b) => b,
+                Err(err) => {
+                    let _ = command
+                        .error_callback(&ctx, "Failed to read default settings", true)
+                        .await;
+                    return Err(Report::from(err).wrap_err("failed to read default.json"));
+                }
+            };
+            let settings: DanserSettings = match serde_json::from_slice(&bytes) {
+                Ok(s) => s,
+                Err(err) => {
+                    let _ = command
+                        .error_callback(&ctx, "Failed to parse default settings", true)
+                        .await;
+                    return Err(Report::from(err).wrap_err("failed to deserialize default.json"));
+                }
+            };
             (settings, true)
         }
         Err(err) => {

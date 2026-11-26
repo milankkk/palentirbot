@@ -1229,17 +1229,32 @@ pub async fn execute_osu_beatmap_tool(
         .send()
         .await
     {
-        Ok(resp) if resp.status().is_success() => match resp.bytes().await {
-            Ok(bytes) if bytes.len() <= MAX_OSU_FILE_BYTES => {
+        Ok(mut resp) if resp.status().is_success() => {
+            let within_hint = resp
+                .content_length()
+                .is_none_or(|len| len <= MAX_OSU_FILE_BYTES as u64);
+            let mut bytes = Vec::new();
+            let mut ok = within_hint;
+            if ok {
+                while let Ok(Some(chunk)) = resp.chunk().await {
+                    if bytes.len().saturating_add(chunk.len()) > MAX_OSU_FILE_BYTES {
+                        ok = false;
+                        break;
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+            }
+            if ok && !bytes.is_empty() {
                 tokio::task::spawn_blocking(move || {
                     compute_rosu_pp(&bytes, mod_bits, pp_mode, custom_params)
                 })
                 .await
                 .ok()
                 .flatten()
+            } else {
+                None
             }
-            _ => None,
-        },
+        }
         _ => None,
     };
 
@@ -1598,6 +1613,7 @@ pub async fn execute_osu_scores_tool(
         Some(m) => parse_mod_bits(Some(m)),
         None => (0, "all".to_owned()),
     };
+    let explicit_nm = raw_mods.is_some() && mod_bits == 0;
     let res = osu_call_with_refresh!(osu_ctx, |osu| {
         let mut req = osu.beatmap_scores(map_id).limit(10);
         if let Some(m) = requested_mode {
@@ -1605,6 +1621,8 @@ pub async fn execute_osu_scores_tool(
         }
         if mod_bits != 0 {
             req = req.mods(GameModsIntermode::from_bits(mod_bits));
+        } else if explicit_nm {
+            req = req.mods(GameModsIntermode::new());
         }
         req
     });
@@ -1994,21 +2012,27 @@ pub enum OsuUrlKind {
 }
 
 pub fn classify_osu_url(raw_url: &str) -> Option<OsuUrlKind> {
-    let lower = raw_url.trim().to_ascii_lowercase();
-    if !lower.contains("://osu.ppy.sh/") && !lower.contains("://old.ppy.sh/") {
+    let trimmed = raw_url.trim();
+    let parsed = reqwest::Url::parse(trimmed).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
         return None;
     }
-    if lower.contains("/wiki/") {
-        return Some(OsuUrlKind::Wiki(raw_url.to_owned()));
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host != "osu.ppy.sh" && host != "old.ppy.sh" {
+        return None;
     }
-    if lower.contains("/scores/") {
-        return Some(OsuUrlKind::Score(raw_url.to_owned()));
+    let path_lower = parsed.path().to_ascii_lowercase();
+    if path_lower.starts_with("/wiki/") || path_lower == "/wiki" {
+        return Some(OsuUrlKind::Wiki(trimmed.to_owned()));
     }
-    if parse_beatmap_id(raw_url).is_some() || parse_beatmapset_id(raw_url).is_some() {
-        return Some(OsuUrlKind::Beatmap(raw_url.to_owned()));
+    if path_lower.starts_with("/scores/") {
+        return Some(OsuUrlKind::Score(trimmed.to_owned()));
     }
-    if lower.contains("/users/") || lower.contains("/u/") {
-        return Some(OsuUrlKind::User(raw_url.to_owned()));
+    if parse_beatmap_id(trimmed).is_some() || parse_beatmapset_id(trimmed).is_some() {
+        return Some(OsuUrlKind::Beatmap(trimmed.to_owned()));
+    }
+    if path_lower.starts_with("/users/") || path_lower.starts_with("/u/") {
+        return Some(OsuUrlKind::User(trimmed.to_owned()));
     }
     None
 }

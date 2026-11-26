@@ -574,8 +574,9 @@ async fn read_danser_progress<R: tokio::io::AsyncRead + Unpin>(
     mut reader: tokio::io::BufReader<R>,
     watchdog: Arc<DanserWatchdog>,
 ) -> Vec<String> {
+    const MAX_PENDING_LINE_BYTES: usize = 16 * 1024;
     let mut buf = [0u8; 1024];
-    let mut text_buffer = String::new();
+    let mut pending: Vec<u8> = Vec::with_capacity(256);
     let mut tail: VecDeque<String> = VecDeque::with_capacity(20);
     let mut last_progress: Option<u8> = None;
 
@@ -584,29 +585,32 @@ async fn read_danser_progress<R: tokio::io::AsyncRead + Unpin>(
             break;
         }
 
-        text_buffer.push_str(&String::from_utf8_lossy(&buf[..n]));
-
-        let Some(last_sep) = text_buffer.rfind(['\r', '\n']) else {
-            continue;
-        };
-
-        for line in text_buffer[..last_sep].split(['\r', '\n']) {
-            push_danser_line(&mut tail, &watchdog, line);
-            if let Some(progress) = parse_danser_progress(line) {
-                watchdog.mark_progress();
-                if last_progress != Some(progress) {
-                    last_progress = Some(progress);
-                    ctx.replay_queue
-                        .set_status(ReplayStatus::Rendering(progress))
-                        .await;
+        for &byte in &buf[..n] {
+            if byte == b'\r' || byte == b'\n' {
+                if !pending.is_empty() {
+                    let line = String::from_utf8_lossy(&pending);
+                    push_danser_line(&mut tail, &watchdog, &line);
+                    if let Some(progress) = parse_danser_progress(&line) {
+                        watchdog.mark_progress();
+                        if last_progress != Some(progress) {
+                            last_progress = Some(progress);
+                            ctx.replay_queue
+                                .set_status(ReplayStatus::Rendering(progress))
+                                .await;
+                        }
+                    }
+                    pending.clear();
                 }
+            } else if pending.len() < MAX_PENDING_LINE_BYTES {
+                pending.push(byte);
             }
         }
-
-        text_buffer.drain(..=last_sep);
     }
 
-    push_danser_line(&mut tail, &watchdog, &text_buffer);
+    if !pending.is_empty() {
+        let line = String::from_utf8_lossy(&pending);
+        push_danser_line(&mut tail, &watchdog, &line);
+    }
     tail.into_iter().collect()
 }
 

@@ -26,12 +26,19 @@ pub async fn aichannel(
     };
 
     let SetupAiChannel { channel } = args;
-    let removed_block = ctx
-        .upsert_guild_settings(guild_id, |s| {
-            s.ai_channel = channel;
-            channel.is_some_and(|ch| s.no_ai_channels.remove(&ch))
-        })
-        .inspect_err(|err| tracing::warn!(?err, "failed to save ai_channel setting"))?;
+    let removed_block = match ctx.upsert_guild_settings(guild_id, |s| {
+        s.ai_channel = channel;
+        channel.is_some_and(|ch| s.no_ai_channels.remove(&ch))
+    }) {
+        Ok(val) => val,
+        Err(err) => {
+            tracing::warn!(?err, "failed to save ai_channel setting");
+            let _ = command
+                .error_callback(&ctx, "Failed to save server settings.", true)
+                .await;
+            return Err(err);
+        }
+    };
 
     let mut content = match channel {
         Some(ch) => format!(

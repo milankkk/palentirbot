@@ -51,18 +51,22 @@ pub async fn build_queue_embed(
     ctx: &Context,
     viewer_channel: Id<ChannelMarker>,
 ) -> EmbedBuilder {
-    build_queue_embed_with_scope(ctx, viewer_channel).await.0
+    build_queue_embed_with_scope(ctx, viewer_channel, None)
+        .await
+        .0
 }
 
 async fn build_queue_embed_with_scope(
     ctx: &Context,
     viewer_channel: Id<ChannelMarker>,
+    explicit_guild: Option<twilight_model::id::Id<twilight_model::id::marker::GuildMarker>>,
 ) -> (EmbedBuilder, bool) {
-    let viewer_guild = ctx
-        .cache
-        .channel(viewer_channel, |c| c.guild_id)
-        .ok()
-        .flatten();
+    let viewer_guild = explicit_guild.or_else(|| {
+        ctx.cache
+            .channel(viewer_channel, |c| c.guild_id)
+            .ok()
+            .flatten()
+    });
     let same_scope = |entry_channel: Id<ChannelMarker>| -> bool {
         if entry_channel == viewer_channel {
             return true;
@@ -262,7 +266,9 @@ fn spawn_channel_queue_updater(
     tokio::spawn(async move {
         const MIN_EDIT_INTERVAL: Duration = Duration::from_millis(1500);
         let notify = Arc::clone(&ctx.replay_queue.notify);
-        let mut last_edit = tokio::time::Instant::now() - MIN_EDIT_INTERVAL;
+        let mut last_edit = tokio::time::Instant::now()
+            .checked_sub(MIN_EDIT_INTERVAL)
+            .unwrap_or_else(tokio::time::Instant::now);
 
         loop {
             let _ = tokio::time::timeout(Duration::from_secs(3), notify.notified()).await;
@@ -290,6 +296,7 @@ fn spawn_channel_queue_updater(
 fn spawn_slash_queue_updater(
     ctx: Arc<Context>,
     channel_id: Id<ChannelMarker>,
+    guild_id: Option<twilight_model::id::Id<twilight_model::id::marker::GuildMarker>>,
     message_id: Id<MessageMarker>,
 ) {
     tokio::spawn(async move {
@@ -297,7 +304,9 @@ fn spawn_slash_queue_updater(
         const MAX_WATCH_DURATION: Duration = Duration::from_secs(300);
         let notify = Arc::clone(&ctx.replay_queue.notify);
         let deadline = tokio::time::Instant::now() + MAX_WATCH_DURATION;
-        let mut last_edit = tokio::time::Instant::now() - MIN_EDIT_INTERVAL;
+        let mut last_edit = tokio::time::Instant::now()
+            .checked_sub(MIN_EDIT_INTERVAL)
+            .unwrap_or_else(tokio::time::Instant::now);
 
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -316,7 +325,8 @@ fn spawn_slash_queue_updater(
                 }
             }
 
-            let (embed, still_visible) = build_queue_embed_with_scope(&ctx, channel_id).await;
+            let (embed, still_visible) =
+                build_queue_embed_with_scope(&ctx, channel_id, guild_id).await;
             if !update_queue_embed_msg(&ctx, channel_id, message_id, embed.build()).await
                 || !still_visible
             {
@@ -328,7 +338,8 @@ fn spawn_slash_queue_updater(
 }
 
 async fn slash_queue(ctx: Arc<Context>, command: InteractionCommand) -> Result<()> {
-    let (embed, has_visible) = build_queue_embed_with_scope(&ctx, command.channel_id).await;
+    let (embed, has_visible) =
+        build_queue_embed_with_scope(&ctx, command.channel_id, command.guild_id).await;
     let builder = MessageBuilder::new().embed(embed);
     command.callback(&ctx, builder, false).await?;
 
@@ -343,7 +354,7 @@ async fn slash_queue(ctx: Arc<Context>, command: InteractionCommand) -> Result<(
         .model()
         .await?;
 
-    spawn_slash_queue_updater(ctx, msg.channel_id, msg.id);
+    spawn_slash_queue_updater(ctx, msg.channel_id, command.guild_id, msg.id);
 
     Ok(())
 }

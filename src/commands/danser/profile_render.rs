@@ -1393,13 +1393,20 @@ pub async fn handle_profile_render_button(
         }
     };
 
-    enqueue_replay_in_channel(Arc::clone(&ctx), component.channel_id, replay_data, None).await;
+    let enqueued =
+        enqueue_replay_in_channel(Arc::clone(&ctx), component.channel_id, replay_data, None).await;
 
-    let confirmation = MessageBuilder::new().content(format!(
-        "✅ Queued **{}** `{}` for rendering!",
-        truncate_with_ellipsis(&map_label, 120, "…"),
-        mods_label
-    ));
+    let confirmation = if enqueued {
+        MessageBuilder::new().content(format!(
+            "✅ Queued **{}** `{}` for rendering!",
+            truncate_with_ellipsis(&map_label, 120, "…"),
+            mods_label
+        ))
+    } else {
+        MessageBuilder::new().content(
+            "⚠️ Could not queue this render — you have reached the active render queue limit.",
+        )
+    };
     let _ = component.update_response(&ctx, &confirmation).await;
 
     Ok(())

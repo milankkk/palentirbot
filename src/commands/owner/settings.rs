@@ -135,9 +135,7 @@ async fn require_owner_component(ctx: &Context, component: &InteractionComponent
     if BotConfig::get().owners.contains(&user_id) {
         return Ok(true);
     }
-    component
-        .callback(ctx, MessageBuilder::new().content(NOT_OWNER))
-        .await?;
+    component.ephemeral_text(ctx, NOT_OWNER).await?;
     Ok(false)
 }
 
@@ -422,11 +420,17 @@ pub async fn handle_owner_settings_modal(
         }
     }
 
+    let preview_val: String = if new_value_str.chars().count() > 200 {
+        format!("{}...", new_value_str.chars().take(200).collect::<String>())
+    } else {
+        new_value_str.clone()
+    };
+
     if let Err(err) = DanserSettings::deserialize(&json) {
-        tracing::warn!("Schema validation failed for {display_path}={new_value_str}: {err}");
+        tracing::warn!("Schema validation failed for {display_path}={preview_val}: {err}");
         let builder = MessageBuilder::new()
             .content(format!(
-                "Value `{new_value_str}` does not match the expected type for `{display_path}` ({err}). Nothing was saved."
+                "Value `{preview_val}` does not match the expected type for `{display_path}` ({err}). Nothing was saved."
             ))
             .components(vec![]);
         modal.update_response(&ctx, &builder).await?;
@@ -446,7 +450,7 @@ pub async fn handle_owner_settings_modal(
 
     let builder = MessageBuilder::new()
         .content(format!(
-            "Successfully updated `{display_path}` to `{new_value_str}` in `default.json`.\n\nShould this be applied to all user configs that already exist?"
+            "Successfully updated `{display_path}` to `{preview_val}` in `default.json`.\n\nShould this be applied to all user configs that already exist?"
         ))
         .components(components);
     modal.update_response(&ctx, &builder).await?;
@@ -491,6 +495,7 @@ pub async fn handle_owner_settings_applyall(
 
     component.defer(&ctx).await.context("failed to defer applyall")?;
 
+    let _save_guard = WRITE_SETTINGS_LOCK.lock().await;
     let (_, default_json) = load_default_settings().await?;
 
     let display_path = format_pointer_display(pointer);
@@ -509,7 +514,16 @@ pub async fn handle_owner_settings_applyall(
     let mut failed_count = 0usize;
 
     let mut dir = tokio::fs::read_dir(&settings_dir).await?;
-    while let Ok(Some(entry)) = dir.next_entry().await {
+    loop {
+        let entry = match dir.next_entry().await {
+            Ok(Some(e)) => e,
+            Ok(None) => break,
+            Err(err) => {
+                tracing::warn!(?err, "failed reading entry in settings dir during applyall");
+                failed_count += 1;
+                continue;
+            }
+        };
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;

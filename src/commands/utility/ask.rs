@@ -370,15 +370,16 @@ pub fn strip_bot_mention(content: &str, bot_id: Id<UserMarker>) -> Option<String
 pub(crate) const AI_DISABLED_IN_CHANNEL_MSG: &str = "AI features are disabled in this channel.";
 
 /// Returns `true` if server admins blocked AI in `channel_id` (or its parent channel if it is a thread).
-pub(crate) fn is_ai_disabled_in_channel(
+pub(crate) fn is_ai_disabled_in_channel_with_parent(
     ctx: &Context,
     guild_id: Option<Id<GuildMarker>>,
     channel_id: Id<ChannelMarker>,
+    explicit_parent: Option<Id<ChannelMarker>>,
 ) -> bool {
     let Some(gid) = guild_id else {
         return false;
     };
-    let thread_parent = ctx.cache.thread_parent_id(channel_id);
+    let thread_parent = explicit_parent.or_else(|| ctx.cache.thread_parent_id(channel_id));
     ctx.guild_settings(gid, |s| {
         s.no_ai_channels.contains(&channel_id)
             || thread_parent.is_some_and(|parent| s.no_ai_channels.contains(&parent))
@@ -386,13 +387,22 @@ pub(crate) fn is_ai_disabled_in_channel(
     .unwrap_or(false)
 }
 
-pub(crate) async fn check_ai_access(
+pub(crate) fn is_ai_disabled_in_channel(
+    ctx: &Context,
+    guild_id: Option<Id<GuildMarker>>,
+    channel_id: Id<ChannelMarker>,
+) -> bool {
+    is_ai_disabled_in_channel_with_parent(ctx, guild_id, channel_id, None)
+}
+
+pub(crate) async fn check_ai_access_with_parent(
     ctx: &Context,
     user_id: Id<UserMarker>,
     guild_id: Option<Id<GuildMarker>>,
     channel_id: Id<ChannelMarker>,
+    explicit_parent: Option<Id<ChannelMarker>>,
 ) -> std::result::Result<(), String> {
-    if is_ai_disabled_in_channel(ctx, guild_id, channel_id) {
+    if is_ai_disabled_in_channel_with_parent(ctx, guild_id, channel_id, explicit_parent) {
         return Err(AI_DISABLED_IN_CHANNEL_MSG.to_owned());
     }
     match ctx.psql().check_blacklisted(user_id, guild_id).await {
@@ -410,6 +420,15 @@ pub(crate) async fn check_ai_access(
             Err("Failed to check access status, try again later.".to_owned())
         }
     }
+}
+
+pub(crate) async fn check_ai_access(
+    ctx: &Context,
+    user_id: Id<UserMarker>,
+    guild_id: Option<Id<GuildMarker>>,
+    channel_id: Id<ChannelMarker>,
+) -> std::result::Result<(), String> {
+    check_ai_access_with_parent(ctx, user_id, guild_id, channel_id, None).await
 }
 
 fn format_queue_full(len: usize) -> String {
@@ -488,22 +507,21 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
         resolve_slash_user_mentions(&question, command.data.resolved.as_ref());
     let is_ephemeral = ephemeral.unwrap_or(false);
 
-    if is_ai_disabled_in_channel(&ctx, command.guild_id, command.channel_id) {
-        command
-            .error_callback(&ctx, AI_DISABLED_IN_CHANNEL_MSG, true)
-            .await?;
+    let user = command.user()?;
+    if let Err(err_msg) = check_ai_access_with_parent(
+        &ctx,
+        user.id,
+        command.guild_id,
+        command.channel_id,
+        command.channel_parent_id,
+    )
+    .await
+    {
+        command.error_callback(&ctx, err_msg, true).await?;
         return Ok(());
     }
 
     command.defer(&ctx, is_ephemeral).await?;
-
-    let user = command.user()?;
-    if let Err(err_msg) =
-        check_ai_access(&ctx, user.id, command.guild_id, command.channel_id).await
-    {
-        command.error(&ctx, err_msg).await?;
-        return Ok(());
-    }
 
     if let Some(len) = ctx.ai().queue().full_len() {
         let builder = MessageBuilder::new().content(format_queue_full(len));
@@ -1932,14 +1950,19 @@ async fn append_linked_osu_notes(
             let discord_name = if let Some(name) = cached_name {
                 sanitize_llm_text(name)
             } else {
-                match ctx.http.user(mentioned_id).await {
-                    Ok(resp) => resp
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    ctx.http.user(mentioned_id),
+                )
+                .await
+                {
+                    Ok(Ok(resp)) => resp
                         .model()
                         .await
                         .ok()
                         .map(|u| sanitize_llm_text(&u.name))
                         .unwrap_or_else(|| mentioned_id.to_string()),
-                    Err(_) => mentioned_id.to_string(),
+                    _ => mentioned_id.to_string(),
                 }
             };
             linked_notes.push(format!(
@@ -2853,7 +2876,8 @@ fn split_discord_response(content: &str, max_chars: usize) -> Vec<String> {
 
         if is_last_allowed {
             let suffix = "\n\n[response truncated]";
-            let close_reserve = if active_fence.is_some() { 4 } else { 0 };
+            // Always reserve 4 chars in case `piece` opens a code fence that must be closed.
+            let close_reserve = 4;
             let cap = max_chars.saturating_sub(suffix.chars().count() + close_reserve);
             let mut piece = truncate_chars(&rem_owned, cap).trim_end().to_owned();
             if advance_fence_state(&piece, &active_fence).is_some() {

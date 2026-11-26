@@ -48,9 +48,15 @@ pub async fn set_prefix(
         return Ok(());
     }
 
-    ctx.upsert_guild_settings(guild_id, |s| {
+    if let Err(err) = ctx.upsert_guild_settings(guild_id, |s| {
         s.prefix = Some(new_prefix.clone());
-    })?;
+    }) {
+        tracing::warn!(?err, "failed to save server prefix");
+        let _ = command
+            .error_callback(&ctx, "Failed to save server settings.", true)
+            .await;
+        return Err(err);
+    }
 
     let content = format!(
         "✅ Prefix updated to `{new_prefix}`.\n\

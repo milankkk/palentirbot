@@ -265,13 +265,33 @@ impl WebSearchClient {
 
     /// Fetch and extract readable plain text (plus notable page images) from a URL safely.
     pub async fn browse_url(&self, raw_url: &str, max_chars: usize) -> Result<String> {
-        let (final_url, _, buf) = self
+        let (final_url, content_type, buf) = self
             .fetch_ssrf_safe_bytes(
                 raw_url,
                 "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
                 MAX_BROWSE_BODY_BYTES,
             )
             .await?;
+
+        if let Some(ref ct) = content_type {
+            let main_type = ct
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let is_text_like = main_type.is_empty()
+                || main_type.starts_with("text/")
+                || matches!(
+                    main_type.as_str(),
+                    "application/xhtml+xml" | "application/xml" | "application/json"
+                )
+                || main_type.ends_with("+xml")
+                || main_type.ends_with("+json");
+            if !is_text_like {
+                eyre::bail!("URL returned non-text content type `{main_type}`");
+            }
+        }
 
         let html = String::from_utf8_lossy(&buf);
         let extracted = extract_article_text(&html);
@@ -883,9 +903,30 @@ pub fn extract_inline_tool_calls(
 /// Extract the first `http://` or `https://` URL from a user's question, if present.
 pub fn extract_first_url(text: &str) -> Option<String> {
     for token in text.split_whitespace() {
-        let trimmed = token.trim_matches(|c: char| "<>\"'()[].,;!".contains(c));
-        if is_http_url(trimmed) {
-            return Some(trimmed.to_owned());
+        let mut s = token.trim_start_matches(|c: char| "<>\"'([".contains(c));
+        loop {
+            let before = s;
+            s = s.trim_end_matches(|c: char| "<>\"'.,;!".contains(c));
+            if s.ends_with(')') {
+                let opens = s.bytes().filter(|&b| b == b'(').count();
+                let closes = s.bytes().filter(|&b| b == b')').count();
+                if closes > opens {
+                    s = &s[..s.len() - 1];
+                }
+            }
+            if s.ends_with(']') {
+                let opens = s.bytes().filter(|&b| b == b'[').count();
+                let closes = s.bytes().filter(|&b| b == b']').count();
+                if closes > opens {
+                    s = &s[..s.len() - 1];
+                }
+            }
+            if s == before {
+                break;
+            }
+        }
+        if is_http_url(s) {
+            return Some(s.to_owned());
         }
     }
     None
@@ -1577,7 +1618,23 @@ fn strip_markdown_links<'a>(
         if is_md_image || is_md_link {
             if let Some(label_end_rel) = text[i..].find("](") {
                 let target_start = i + label_end_rel + 2;
-                if let Some(target_end_rel) = text[target_start..].find(')') {
+                let mut depth = 1usize;
+                let mut found_end: Option<usize> = None;
+                for (rel, ch) in text[target_start..].char_indices() {
+                    if ch == '\n' {
+                        break;
+                    }
+                    if ch == '(' {
+                        depth += 1;
+                    } else if ch == ')' {
+                        depth -= 1;
+                        if depth == 0 {
+                            found_end = Some(rel);
+                            break;
+                        }
+                    }
+                }
+                if let Some(target_end_rel) = found_end {
                     let span = &text[i..target_start + target_end_rel];
                     let raw_target = text[target_start..target_start + target_end_rel].trim();
                     let target_lower = raw_target.to_ascii_lowercase();

@@ -98,6 +98,24 @@ pub(crate) fn resolve_skin_name(ctx: &Context, skin: &str) -> Result<Option<Stri
     }))
 }
 
+pub(crate) async fn lock_user_settings(
+    author: Id<UserMarker>,
+) -> Arc<tokio::sync::Mutex<()>> {
+    use std::{collections::HashMap, sync::LazyLock};
+    static USER_SETTINGS_LOCKS: LazyLock<
+        tokio::sync::Mutex<HashMap<u64, Arc<tokio::sync::Mutex<()>>>>,
+    > = LazyLock::new(|| tokio::sync::Mutex::new(HashMap::new()));
+
+    let mut map = USER_SETTINGS_LOCKS.lock().await;
+    if map.len() > 256 {
+        map.retain(|_, lock| Arc::strong_count(lock) > 1);
+    }
+    Arc::clone(
+        map.entry(author.get())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+    )
+}
+
 pub(crate) async fn load_or_init_user_settings(
     author: Id<UserMarker>,
 ) -> Result<(PathBuf, DanserSettings)> {
@@ -204,6 +222,8 @@ pub async fn edit(
         None
     };
 
+    let user_lock = lock_user_settings(author).await;
+    let _user_guard = user_lock.lock().await;
     let (user_path, mut settings) = load_or_init_user_settings(author).await?;
     let is_linked = ctx
         .psql()

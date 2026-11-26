@@ -316,7 +316,7 @@ impl ParsedBeatmap {
                             if let (Ok(s), Ok(e)) =
                                 (parts[1].trim().parse::<f64>(), parts[2].trim().parse::<f64>())
                             {
-                                if e > s {
+                                if s.is_finite() && e.is_finite() && e > s {
                                     breaks.push(BreakPeriod { start: s, end: e });
                                 }
                             }
@@ -384,7 +384,11 @@ impl ParsedBeatmap {
             ];
         }
 
-        timing_points.sort_by(|a, b| a.time.total_cmp(&b.time));
+        timing_points.sort_by(|a, b| {
+            a.time
+                .total_cmp(&b.time)
+                .then_with(|| b.uninherited.cmp(&a.uninherited))
+        });
 
         let is_hr = (mods & MOD_HR) != 0;
         let is_ez = (mods & MOD_EZ) != 0;
@@ -473,6 +477,9 @@ impl ParsedBeatmap {
             let Ok(start_time) = parts[2].trim().parse::<f64>() else {
                 continue;
             };
+            if !x.is_finite() || !y.is_finite() || !start_time.is_finite() {
+                continue;
+            }
             let Ok(obj_type) = parts[3].trim().parse::<u32>() else {
                 continue;
             };
@@ -501,6 +508,7 @@ impl ParsedBeatmap {
                 let end_time = parts
                     .get(5)
                     .and_then(|s| s.trim().parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
                     .unwrap_or(start_time + 1000.0)
                     .max(start_time);
                 let (sample_set, addition_set, sample_volume) =
@@ -532,10 +540,12 @@ impl ParsedBeatmap {
             } else if (obj_type & 2) != 0 && parts.len() >= 8 {
                 // Slider
                 let curve_field = parts[5].trim();
-                let slides = parts[6].trim().parse::<u32>().unwrap_or(1).max(1);
+                let slides = parts[6].trim().parse::<u32>().unwrap_or(1).clamp(1, 256);
                 let pixel_length = parts[7]
                     .trim()
                     .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
                     .unwrap_or(100.0)
                     .clamp(1.0, 200_000.0);
 
@@ -592,10 +602,13 @@ impl ParsedBeatmap {
                 // Compute slider ticks & repeat points
                 let tick_dist = (px_per_beat / slider_tick_rate).max(1.0);
                 let min_dist_from_end = (px_per_beat / beat_len) * 10.0;
-                for span in 0..slides {
+                'span_loop: for span in 0..slides {
                     let span_start = start_time + f64::from(span) * span_dur;
                     let mut d = tick_dist;
                     while d < pixel_length - min_dist_from_end.max(10.0) {
+                        if obj.ticks.len() >= 256 {
+                            break 'span_loop;
+                        }
                         let mut u = (d / pixel_length) as f32;
                         let tick_time = span_start + (d / pixel_length) * span_dur;
                         if span % 2 == 1 {
@@ -609,11 +622,11 @@ impl ParsedBeatmap {
                             is_repeat: false,
                         });
                         d += tick_dist;
-                        if obj.ticks.len() >= 256 {
-                            break;
-                        }
                     }
                     if span + 1 < slides {
+                        if obj.ticks.len() >= 256 {
+                            break 'span_loop;
+                        }
                         let rep_time = start_time + f64::from(span + 1) * span_dur;
                         let u = if span % 2 == 0 { 1.0 } else { 0.0 };
                         let pt = obj.slider_pos_at_progress(u);
@@ -747,17 +760,24 @@ fn timing_at(points: &[TimingPoint], time: f64) -> (f64, f64) {
     let mut found_red = false;
 
     for tp in points {
-        if tp.time > time + 1e-6 && found_red {
+        if tp.time > time + 1e-6 {
             break;
         }
         if tp.uninherited && tp.beat_length > 0.0 {
             beat_length = tp.beat_length;
             sv_mult = 1.0;
             found_red = true;
-        } else if !tp.uninherited && tp.beat_length < 0.0 && tp.time <= time + 1e-6 {
+        } else if !tp.uninherited && tp.beat_length < 0.0 {
             sv_mult = (-100.0 / tp.beat_length).clamp(0.1, 10.0);
         }
     }
+
+    if !found_red {
+        if let Some(first_red) = points.iter().find(|tp| tp.uninherited && tp.beat_length > 0.0) {
+            beat_length = first_red.beat_length;
+        }
+    }
+
     (beat_length, sv_mult)
 }
 
@@ -839,8 +859,8 @@ fn apply_stacking(
                     if matches!(objects[j].kind, HitObjectKind::Slider)
                         && obj_j_end.dist(obj_n_pos) < STACK_DISTANCE
                     {
-                        let offset = objects[j].stack_height - objects[n].stack_height + 1;
-                        for obj_k in &mut objects[(j + 1)..=extended_end] {
+                        let offset = objects[n].stack_height - objects[j].stack_height + 1;
+                        for obj_k in &mut objects[(j + 1)..=i] {
                             let obj_k_pos = Point::new(obj_k.x, obj_k.y);
                             if obj_j_end.dist(obj_k_pos) < STACK_DISTANCE {
                                 obj_k.stack_height -= offset;
@@ -885,16 +905,19 @@ fn apply_stacking(
             let mut prev_time = objects[i].end_time;
             let base_pos = Point::new(objects[i].x, objects[i].y);
             let base_end = Point::new(objects[i].end_x, objects[i].end_y);
+            let is_slider = matches!(objects[i].kind, HitObjectKind::Slider);
 
             for obj_j in &mut objects[(i + 1)..len] {
-                if matches!(obj_j.kind, HitObjectKind::Spinner) {
+                if obj_j.stack_height != 0 || matches!(obj_j.kind, HitObjectKind::Spinner) {
                     continue;
                 }
                 if obj_j.start_time - prev_time > stack_threshold {
                     break;
                 }
                 let pos_j = Point::new(obj_j.x, obj_j.y);
-                if pos_j.dist(base_pos) < STACK_DISTANCE || pos_j.dist(base_end) < STACK_DISTANCE {
+                let matches_stack = pos_j.dist(base_pos) < STACK_DISTANCE
+                    || (is_slider && pos_j.dist(base_end) < STACK_DISTANCE);
+                if matches_stack {
                     stack += 1;
                     obj_j.stack_height = stack;
                     prev_time = obj_j.end_time;

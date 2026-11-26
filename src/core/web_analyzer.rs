@@ -115,6 +115,9 @@ pub(crate) async fn handle_get_bg(session_id: &str) -> HttpResponse {
     let Ok(meta) = tokio::fs::metadata(path).await else {
         return HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Background unavailable" }));
     };
+    if !meta.is_file() {
+        return HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Background unavailable" }));
+    }
     if meta.len() > MAX_MEDIA_BYTES {
         return HttpResponse::json(413, &serde_json::json!({ "ok": false, "error": "Background too large" }));
     }
@@ -136,6 +139,8 @@ pub(crate) async fn handle_get_bg(session_id: &str) -> HttpResponse {
 }
 
 pub(crate) async fn handle_get_audio(session_id: &str, range_header: Option<&str>) -> HttpResponse {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
     let Some(analysis) = get_cached_session(session_id) else {
         return HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Not found" }));
     };
@@ -145,12 +150,13 @@ pub(crate) async fn handle_get_audio(session_id: &str, range_header: Option<&str
     let Ok(meta) = tokio::fs::metadata(path).await else {
         return HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Audio unavailable" }));
     };
+    if !meta.is_file() {
+        return HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Audio unavailable" }));
+    }
     if meta.len() > MAX_MEDIA_BYTES {
         return HttpResponse::json(413, &serde_json::json!({ "ok": false, "error": "Audio file too large" }));
     }
-    let Ok(bytes) = tokio::fs::read(path).await else {
-        return HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Audio read failed" }));
-    };
+    let total = meta.len() as usize;
     let ct = match path
         .extension()
         .and_then(|e| e.to_str())
@@ -163,16 +169,33 @@ pub(crate) async fn handle_get_audio(session_id: &str, range_header: Option<&str
         _ => "audio/mpeg",
     };
 
-    let total = bytes.len();
-    if let Some(range) = range_header.and_then(|r| parse_single_byte_range(r, total)) {
-        let (start, end) = range;
-        let slice = bytes[start..=end].to_vec();
+    if let Some(raw_range) = range_header {
+        let Some((start, end)) = parse_single_byte_range(raw_range, total) else {
+            let mut resp = HttpResponse::bytes(416, "text/plain; charset=utf-8", Vec::new());
+            resp.accept_ranges = true;
+            resp.content_range = Some(format!("bytes */{total}"));
+            return resp;
+        };
+        let Ok(mut file) = tokio::fs::File::open(path).await else {
+            return HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Audio read failed" }));
+        };
+        if file.seek(std::io::SeekFrom::Start(start as u64)).await.is_err() {
+            return HttpResponse::json(500, &serde_json::json!({ "ok": false, "error": "Audio seek failed" }));
+        }
+        let len = end - start + 1;
+        let mut slice = Vec::with_capacity(len);
+        if file.take(len as u64).read_to_end(&mut slice).await.is_err() {
+            return HttpResponse::json(500, &serde_json::json!({ "ok": false, "error": "Audio read failed" }));
+        }
         let mut resp = HttpResponse::bytes(206, ct, slice);
         resp.accept_ranges = true;
         resp.content_range = Some(format!("bytes {start}-{end}/{total}"));
         return resp;
     }
 
+    let Ok(bytes) = tokio::fs::read(path).await else {
+        return HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Audio read failed" }));
+    };
     let mut resp = HttpResponse::bytes(200, ct, bytes);
     resp.accept_ranges = true;
     resp

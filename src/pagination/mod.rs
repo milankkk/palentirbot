@@ -64,19 +64,17 @@ impl Pagination {
         let components = pages.components();
         let msg_builder = MessageBuilder::new().embed(embed).components(components);
 
-        command.callback(&ctx, msg_builder, false).await?;
-        let response = ctx.interaction().response(&command.token).await?.model().await?;
-
         if pages.last_index == 0 {
+            command.callback(&ctx, msg_builder, false).await?;
             return Ok(());
         }
 
+        command.defer(&ctx, false).await?;
+        let response = ctx.interaction().response(&command.token).await?.model().await?;
         let channel = response.channel_id;
         let msg = response.id;
 
         let (tx, rx) = watch::channel(());
-        Self::spawn_timeout(Arc::clone(&ctx), rx, msg, channel);
-
         let pagination = Pagination {
             author: command.user_id()?,
             kind,
@@ -85,6 +83,12 @@ impl Pagination {
         };
 
         ctx.paginations.own(msg).await.insert(pagination);
+        Self::spawn_timeout(Arc::clone(&ctx), rx, msg, channel);
+
+        if let Err(err) = command.update(&ctx, &msg_builder).await {
+            ctx.paginations.lock(&msg).await.remove();
+            return Err(err);
+        }
 
         Ok(())
     }

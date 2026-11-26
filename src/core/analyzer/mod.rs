@@ -215,8 +215,13 @@ fn generate_session_id() -> String {
     )
 }
 
-/// Resolve a safe child file inside a beatmap directory (no path traversal, case-insensitive fallback).
-async fn resolve_mapset_asset(mapset_dir: &std::path::Path, rel_name: &str) -> Option<PathBuf> {
+/// Resolve a safe child file inside a beatmap directory (no path traversal, allowlisted extension,
+/// case-insensitive segment fallback for subdirectories).
+async fn resolve_mapset_asset(
+    mapset_dir: &std::path::Path,
+    rel_name: &str,
+    allowed_exts: &[&str],
+) -> Option<PathBuf> {
     let trimmed = rel_name.trim().replace('\\', "/");
     if trimmed.is_empty()
         || trimmed.starts_with('/')
@@ -225,27 +230,47 @@ async fn resolve_mapset_asset(mapset_dir: &std::path::Path, rel_name: &str) -> O
     {
         return None;
     }
+    let has_allowed_ext = |p: &std::path::Path| -> bool {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| allowed_exts.iter().any(|a| ext.eq_ignore_ascii_case(a)))
+    };
+
     let canonical_root = tokio::fs::canonicalize(mapset_dir).await.ok()?;
     let direct = mapset_dir.join(&trimmed);
     if let Ok(canon) = tokio::fs::canonicalize(&direct).await {
-        if canon.starts_with(&canonical_root) && tokio::fs::metadata(&canon).await.is_ok_and(|m| m.is_file()) {
+        if canon.starts_with(&canonical_root)
+            && has_allowed_ext(&canon)
+            && tokio::fs::metadata(&canon).await.is_ok_and(|m| m.is_file())
+        {
             return Some(canon);
         }
     }
-    // Case-insensitive search in mapset root (Linux filesystems are case-sensitive, .osu often differs)
-    let target_lower = trimmed.to_ascii_lowercase();
-    let mut entries = tokio::fs::read_dir(&canonical_root).await.ok()?;
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if name == target_lower {
-            if let Ok(canon) = tokio::fs::canonicalize(entry.path()).await {
-                if canon.starts_with(&canonical_root)
-                    && tokio::fs::metadata(&canon).await.is_ok_and(|m| m.is_file())
-                {
-                    return Some(canon);
-                }
+
+    // Case-insensitive segment-by-segment lookup (supports nested `sb/bg.jpg` on Linux)
+    let segments: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+    if segments.is_empty() || segments.len() > 6 {
+        return None;
+    }
+    let mut cur = canonical_root.clone();
+    for seg in segments {
+        let target_lower = seg.to_ascii_lowercase();
+        let mut entries = tokio::fs::read_dir(&cur).await.ok()?;
+        let mut next_path = None;
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            if entry.file_name().to_string_lossy().to_ascii_lowercase() == target_lower {
+                next_path = Some(entry.path());
+                break;
             }
         }
+        cur = next_path?;
+    }
+    let canon = tokio::fs::canonicalize(&cur).await.ok()?;
+    if canon.starts_with(&canonical_root)
+        && has_allowed_ext(&canon)
+        && tokio::fs::metadata(&canon).await.is_ok_and(|m| m.is_file())
+    {
+        return Some(canon);
     }
     None
 }
@@ -482,11 +507,16 @@ pub async fn analyze_osr_bytes(
     // Quick-peek background & audio filenames from .osu so we can resolve safe asset paths
     let quick_meta = ParsedBeatmap::parse(&resolved.osu_bytes, 0).ok();
     let bg_path = match quick_meta.as_ref().and_then(|m| m.background_filename.as_deref()) {
-        Some(bg) => resolve_mapset_asset(&mapset_dir, bg).await,
+        Some(bg) => {
+            resolve_mapset_asset(&mapset_dir, bg, &["jpg", "jpeg", "png", "webp", "gif", "bmp"])
+                .await
+        }
         None => None,
     };
     let audio_path = match quick_meta.as_ref().map(|m| m.audio_filename.as_str()) {
-        Some(aud) if !aud.is_empty() => resolve_mapset_asset(&mapset_dir, aud).await,
+        Some(aud) if !aud.is_empty() => {
+            resolve_mapset_asset(&mapset_dir, aud, &["mp3", "ogg", "wav", "flac"]).await
+        }
         _ => None,
     };
 

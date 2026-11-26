@@ -100,10 +100,23 @@ impl RenderCache {
     }
 
     async fn read_from_disk() -> HashMap<String, CachedRender> {
-        let Ok(bytes) = tokio::fs::read(render_cache_path()).await else {
-            return HashMap::new();
+        let path = render_cache_path();
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(b) => b,
+            Err(err) => {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(?err, ?path, "failed to read render cache from disk");
+                }
+                return HashMap::new();
+            }
         };
-        serde_json::from_slice::<HashMap<String, CachedRender>>(&bytes).unwrap_or_default()
+        match serde_json::from_slice::<HashMap<String, CachedRender>>(&bytes) {
+            Ok(map) => map,
+            Err(err) => {
+                tracing::warn!(?err, ?path, "render cache JSON is corrupt; starting with empty cache");
+                HashMap::new()
+            }
+        }
     }
 
     async fn write_bytes_to_disk(json_res: serde_json::Result<Vec<u8>>) -> eyre::Result<()> {

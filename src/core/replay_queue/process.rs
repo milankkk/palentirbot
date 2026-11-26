@@ -102,7 +102,11 @@ impl ReplayQueue {
                 if let Some((msg_id, channel_id)) = queue_message {
                     let _ = ctx.http.delete_message(channel_id, msg_id).await;
                 }
-                let _ = tokio::fs::remove_file(&replay_path).await;
+                if let Some(stem) = replay_path.file_stem().and_then(OsStr::to_str) {
+                    cleanup_danser_outputs(config.paths.replays(), stem, &replay_path).await;
+                } else {
+                    let _ = tokio::fs::remove_file(&replay_path).await;
+                }
                 if let Some(ref w) = web_handle {
                     let mut st = w.state.write().await;
                     if !st.is_terminal() {
@@ -215,7 +219,10 @@ async fn process_single_replay(
     } else {
         crate::commands::danser::settings::resolve_user_or_default_settings(user).await
     };
-    let settings_bytes = tokio::fs::read(&active_settings_path).await.unwrap_or_default();
+    let (settings_bytes, settings_read_ok) = match tokio::fs::read(&active_settings_path).await {
+        Ok(b) => (b, true),
+        Err(_) => (Vec::new(), false),
+    };
     let parsed_user_settings =
         serde_json::from_slice::<crate::core::settings::DanserSettings>(&settings_bytes).ok();
     let effective_skip_intro = skip_intro
@@ -414,18 +421,22 @@ async fn process_single_replay(
         _ => (time_points, None),
     };
 
-    let cache_key = build_render_cache_key(
-        &osr_bytes,
-        beatmap_hash.unwrap_or(""),
-        &settings_bytes,
-        effective_quality,
-        effective_time_points.start,
-        effective_time_points.end,
-        pitch,
-        skin.as_deref(),
-        effective_skip_intro,
-        offset_ms,
-    );
+    let cache_key = if settings_read_ok {
+        build_render_cache_key(
+            &osr_bytes,
+            beatmap_hash.unwrap_or(""),
+            &settings_bytes,
+            effective_quality,
+            effective_time_points.start,
+            effective_time_points.end,
+            pitch,
+            effective_skin_override.as_deref(),
+            effective_skip_intro,
+            offset_ms,
+        )
+    } else {
+        None
+    };
 
     let cached_hit = if !force_rerender {
         if let Some(ref key) = cache_key {
@@ -519,6 +530,7 @@ async fn process_single_replay(
             };
 
             if cancelled.load(Ordering::Acquire) {
+                drop(_gpu_guard);
                 return handle_cancelled_cleanup(
                     &ctx,
                     queue_message,
@@ -568,6 +580,7 @@ async fn process_single_replay(
                         break;
                     }
                     Ok(DanserAttemptOutcome::Cancelled) => {
+                        drop(_gpu_guard);
                         cleanup_danser_outputs(config.paths.replays(), filename, &path).await;
                         return handle_cancelled_cleanup(
                             &ctx,
@@ -623,6 +636,7 @@ async fn process_single_replay(
                                 )
                             }
                             Err(err) => {
+                                drop(_gpu_guard);
                                 warn!(attempt, low_vram_nvenc, ?err, ?danser_log_tail, "failed to run danser");
                                 cleanup_danser_outputs(config.paths.replays(), filename, &path).await;
                                 report_render_error(
@@ -646,6 +660,7 @@ async fn process_single_replay(
                                 .set_status(ReplayStatus::Rendering(0))
                                 .await;
                             if cancelled.load(Ordering::Acquire) {
+                                drop(_gpu_guard);
                                 cleanup_danser_outputs(config.paths.replays(), filename, &path).await;
                                 return handle_cancelled_cleanup(
                                     &ctx,
@@ -661,6 +676,7 @@ async fn process_single_replay(
                             continue;
                         }
 
+                        drop(_gpu_guard);
                         cleanup_danser_outputs(config.paths.replays(), filename, &path).await;
                         report_render_error(&ctx, input_channel, web.as_deref(), user_msg).await;
                         return bail_res;
@@ -739,11 +755,15 @@ async fn process_single_replay(
             };
             let hash_prefix: String = replay_hash.chars().take(8).collect();
             let safe_hash_prefix = sanitize_output_segment(&hash_prefix);
+            let sanitized_player = sanitize_output_segment(player_str);
+            let sanitized_title = sanitize_output_segment(&title_for_display);
+            let safe_player = clamp_utf8_bytes(&sanitized_player, 24);
+            let safe_title = clamp_utf8_bytes(&sanitized_title, 80);
             let raw_safe_filename = format!(
                 "{}-{}-{}-{}-{}_{}_{}",
                 sanitize_output_segment(&stars_str),
-                sanitize_output_segment(player_str),
-                sanitize_output_segment(&title_for_display),
+                safe_player,
+                safe_title,
                 sanitize_output_segment(&mods_str),
                 sanitize_output_segment(&acc_str),
                 if safe_hash_prefix.is_empty() { "nohash" } else { &safe_hash_prefix },
@@ -793,12 +813,14 @@ async fn process_single_replay(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .and_then(|s| Path::new(s).file_name().and_then(OsStr::to_str).or(Some(s)));
+            let mut skin_mismatched = false;
             if let (Some(expected), Some(actual)) = (configured_skin, actual_loaded_skin.as_deref()) {
                 if !expected.eq_ignore_ascii_case(actual) {
+                    skin_mismatched = true;
                     warn!(
                         expected_skin = expected,
                         actual_skin = actual,
-                        "danser loaded a different skin than configured; recording actual loaded skin"
+                        "danser loaded a different skin than configured; recording actual loaded skin and skipping render cache insert"
                     );
                 }
             }
@@ -897,19 +919,21 @@ async fn process_single_replay(
                 };
 
             info!("Finished upload to server");
-            if let Some(ref key) = cache_key {
-                let created_at = time::OffsetDateTime::now_utc().unix_timestamp();
-                ctx.replay_queue
-                    .cache
-                    .insert(
-                        key.clone(),
-                        CachedRender {
-                            watch_url: uploaded_link.clone(),
-                            video_url: uploaded_video_url.clone(),
-                            created_at,
-                        },
-                    )
-                    .await;
+            if !skin_mismatched {
+                if let Some(ref key) = cache_key {
+                    let created_at = time::OffsetDateTime::now_utc().unix_timestamp();
+                    ctx.replay_queue
+                        .cache
+                        .insert(
+                            key.clone(),
+                            CachedRender {
+                                watch_url: uploaded_link.clone(),
+                                video_url: uploaded_video_url.clone(),
+                                created_at,
+                            },
+                        )
+                        .await;
+                }
             }
 
             if cancelled.load(Ordering::Acquire) {
@@ -962,14 +986,16 @@ async fn process_single_replay(
                 .map(|slug| format!("/{slug}.jpg"))
         });
         let mut st = w.state.write().await;
-        st.status = "done".to_owned();
-        st.progress = 100;
-        st.title = Some(title_result.title.clone());
-        st.watch_url = Some(watch_url.clone());
-        st.watch_path = Some(watch_path);
-        st.video_url = video_url.clone();
-        st.thumbnail_url = thumb;
-        st.finished_at = Some(time::OffsetDateTime::now_utc().unix_timestamp());
+        if !st.is_terminal() {
+            st.status = "done".to_owned();
+            st.progress = 100;
+            st.title = Some(title_result.title.clone());
+            st.watch_url = Some(watch_url.clone());
+            st.watch_path = Some(watch_path);
+            st.video_url = video_url.clone();
+            st.thumbnail_url = thumb;
+            st.finished_at = Some(time::OffsetDateTime::now_utc().unix_timestamp());
+        }
     } else {
         let mut link_buttons = vec![link_button("Watch Replay", &watch_url)];
         if let Some(ref vid_url) = video_url {

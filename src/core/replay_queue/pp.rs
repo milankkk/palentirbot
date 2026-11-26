@@ -43,12 +43,15 @@ const LEGACY_MOD_FLAGS: &[(u32, &str)] = &[
     (4096, "so"),
 ];
 
+#[allow(clippy::too_many_arguments)]
 async fn calc_single_latest_pp(
     dotnet_path: &str,
     perf_calc_path: &str,
     map_path: &Path,
     replay: &ReplaySlim,
     max_combo: u32,
+    n_large_ticks: Option<u32>,
+    n_sliders: Option<u32>,
     mode: SimulateMode,
     is_lazer: bool,
 ) -> Option<(f64, Option<f64>, Option<f64>, Option<f64>)> {
@@ -70,7 +73,16 @@ async fn calc_single_latest_pp(
             cmd.args(["--goods", &replay.count_100.to_string()]);
             cmd.args(["--mehs", &replay.count_50.to_string()]);
             cmd.args(["--misses", &replay.count_miss.to_string()]);
-            if !is_lazer && replay.score > 0 {
+            if is_lazer {
+                if let (Some(total_lt), Some(hits_lt)) = (n_large_ticks, replay.large_tick_hits) {
+                    let lt_misses = total_lt.saturating_sub(hits_lt);
+                    cmd.args(["--large-tick-misses", &lt_misses.to_string()]);
+                }
+                if let (Some(total_sl), Some(hits_sl)) = (n_sliders, replay.slider_end_hits) {
+                    let tail_misses = total_sl.saturating_sub(hits_sl);
+                    cmd.args(["--slider-tail-misses", &tail_misses.to_string()]);
+                }
+            } else if replay.score > 0 {
                 cmd.args(["-l", &replay.score.to_string()]);
             }
         }
@@ -140,11 +152,9 @@ async fn resolve_dotnet_path() -> Option<String> {
             return Some(custom);
         }
     }
-    if let Ok(output) = tokio::process::Command::new("dotnet")
-        .arg("--version")
-        .output()
-        .await
-    {
+    let mut cmd = tokio::process::Command::new("dotnet");
+    cmd.arg("--version").kill_on_drop(true);
+    if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
         if output.status.success() {
             return Some("dotnet".to_owned());
         }
@@ -188,17 +198,19 @@ async fn calc_latest_pp(
     map_path: &Path,
     replay: &ReplaySlim,
     max_combo: u32,
+    n_large_ticks: Option<u32>,
+    n_sliders: Option<u32>,
     is_lazer: bool,
 ) -> Option<PpTriple> {
-    static DOTNET_PATH: OnceCell<Option<String>> = OnceCell::const_new();
-    static PERF_CALC_PATH: OnceCell<Option<String>> = OnceCell::const_new();
+    static DOTNET_PATH: OnceCell<String> = OnceCell::const_new();
+    static PERF_CALC_PATH: OnceCell<String> = OnceCell::const_new();
 
     let (dotnet_path, perf_calc_path) = tokio::join!(
-        DOTNET_PATH.get_or_init(resolve_dotnet_path),
-        PERF_CALC_PATH.get_or_init(resolve_perf_calc_path),
+        DOTNET_PATH.get_or_try_init(|| async { resolve_dotnet_path().await.ok_or(()) }),
+        PERF_CALC_PATH.get_or_try_init(|| async { resolve_perf_calc_path().await.ok_or(()) }),
     );
-    let dotnet_path = dotnet_path.as_deref()?;
-    let perf_calc_path = perf_calc_path.as_deref()?;
+    let dotnet_path = dotnet_path.ok()?.as_str();
+    let perf_calc_path = perf_calc_path.ok()?.as_str();
 
     let is_fc = replay.count_miss == 0 && u32::from(replay.max_combo) == max_combo;
     let is_ss = is_fc && replay.count_100 == 0 && replay.count_50 == 0;
@@ -216,6 +228,8 @@ async fn calc_latest_pp(
                 map_path,
                 replay,
                 max_combo,
+                n_large_ticks,
+                n_sliders,
                 mode,
                 is_lazer,
             )
@@ -230,6 +244,8 @@ async fn calc_latest_pp(
             map_path,
             replay,
             max_combo,
+            n_large_ticks,
+            n_sliders,
             SimulateMode::Actual,
             is_lazer,
         ),
@@ -321,7 +337,19 @@ pub(crate) async fn create_title(
     let small_tick_hits = replay.small_tick_hits;
     let slider_end_hits = replay.slider_end_hits;
 
-    let (pp_v4, stars, max_possible_combo, map_first_obj_ms, map_last_obj_ms) =
+    let total_hits = replay.total_hits();
+    let is_grade_f = replay.grade == rosu_v2::prelude::Grade::F;
+
+    let (
+        pp_v4,
+        stars,
+        max_possible_combo,
+        map_first_obj_ms,
+        map_last_obj_ms,
+        is_partial_fail,
+        n_large_ticks,
+        n_sliders,
+    ) =
         tokio::task::spawn_blocking(move || -> Result<_> {
             let map = Beatmap::from_bytes(&osu_bytes_v4)
                 .with_context(|| format!("failed to parse map at {map_path_v4:?}"))?;
@@ -347,8 +375,26 @@ pub(crate) async fn create_title(
 
             let stars = diff_attrs.stars();
             let max_possible_combo = diff_attrs.max_combo();
+            let (n_large_ticks, n_sliders) = match &diff_attrs {
+                rosu_pp::any::DifficultyAttributes::Osu(osu) => {
+                    (Some(osu.n_large_ticks), Some(osu.n_sliders))
+                }
+                _ => (None, None),
+            };
+            let is_partial_fail =
+                is_grade_f && total_hits > 0 && (total_hits as usize) < map.hit_objects.len();
 
-            let mut perf = rosu_pp::Performance::new(diff_attrs.clone())
+            let actual_diff_attrs = if is_partial_fail {
+                rosu_pp::Difficulty::new()
+                    .mods(mods_val)
+                    .lazer(is_lazer)
+                    .passed_objects(total_hits)
+                    .calculate(&map)
+            } else {
+                diff_attrs.clone()
+            };
+
+            let mut perf = rosu_pp::Performance::new(actual_diff_attrs)
                 .mods(mods_val)
                 .n300(count_300)
                 .n100(count_100)
@@ -356,6 +402,9 @@ pub(crate) async fn create_title(
                 .misses(count_miss)
                 .combo(max_combo)
                 .lazer(is_lazer);
+            if is_partial_fail {
+                perf = perf.passed_objects(total_hits);
+            }
 
             if is_lazer {
                 if let Some(v) = large_tick_hits {
@@ -409,14 +458,25 @@ pub(crate) async fn create_title(
                 max_possible_combo,
                 map_first_obj_ms,
                 map_last_obj_ms,
+                is_partial_fail,
+                n_large_ticks,
+                n_sliders,
             ))
         })
         .await
         .context("rosu_pp calculation task panicked")??;
 
     let latest_fut = async {
-        if include_historical_pp {
-            calc_latest_pp(&map_path, replay, max_possible_combo, is_lazer).await
+        if include_historical_pp && !is_partial_fail {
+            calc_latest_pp(
+                &map_path,
+                replay,
+                max_possible_combo,
+                n_large_ticks,
+                n_sliders,
+                is_lazer,
+            )
+            .await
         } else {
             None
         }

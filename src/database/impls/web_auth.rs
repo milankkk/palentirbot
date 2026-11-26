@@ -93,6 +93,7 @@ impl Database {
         &self,
         token_hash: &[u8; 32],
         now: i64,
+        allow_renew: bool,
     ) -> Result<Option<WebUserProfile>> {
         let row = sqlx::query(
             "
@@ -134,9 +135,9 @@ impl Database {
             .get::<Option<i64>, _>("discord_id")
             .and_then(|v| u64::try_from(v).ok());
 
-        // Rolling 30-day renewal once per day so active devices stay logged in seamlessly.
+        // Rolling 30-day renewal once per day (only when the caller can emit a refreshed Set-Cookie).
         let mut session_renewed = false;
-        if now.saturating_sub(last_seen_at) >= WEB_SESSION_RENEW_THRESHOLD_SECS {
+        if allow_renew && now.saturating_sub(last_seen_at) >= WEB_SESSION_RENEW_THRESHOLD_SECS {
             let new_expires = now.saturating_add(WEB_SESSION_TTL_SECS);
             if sqlx::query(
                 "UPDATE web_sessions SET expires_at = $1, last_seen_at = $2 WHERE token_hash = $3",
@@ -255,11 +256,20 @@ impl Database {
         }))
     }
 
-    pub async fn consume_discord_link_token(
+    /// Atomically consume a pending Discord link token and bind the verified osu! account in one transaction.
+    pub async fn consume_discord_link_and_link_osu(
         &self,
         token_hash: &[u8; 32],
         now: i64,
+        osu_user_id: u32,
+        osu_username: &str,
     ) -> Result<Option<DiscordLinkPending>> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .wrap_err("failed to begin discord link transaction")?;
+
         let row = sqlx::query(
             "
             DELETE FROM discord_link_tokens
@@ -269,21 +279,56 @@ impl Database {
         )
         .bind(token_hash.as_slice())
         .bind(now)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await
         .wrap_err("failed to consume discord link token")?;
 
-        Ok(row.and_then(|r| {
-            let discord_id = u64::try_from(r.get::<i64, _>("discord_id")).ok()?;
-            let channel_id = u64::try_from(r.get::<i64, _>("channel_id")).ok()?;
-            let guild_id = r
-                .get::<Option<i64>, _>("guild_id")
-                .and_then(|v| u64::try_from(v).ok());
-            Some(DiscordLinkPending {
-                discord_id,
-                channel_id,
-                guild_id,
-            })
+        let Some(r) = row else {
+            return Ok(None);
+        };
+
+        let Some(discord_id) = u64::try_from(r.get::<i64, _>("discord_id")).ok() else {
+            return Ok(None);
+        };
+        let Some(channel_id) = u64::try_from(r.get::<i64, _>("channel_id")).ok() else {
+            return Ok(None);
+        };
+        let guild_id = r
+            .get::<Option<i64>, _>("guild_id")
+            .and_then(|v| u64::try_from(v).ok());
+
+        sqlx::query("DELETE FROM osu_links WHERE osu_user_id = $1 AND discord_id <> $2")
+            .bind(i64::from(osu_user_id))
+            .bind(discord_id as i64)
+            .execute(&mut *tx)
+            .await
+            .wrap_err("failed to clear prior osu! profile link")?;
+
+        sqlx::query(
+            "
+            INSERT INTO osu_links (discord_id, osu_user_id, osu_username)
+            VALUES ($1, $2, $3)
+            ON CONFLICT (discord_id)
+            DO UPDATE SET
+                osu_user_id = EXCLUDED.osu_user_id,
+                osu_username = EXCLUDED.osu_username
+            ",
+        )
+        .bind(discord_id as i64)
+        .bind(i64::from(osu_user_id))
+        .bind(osu_username)
+        .execute(&mut *tx)
+        .await
+        .wrap_err("failed to store osu! profile link")?;
+
+        tx.commit()
+            .await
+            .wrap_err("failed to commit discord link transaction")?;
+
+        Ok(Some(DiscordLinkPending {
+            discord_id,
+            channel_id,
+            guild_id,
         }))
     }
 
