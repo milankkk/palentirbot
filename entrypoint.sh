@@ -76,13 +76,12 @@ if [ -f "${SETTINGS_FILE}" ]; then
     patch_danser_settings "${SETTINGS_FILE}" "${DATA_DIR}"
 fi
 
-# 3. Create default prompt.txt inside data directory if missing
-PROMPT_FILE="${DATA_DIR}/prompt.txt"
-if [ ! -f "${PROMPT_FILE}" ]; then
-    echo "[palentirbot] Creating default ${PROMPT_FILE}..."
-    if [ -f "/app/prompt.example.txt" ]; then
-        cp /app/prompt.example.txt "${PROMPT_FILE}"
-    else
+# 3. Create minimal fallback prompt.txt inside data directory only if AI is enabled
+if [ "${ENABLE_AI:-true}" != "false" ] && [ "${ENABLE_AI:-true}" != "0" ]; then
+    PROMPT_FILE="${AI_SYSTEM_PROMPT:-${DATA_DIR}/prompt.txt}"
+    if [ ! -f "${PROMPT_FILE}" ]; then
+        echo "[palentirbot] Creating default ${PROMPT_FILE}..."
+        mkdir -p "$(dirname "${PROMPT_FILE}")"
         printf "You are Render Slave, a helpful osu! Discord bot assistant.\nCurrent requester Discord username: {username}\n" > "${PROMPT_FILE}"
     fi
 fi

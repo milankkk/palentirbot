@@ -721,15 +721,6 @@ async fn route_request(
             }
             crate::core::web_auth::handle_auth_me(&ctx, &req).await
         }
-        ("POST", "/api/auth/theme") => {
-            if !limiter.check_and_record(&req.client_ip, "auth_theme", 30) {
-                return HttpResponse::json(
-                    429,
-                    &serde_json::json!({ "ok": false, "error": "Too many theme updates. Please wait a moment." }),
-                );
-            }
-            crate::core::web_auth::handle_set_theme(&ctx, &req).await
-        }
         ("POST", "/api/auth/logout") => {
             if !limiter.check_and_record(&req.client_ip, "auth_logout", 20) {
                 return HttpResponse::json(
@@ -755,14 +746,17 @@ async fn route_request(
             HttpResponse::json(s, &v)
         }
         _ => {
-            let is_web_path =
-                path.starts_with("/api/web-render/") || path.starts_with("/api/analyzer/");
+            let is_web_path = path.starts_with("/api/web-render/")
+                || path.starts_with("/api/analyzer/")
+                || path == "/api/auth/theme";
             #[cfg(feature = "web")]
             if let Some(router) = web_router {
                 let same_origin_ok = crate::core::web_auth::passes_same_origin_check(&req);
                 let needs_auth = matches!(
                     (req.method.as_str(), path),
-                    ("GET", "/api/web-render/config") | ("POST", "/api/web-render/submit")
+                    ("GET", "/api/web-render/config")
+                        | ("POST", "/api/web-render/submit")
+                        | ("POST", "/api/auth/theme")
                 );
                 let authenticated_osu_id = if needs_auth {
                     crate::core::web_auth::resolve_web_session_osu_id(&ctx, &req).await

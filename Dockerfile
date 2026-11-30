@@ -69,8 +69,7 @@ RUN mkdir -p /app/data/Downloads \
              /app/data/settings \
              /app/logs
 
-# Copy startup entrypoint and default prompt template
-COPY prompt.example.txt /app/prompt.example.txt
+# Copy startup entrypoint
 COPY entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
 
@@ -79,8 +78,7 @@ ENV LD_LIBRARY_PATH="/app/data${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 # Default paths
 ENV DANSER_PATH="/app/data" \
-    FOLDERS_PATH="/app/data" \
-    AI_SYSTEM_PROMPT="/app/data/prompt.txt"
+    FOLDERS_PATH="/app/data"
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -fsS http://127.0.0.1:5556/api/web-render/health >/dev/null || exit 1

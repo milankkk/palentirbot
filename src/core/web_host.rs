@@ -261,11 +261,10 @@ impl WebBackendHost for WebHost<'_> {
                 return Err((500, "Failed preparing render settings.".to_owned()));
             }
 
-            let safe_base = sanitize_filename(&input.filename);
             let osr_path: PathBuf = config
                 .paths
                 .downloads()
-                .join(format!("web_{token}_{safe_base}.osr"));
+                .join(format!("web_{token}_{}.osr", input.safe_filename));
             if let Err(err) = tokio::fs::write(&osr_path, &input.osr_bytes).await {
                 let _ = tokio::fs::remove_file(&settings_path).await;
                 warn!(?err, "Failed writing web render .osr file");
@@ -432,6 +431,20 @@ impl WebBackendHost for WebHost<'_> {
             }
         })
     }
+
+    fn set_web_user_theme<'a>(
+        &'a self,
+        osu_user_id: u32,
+        theme: &'a str,
+    ) -> BoxFuture<'a, std::result::Result<(), String>> {
+        Box::pin(async move {
+            self.0
+                .psql()
+                .set_web_user_theme(osu_user_id, theme)
+                .await
+                .map_err(|err| err.to_string())
+        })
+    }
 }
 
 fn web_settings_from_danser(s: &DanserSettings) -> WebDanserSettings {
@@ -545,38 +558,12 @@ fn generate_token() -> String {
     format!("{a:016x}{b:016x}")
 }
 
-fn sanitize_filename(name: &str) -> String {
-    let stem = name.rsplit(['/', '\\']).next().unwrap_or("replay");
-    let stem = stem
-        .strip_suffix(".osr")
-        .or_else(|| stem.strip_suffix(".OSR"))
-        .unwrap_or(stem);
-    let mut out = String::with_capacity(stem.len().min(48));
-    for c in stem.chars() {
-        if out.len() >= 48 {
-            break;
-        }
-        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-            out.push(c);
-        } else {
-            out.push('_');
-        }
-    }
-    let trimmed = out.trim_matches('_');
-    if trimmed.is_empty() {
-        "replay".to_owned()
-    } else {
-        trimmed.to_owned()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_sanitize_filename_token_and_skin_normalization() {
-        assert_eq!(sanitize_filename("../weird name (1).osr"), "weird_name__1");
+    fn test_token_and_skin_normalization() {
         let tok = generate_token();
         assert_eq!(tok.len(), 64);
         assert!(tok.bytes().all(|b| b.is_ascii_hexdigit()));

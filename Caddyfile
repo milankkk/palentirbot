@@ -50,8 +50,8 @@
 		respond "Not Found" 404
 	}
 
-	# 5. Bot HTTP API (web render, analyzer, osu! OAuth)
-	@web_render_api path /api/web-render/* /api/auth/* /api/analyzer/*
+	# 5. Core Bot HTTP API (unified osu! OAuth /link and health/queue)
+	@web_render_api path /api/auth/* /api/web-render/health /api/web-render/queue
 	handle @web_render_api {
 		header Cache-Control "private, no-store, no-cache, must-revalidate"
 		header CDN-Cache-Control "no-store"

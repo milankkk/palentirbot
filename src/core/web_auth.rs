@@ -712,6 +712,7 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
 }
 
 /// Resolve the authenticated osu! user ID from the incoming request's session cookie, if valid.
+#[cfg(feature = "web")]
 pub(crate) async fn resolve_web_session_osu_id(ctx: &Context, req: &HttpRequest) -> Option<u32> {
     let oauth = load_oauth_config();
     let secure = should_set_secure_cookie(req, &oauth.redirect_uri);
@@ -806,70 +807,6 @@ pub(crate) async fn handle_auth_me(ctx: &Context, req: &HttpRequest) -> HttpResp
             HttpResponse::json(
                 500,
                 &serde_json::json!({ "ok": false, "error": "Session lookup temporarily unavailable." }),
-            )
-        }
-    }
-}
-
-pub(crate) const ALLOWED_WEB_THEMES: &[&str] = &[
-    "nord-dark",
-    "nord-light",
-    "midnight",
-    "osu-pink",
-    "catppuccin-mocha",
-    "sakura-light",
-    "oled-pitch",
-];
-
-pub(crate) fn normalize_web_theme(raw: &str) -> Option<&'static str> {
-    let trimmed = raw.trim();
-    ALLOWED_WEB_THEMES
-        .iter()
-        .copied()
-        .find(|allowed| allowed.eq_ignore_ascii_case(trimmed))
-}
-
-#[derive(Deserialize)]
-struct SetThemeBody {
-    theme: String,
-}
-
-pub(crate) async fn handle_set_theme(ctx: &Context, req: &HttpRequest) -> HttpResponse {
-    if !passes_same_origin_check(req) {
-        return HttpResponse::json(
-            403,
-            &serde_json::json!({ "ok": false, "error": "Cross-origin theme update rejected." }),
-        );
-    }
-
-    let Some(osu_user_id) = resolve_web_session_osu_id(ctx, req).await else {
-        return HttpResponse::json(
-            401,
-            &serde_json::json!({ "ok": false, "error": "Log in with osu! to save account themes." }),
-        );
-    };
-
-    let Ok(parsed) = serde_json::from_slice::<SetThemeBody>(&req.body) else {
-        return HttpResponse::json(
-            400,
-            &serde_json::json!({ "ok": false, "error": "Invalid JSON body." }),
-        );
-    };
-
-    let Some(theme) = normalize_web_theme(&parsed.theme) else {
-        return HttpResponse::json(
-            400,
-            &serde_json::json!({ "ok": false, "error": "Unknown theme selected." }),
-        );
-    };
-
-    match ctx.psql().set_web_user_theme(osu_user_id, theme).await {
-        Ok(()) => HttpResponse::json(200, &serde_json::json!({ "ok": true, "theme": theme })),
-        Err(err) => {
-            warn!(?err, osu_user_id, theme, "Failed persisting web user theme");
-            HttpResponse::json(
-                500,
-                &serde_json::json!({ "ok": false, "error": "Failed saving theme preference." }),
             )
         }
     }
@@ -1291,11 +1228,5 @@ mod tests {
             public_site_origin("https://example.com:8443/custom/callback"),
             "https://example.com:8443"
         );
-        assert_eq!(normalize_web_theme("nord-dark"), Some("nord-dark"));
-        assert_eq!(normalize_web_theme("  OSU-PINK "), Some("osu-pink"));
-        assert_eq!(normalize_web_theme("sakura-light"), Some("sakura-light"));
-        assert_eq!(normalize_web_theme("oled-pitch"), Some("oled-pitch"));
-        assert_eq!(normalize_web_theme("unknown"), None);
-        assert_eq!(normalize_web_theme(""), None);
     }
 }

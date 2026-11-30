@@ -13,8 +13,6 @@ services:
         condition: service_healthy
       fileserver:
         condition: service_healthy
-      ollama:
-        condition: service_started
     env_file:
       - .env
     environment:
@@ -110,9 +108,10 @@ services:
       - caddy_config:/config
 
   # ---------------------------------------------------------------------------
-  # 5. Ollama (Local LLM backend for /ask, /aicontext, /aiclear)
+  # 5. Optional Ollama (enable with: docker compose --profile ai up -d)
   # ---------------------------------------------------------------------------
   ollama:
+    profiles: ["ai"]
     image: ollama/ollama:latest
     container_name: palentirbot-ollama
     restart: unless-stopped

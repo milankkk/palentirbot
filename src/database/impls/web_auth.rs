@@ -166,6 +166,7 @@ impl Database {
         }))
     }
 
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub async fn set_web_user_theme(&self, osu_user_id: u32, theme: &str) -> Result<()> {
         sqlx::query("UPDATE web_user_profiles SET theme = $1 WHERE osu_user_id = $2")
             .bind(theme)
