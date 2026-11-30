@@ -22,7 +22,7 @@ const DEV_STATE_COOKIE_NAME: &str = "osu_oauth_state";
 const HOST_DISCORD_LINK_COOKIE_NAME: &str = "__Host-osu_discord_link";
 const DEV_DISCORD_LINK_COOKIE_NAME: &str = "osu_discord_link";
 const STATE_TTL_SECS: i64 = 600;
-const DEFAULT_REDIRECT_URI: &str = "https://replays.insertdomainname.be/api/auth/osu/callback";
+const DEFAULT_REDIRECT_URI: &str = "http://localhost:8085/api/auth/osu/callback";
 const OSU_AUTHORIZE_URL: &str = "https://osu.ppy.sh/oauth/authorize";
 const OSU_TOKEN_URL: &str = "https://osu.ppy.sh/oauth/token";
 const OSU_ME_URL: &str = "https://osu.ppy.sh/api/v2/me/osu";
@@ -72,6 +72,14 @@ fn load_oauth_config() -> OAuthConfig {
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
+        .or_else(|| {
+            std::env::var("PUBLIC_BASE_URL")
+                .ok()
+                .or_else(|| std::env::var("PUBLIC_REPLAY_BASE_URL").ok())
+                .map(|s| s.trim().trim_end_matches('/').to_owned())
+                .filter(|s| !s.is_empty())
+                .map(|base| format!("{base}/api/auth/osu/callback"))
+        })
         .unwrap_or_else(|| DEFAULT_REDIRECT_URI.to_owned());
 
     OAuthConfig {
@@ -126,7 +134,7 @@ fn build_clear_cookie(name: &str, path: &str, secure: bool) -> String {
 
 fn build_state_cookie(state: &str, return_to: &str, secure: bool) -> String {
     // `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute so browsers
-    // reject sibling-subdomain cookie tossing across `*.insertdomainname.be`.
+    // reject sibling-subdomain cookie tossing across sibling subdomains.
     let name = state_cookie_name(secure);
     let encoded_ret = percent_encode_component(return_to);
     let mut cookie = format!(
@@ -162,7 +170,7 @@ fn public_site_origin(redirect_uri: &str) -> String {
             return format!("{}{host}", &redirect_uri[..scheme_end + 3]);
         }
     }
-    "https://replays.insertdomainname.be".to_owned()
+    "http://localhost:8085".to_owned()
 }
 
 /// Generate a single-use 10-minute verification URL for linking a Discord account via osu! OAuth.
@@ -1187,29 +1195,29 @@ mod tests {
             body: Vec::new(),
         };
         assert!(passes_same_origin_check(&make_req(
-            Some("https://replays.insertdomainname.be"),
-            Some("replays.insertdomainname.be"),
+            Some("https://replays.example.com"),
+            Some("replays.example.com"),
             Some("same-origin"),
             true,
         )));
         // Sibling subdomain (`same-site`) MUST be rejected
         assert!(!passes_same_origin_check(&make_req(
-            Some("https://other.insertdomainname.be"),
-            Some("replays.insertdomainname.be"),
+            Some("https://other.example.com"),
+            Some("replays.example.com"),
             Some("same-site"),
             true,
         )));
         // Sandboxed iframe (`Origin: null`) MUST be rejected
         assert!(!passes_same_origin_check(&make_req(
             Some("null"),
-            Some("replays.insertdomainname.be"),
+            Some("replays.example.com"),
             None,
             true,
         )));
         // Proxied POST missing both Origin and Sec-Fetch-Site MUST be rejected
         assert!(!passes_same_origin_check(&make_req(
             None,
-            Some("replays.insertdomainname.be"),
+            Some("replays.example.com"),
             None,
             true,
         )));
@@ -1221,8 +1229,8 @@ mod tests {
         assert_eq!(format_http_date(0).as_deref(), Some("Thu, 01 Jan 1970 00:00:00 GMT"));
         assert!(is_valid_hex_64(&generate_random_hex_32().unwrap()));
         assert_eq!(
-            public_site_origin("https://replays.insertdomainname.be/api/auth/osu/callback"),
-            "https://replays.insertdomainname.be"
+            public_site_origin("https://replays.example.com/api/auth/osu/callback"),
+            "https://replays.example.com"
         );
         assert_eq!(
             public_site_origin("https://example.com:8443/custom/callback"),

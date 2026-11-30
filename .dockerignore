@@ -10,4 +10,3 @@ __pycache__
 .git
 .env
 .env.*
-Caddyfile.example

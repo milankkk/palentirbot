@@ -141,11 +141,9 @@ Release mode is required for global Discord slash command registration (debug bu
 - Plain site (included here): Run `fileserver/upload.py` and use `./Caddyfile` with `./fileserver/replays` for Discord embeds and MP4/OSR downloads.
 - Private site (`../palentir-web`): Clone `palentir-web` alongside `palentirbot` and deploy its Caddyfile (`caddy/install_caddy.sh`). `./bot.sh` will automatically launch `../palentir-web/fileserver/again.py`.
 
-### 6. Docker / Podman Compose
-`docker-compose.yml` and `podman-compose.yml` orchestrate `bot`, `postgres`, `fileserver`, `caddy`, and `ollama`:
+### 6. Docker Compose
+`docker-compose.yml` orchestrates `bot`, `postgres`, `fileserver`, `caddy`, and `ollama`:
 ```bash
 docker compose up -d --build
-# or
-podman compose up -d --build
 ```
-Note: `Dockerfile` and `Containerfile` build inside the `palentirbot` directory context. When building containerized images with `ai` or `web` features enabled, either switch those dependencies in `Cargo.toml` to Git URLs or build with `--no-default-features` as noted above.
+Note: `Dockerfile` builds inside the `palentirbot` directory context. When building containerized images with `ai` or `web` features enabled, either switch those dependencies in `Cargo.toml` to Git URLs or build with `--no-default-features` as noted above.

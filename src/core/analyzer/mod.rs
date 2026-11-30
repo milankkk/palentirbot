@@ -168,7 +168,13 @@ pub fn public_analyzer_base_url() -> String {
             return format!("{trimmed}/analyzer");
         }
     }
-    "https://replays.insertdomainname.be/analyzer".to_owned()
+    if let Ok(base) = std::env::var("PUBLIC_REPLAY_BASE_URL") {
+        let trimmed = base.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            return format!("{trimmed}/analyzer");
+        }
+    }
+    "http://localhost:8085/analyzer".to_owned()
 }
 
 pub fn get_cached_session(id: &str) -> Option<Arc<CachedAnalysis>> {
