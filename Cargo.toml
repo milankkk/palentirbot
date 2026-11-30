@@ -8,8 +8,9 @@ authors = ["mezodev0", "MaxOhn <ohn.m@hotmail.de>", "milankkk"]
 edition = "2021"
 
 [features]
-default = ["ai"]
+default = ["ai", "web"]
 ai = ["dep:palentir-ai"]
+web = ["dep:palentir-web-api"]
 
 [dependencies]
 ab_glyph = { version = "0.2" }
@@ -24,6 +25,7 @@ futures = { version = "0.3", default-features = false }
 leaky-bucket-lite = { version = "0.5" }
 osu-db = { version = "0.3", default-features = false }
 palentir-ai = { path = "../palentir-ai", optional = true }
+palentir-web-api = { path = "../palentir-web/backend", optional = true }
 rosu-v2 = { git = "https://github.com/MaxOhn/rosu-v2", rev = "669c5971e4f6b337e5b2b7a6c9405ef9945785e1", default-features = false }
 rosu-pp = { git = "https://github.com/MaxOhn/rosu-pp", rev = "27a67242cad155a2767f5a25a423ca4ec3e3c274" }
 rosu-pp-2021 = { package = "rosu-pp", version = "1.1.0" }

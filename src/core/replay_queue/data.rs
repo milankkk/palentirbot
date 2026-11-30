@@ -27,6 +27,7 @@ pub struct WebJobState {
 }
 
 impl WebJobState {
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub fn new_queued(title: Option<String>, created_at: i64) -> Self {
         Self {
             status: "queued".to_owned(),
@@ -48,7 +49,9 @@ impl WebJobState {
 }
 
 pub struct WebJobHandle {
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub token: String,
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub client_ip: String,
     pub settings_name: String,
     pub settings_path: PathBuf,
@@ -123,6 +126,7 @@ impl ReplayData {
         }
     }
 
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub fn for_web(
         path: PathBuf,
         replay: ReplaySlim,

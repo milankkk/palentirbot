@@ -44,7 +44,7 @@ pub struct Context {
     osu_refresh_lock: tokio::sync::Mutex<Option<Instant>>,
     gpu_lock: tokio::sync::Mutex<()>,
     #[cfg(feature = "ai")]
-    ai: AiClient,
+    ai: Option<AiClient>,
 }
 
 /// Execute an async osu! API call against `ctx.osu()`, refreshing the OAuth client once on 401/NoToken.
@@ -147,8 +147,23 @@ impl Context {
     }
 
     #[cfg(feature = "ai")]
-    pub fn ai(&self) -> &AiClient {
-        &self.ai
+    pub fn ai(&self) -> Option<&AiClient> {
+        self.ai.as_ref()
+    }
+
+    pub fn ai_enabled(&self) -> bool {
+        #[cfg(feature = "ai")]
+        {
+            self.ai.is_some()
+        }
+        #[cfg(not(feature = "ai"))]
+        {
+            false
+        }
+    }
+
+    pub fn web_enabled(&self) -> bool {
+        cfg!(feature = "web") && BotConfig::get().enable_web
     }
 
     pub fn gpu_lock(&self) -> &tokio::sync::Mutex<()> {
@@ -223,7 +238,12 @@ impl Context {
             replay_queue: ReplayQueue::load().await,
             skin_list: Mutex::default(),
             #[cfg(feature = "ai")]
-            ai: AiClient::new(config.paths.folders().clone()).await,
+            ai: if config.enable_ai {
+                Some(AiClient::new(config.paths.folders().clone()).await)
+            } else {
+                info!("AI module disabled via ENABLE_AI=false");
+                None
+            },
         };
 
         Ok((ctx, shards))

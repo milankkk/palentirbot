@@ -16,8 +16,9 @@ pub use self::replay_queue::{ReplayData, ReplayStatus, TimePoints};
 #[cfg(feature = "ai")]
 pub use palentir_ai as ai;
 pub mod analyzer;
+pub mod http_server;
 pub mod settings;
 pub mod stats;
-pub mod web_analyzer;
 pub mod web_auth;
-pub mod web_render;
+#[cfg(feature = "web")]
+pub(crate) mod web_host;

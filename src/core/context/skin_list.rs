@@ -46,7 +46,8 @@ impl SkinList {
 
     pub fn clear(&mut self) {
         self.skins = None;
-        crate::core::analyzer::skin::clear_skin_caches();
+        #[cfg(feature = "web")]
+        palentir_web_api::clear_skin_caches();
 
         info!("Cleared skin list cache");
     }

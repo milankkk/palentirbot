@@ -544,7 +544,9 @@ async fn process_single_replay(
             }
 
             #[cfg(feature = "ai")]
-            ctx.ai().unload_loaded_models().await;
+            if let Some(ai) = ctx.ai() {
+                ai.unload_loaded_models().await;
+            }
 
             let mut actual_loaded_skin: Option<String> = None;
             for attempt in 1..=2u8 {
@@ -656,7 +658,9 @@ async fn process_single_replay(
                             warn!("Attempt 1 failed under full NVENC settings; unloading VRAM and retrying with low-VRAM GPU h264_nvenc settings");
                             cleanup_danser_intermediate(config.paths.replays(), filename).await;
                             #[cfg(feature = "ai")]
-                            ctx.ai().unload_loaded_models().await;
+                            if let Some(ai) = ctx.ai() {
+                                ai.unload_loaded_models().await;
+                            }
                             tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
                             ctx.replay_queue
                                 .set_status(ReplayStatus::Rendering(0))

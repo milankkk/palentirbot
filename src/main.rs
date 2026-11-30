@@ -57,7 +57,12 @@ async fn async_main() -> Result<()> {
 
     let ctx = Arc::new(ctx);
 
-    let slash_commands = Commands::get().collect(Command::create);
+    let ai_enabled = ctx.ai_enabled();
+    let slash_commands: Vec<_> = Commands::get()
+        .collect(Command::create)
+        .into_iter()
+        .filter(|cmd| ai_enabled || !matches!(cmd.name.as_str(), "ask" | "aicontext" | "aiclear"))
+        .collect();
     info!("Setting {} slash commands...", slash_commands.len());
 
     let set_cmds_fut = async {
@@ -78,7 +83,7 @@ async fn async_main() -> Result<()> {
         .context("timed out registering slash commands after 45s")??;
 
     ReplayQueue::process(Arc::clone(&ctx));
-    crate::core::web_render::spawn(Arc::clone(&ctx));
+    crate::core::http_server::spawn(Arc::clone(&ctx));
 
     let shard_handles = event_loop(Arc::clone(&ctx), shards);
     let mut all_shards = futures::future::join_all(shard_handles);

@@ -252,7 +252,13 @@ where
     F: FnOnce(&mut RuntimeAiConfig),
     M: FnOnce(&RuntimeAiConfig) -> String,
 {
-    let cfg = match ctx.ai().update_runtime_config(mutate).await {
+    let Some(ai) = ctx.ai() else {
+        command
+            .error_callback(ctx, "AI features are currently disabled (`ENABLE_AI=false`).", true)
+            .await?;
+        return Ok(());
+    };
+    let cfg = match ai.update_runtime_config(mutate).await {
         Ok(cfg) => cfg,
         Err(err) => {
             let _ = command
@@ -269,12 +275,18 @@ pub async fn handle_owner_ai(
     command: InteractionCommand,
     action: OwnerAi,
 ) -> Result<()> {
+    let Some(ai) = ctx.ai() else {
+        command
+            .error_callback(&ctx, "AI features are currently disabled (`ENABLE_AI=false`).", true)
+            .await?;
+        return Ok(());
+    };
     match action {
         OwnerAi::Status(_) => {
-            let cfg = ctx.ai().runtime_config();
+            let cfg = ai.runtime_config();
             let ch_mode = cfg.channel_mode(command.channel_id);
-            let queue_len = ctx.ai().queue_len().await;
-            let prompt_chars = ctx.ai().prompt_metrics().await.0;
+            let queue_len = ai.queue_len().await;
+            let prompt_chars = ai.prompt_metrics().await.0;
             let desc = format_runtime_summary(&cfg, ch_mode, queue_len, prompt_chars);
             reply_embed(&ctx, &command, "AI Runtime Status", desc, Some("Persisted in data/ai_runtime.json")).await
         }
@@ -289,9 +301,8 @@ pub async fn handle_owner_ai(
 
             command.defer(&ctx, true).await?;
 
-            let installed = ctx.ai().list_models().await.unwrap_or_default();
-            let cfg = match ctx
-                .ai()
+            let installed = ai.list_models().await.unwrap_or_default();
+            let cfg = match ai
                 .update_runtime_config(|c| c.model = next_model.clone())
                 .await
             {
@@ -394,13 +405,13 @@ pub async fn handle_owner_ai(
             .await
         }
         OwnerAi::ReloadPrompt(_) => {
-            if let Err(err) = ctx.ai().reload_prompt().await {
+            if let Err(err) = ai.reload_prompt().await {
                 let _ = command
                     .error_callback(&ctx, format!("Failed to reload `prompt.txt`: {err}"), true)
                     .await;
                 return Err(err);
             }
-            let chars = ctx.ai().prompt_metrics().await.0;
+            let chars = ai.prompt_metrics().await.0;
             reply_embed(
                 &ctx,
                 &command,
@@ -443,10 +454,14 @@ pub async fn handle_owner_model_autocomplete(
         return Ok(());
     }
 
+    let Some(ai) = ctx.ai() else {
+        command.autocomplete(ctx, Vec::new()).await?;
+        return Ok(());
+    };
     let needle = focused_input.trim().to_ascii_lowercase();
     let models = tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        ctx.ai().list_models(),
+        ai.list_models(),
     )
     .await
     .ok()

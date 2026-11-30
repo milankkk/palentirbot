@@ -18,7 +18,7 @@ pub async fn view(ctx: Arc<Context>, command: InteractionCommand) -> Result<()> 
     };
 
     #[cfg(feature = "ai")]
-    let content = {
+    let content = if ctx.ai_enabled() {
         let (prefix, ai_channel, no_ai_channels) = ctx
             .guild_settings(guild_id, |s| {
                 let ai = s
@@ -52,6 +52,14 @@ pub async fn view(ctx: Arc<Context>, command: InteractionCommand) -> Result<()> 
 
         format!(
             "Prefix: `{prefix}`\nChannels: All channels (unrestricted)\nOutput: Requesting channel\nAI chat channel: {ai_channel}\nAI-disabled channels: {no_ai_channels}"
+        )
+    } else {
+        let prefix = ctx
+            .guild_settings(guild_id, |s| s.effective_prefix().to_owned())
+            .unwrap_or_else(|| "!".to_owned());
+
+        format!(
+            "Prefix: `{prefix}`\nChannels: All channels (unrestricted)\nOutput: Requesting channel"
         )
     };
 

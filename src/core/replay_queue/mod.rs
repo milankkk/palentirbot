@@ -10,9 +10,11 @@ use twilight_model::id::{
 };
 
 pub use self::cache::RenderCache;
+#[cfg(feature = "web")]
+pub use self::data::WebJobState;
 pub use self::data::{
     is_lazer_replay, PpTriple, RenderOptions, ReplayData, ReplaySlim, ReplayStatus, TimePoints,
-    WebJobHandle, WebJobState,
+    WebJobHandle,
 };
 
 pub mod adaptive;
@@ -37,6 +39,7 @@ pub struct ReplayQueue {
     pub status: Mutex<ReplayStatus>,
     pub notify: Arc<Notify>,
     pub cache: RenderCache,
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub web_jobs: RwLock<HashMap<String, Arc<WebJobHandle>>>,
     work_notify: Notify,
     next_job_id: AtomicU64,
@@ -214,6 +217,7 @@ impl ReplayQueue {
         self.notify.notify_waiters();
     }
 
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub async fn push_web(
         &self,
         mut entry: ReplayData,
@@ -258,10 +262,12 @@ impl ReplayQueue {
         Ok((position, total))
     }
 
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub async fn get_web_job(&self, token: &str) -> Option<Arc<WebJobHandle>> {
         self.web_jobs.read().await.get(token).cloned()
     }
 
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub async fn web_job_queue_info(&self, token: &str) -> (Option<usize>, usize) {
         let guard = self.queue.lock().await;
         let total = guard.len();
@@ -272,6 +278,7 @@ impl ReplayQueue {
         (pos, total)
     }
 
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub async fn cancel_web_job(&self, token: &str) -> bool {
         let mut guard = self.queue.lock().await;
         let Some(idx) = guard
@@ -310,6 +317,7 @@ impl ReplayQueue {
         }
     }
 
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub async fn prune_old_web_jobs(&self) {
         let cutoff = time::OffsetDateTime::now_utc().unix_timestamp() - 3600;
         let handles: Vec<(String, Arc<WebJobHandle>)> = {

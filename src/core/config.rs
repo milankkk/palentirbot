@@ -22,6 +22,8 @@ pub struct BotConfig {
     pub owners: Vec<Id<UserMarker>>,
     pub dev_guild: Id<GuildMarker>,
     pub upload_url: String,
+    pub enable_ai: bool,
+    pub enable_web: bool,
 }
 
 impl fmt::Debug for BotConfig {
@@ -34,6 +36,8 @@ impl fmt::Debug for BotConfig {
             .field("owners", &self.owners)
             .field("dev_guild", &self.dev_guild)
             .field("upload_url", &self.upload_url)
+            .field("enable_ai", &self.enable_ai)
+            .field("enable_web", &self.enable_web)
             .finish()
     }
 }
@@ -175,6 +179,8 @@ impl BotConfig {
             owners: env_var("OWNERS_USER_ID")?,
             dev_guild,
             upload_url: env_var("UPLOAD_URL")?,
+            enable_ai: env_bool_or("ENABLE_AI", true)?,
+            enable_web: env_bool_or("ENABLE_WEB", true)?,
         };
 
         if CONFIG.set(config).is_err() {
@@ -241,4 +247,41 @@ fn env_var<T: EnvKind>(name: &'static str) -> Result<T> {
             expected = T::EXPECTED
         )
     })
+}
+
+fn parse_bool_flag(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn env_bool_or(name: &'static str, default: bool) -> Result<bool> {
+    match env::var(name) {
+        Ok(raw) if raw.trim().is_empty() => Ok(default),
+        Ok(raw) => parse_bool_flag(&raw).with_context(|| {
+            format!("failed to parse env variable `{name}={raw}`; expected true or false")
+        }),
+        Err(env::VarError::NotPresent) => Ok(default),
+        Err(err) => Err(err).with_context(|| format!("failed to read env variable `{name}`")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_bool_flag;
+
+    #[test]
+    fn test_parse_bool_flag() {
+        for v in ["true", "TRUE", " 1 ", "yes", "On"] {
+            assert_eq!(parse_bool_flag(v), Some(true), "expected true for {v:?}");
+        }
+        for v in ["false", "FALSE", "0", "no", "Off"] {
+            assert_eq!(parse_bool_flag(v), Some(false), "expected false for {v:?}");
+        }
+        for v in ["", "maybe", "2"] {
+            assert_eq!(parse_bool_flag(v), None, "expected None for {v:?}");
+        }
+    }
 }

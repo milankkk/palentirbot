@@ -5,7 +5,6 @@ pub mod fail;
 pub mod lazer;
 pub mod render_png;
 pub mod simulate;
-pub mod skin;
 
 use std::{
     collections::HashMap,
@@ -121,7 +120,9 @@ pub struct CachedAnalysis {
     pub frames: Vec<ReplayFrame>,
     pub clicks: Vec<ClickEvent>,
     pub payload: AnalysisPayload,
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub bg_path: Option<PathBuf>,
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub audio_path: Option<PathBuf>,
 }
 

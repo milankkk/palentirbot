@@ -45,9 +45,10 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
 
     #[cfg(feature = "ai")]
     let (bot_id, is_reply_to_bot, is_dm, is_ai_channel, ai_passive_eligible) = {
+        let ai_active = ctx.ai_enabled() && !ai_disabled;
         let bot_id = ctx.bot_user_id();
         // Check if the message is a direct reply to a conversational AI message sent by the bot
-        let is_reply_to_bot = !ai_disabled
+        let is_reply_to_bot = ai_active
             && msg
                 .referenced_message
                 .as_deref()
@@ -58,8 +59,8 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                 .unwrap_or(false);
 
         let is_dm = msg.guild_id.is_none();
-        let is_ai_channel = !ai_disabled && ai_channel == Some(msg.channel_id);
-        let ai_passive_eligible = !ai_disabled && (is_reply_to_bot || is_dm || is_ai_channel);
+        let is_ai_channel = ai_active && ai_channel == Some(msg.channel_id);
+        let ai_passive_eligible = ai_active && (is_reply_to_bot || is_dm || is_ai_channel);
         (bot_id, is_reply_to_bot, is_dm, is_ai_channel, ai_passive_eligible)
     };
 
@@ -86,7 +87,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                 return;
             }
             #[cfg(feature = "ai")]
-            if !ai_disabled {
+            if ctx.ai_enabled() && !ai_disabled {
                 let trimmed = msg.content.trim();
                 if is_reply_to_bot
                     && (!trimmed.is_empty() || !msg.attachments.is_empty())
@@ -138,13 +139,13 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
     match cmd_name.as_str() {
         // ── ask / ai ──────────────────────────────────────────────────────────
         #[cfg(feature = "ai")]
-        "ask" | "ai" | "a" => {
+        "ask" | "ai" | "a" if ctx.ai_enabled() => {
             crate::commands::utility::handle_prefix_ask(ctx, &msg, args_str, &prefix).await;
         }
 
         // ── aicontext / context ───────────────────────────────────────────────
         #[cfg(feature = "ai")]
-        "aicontext" | "context" | "aic" => {
+        "aicontext" | "context" | "aic" if ctx.ai_enabled() => {
             if let Err(reason) = crate::commands::utility::check_ai_access(
                 &ctx,
                 msg.author.id,
@@ -284,46 +285,47 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
             use crate::util::builder::{EmbedBuilder, MessageBuilder};
             let p = prefix.as_ref();
 
-            #[cfg(feature = "ai")]
-            let description = format!(
-                "**Prefix commands** (current prefix: `{p}`)\n\n\
-                 `{p}ask <question>` — Ask the AI (also works by `@mention`, DM, reply, or in `/setup aichannel`)\n\
-                 `{p}aicontext` — Show context window usage & engine stats (aliases: `{p}context`, `{p}aic`)\n\
-                 `{p}ping` — Check latency\n\
-                 `{p}kys` — Finnish hospital GIF\n\
-                 `{p}render` — Render a replay (attach `.osr`, pass an osu! score URL, or reply to a score embed). Args: `start=MM:SS` `end=MM:SS` `pitch=<float>` `skin=\"<name>\"` `skip` `offset=<ms>` `force`\n\
-                 `{p}rr [user]` — List renderable recent osu!standard plays with render buttons\n\
-                 `{p}rtop [user]` — List renderable osu!standard plays from a player's top 200 (paginated)\n\
-                 `{p}rrn [user]` — Analyze and immediately render the most recent osu!standard play\n\
-                 `{p}link <user>` — Link your osu! profile for `{p}rr`, `{p}rtop`, and `{p}rrn`\n\
-                 `{p}ss <time>` — Snap a PNG screenshot from an `.osr`, score URL, or replied score embed (`{p}screenshot`)\n\
-                 `{p}miss` — Analyze misses & sliderbreaks from an `.osr`, score URL, username, or replied play (`{p}ma`)\n\
-                 `{p}queue` — Show the render queue\n\
-                 `{p}skinlist` — List available skins\n\
-                 `{p}invite` — Bot invite link\n\
-                 `{p}help` — Show this message\n\n\
-                 Slash commands are also available — type `/` to browse them.\n\
-                 Server admins can configure prefix/AI channel with `/setup`."
-            );
-            #[cfg(not(feature = "ai"))]
-            let description = format!(
-                "**Prefix commands** (current prefix: `{p}`)\n\n\
-                 `{p}ping` — Check latency\n\
-                 `{p}kys` — Finnish hospital GIF\n\
-                 `{p}render` — Render a replay (attach `.osr`, pass an osu! score URL, or reply to a score embed). Args: `start=MM:SS` `end=MM:SS` `pitch=<float>` `skin=\"<name>\"` `skip` `offset=<ms>` `force`\n\
-                 `{p}rr [user]` — List renderable recent osu!standard plays with render buttons\n\
-                 `{p}rtop [user]` — List renderable osu!standard plays from a player's top 200 (paginated)\n\
-                 `{p}rrn [user]` — Analyze and immediately render the most recent osu!standard play\n\
-                 `{p}link <user>` — Link your osu! profile for `{p}rr`, `{p}rtop`, and `{p}rrn`\n\
-                 `{p}ss <time>` — Snap a PNG screenshot from an `.osr`, score URL, or replied score embed (`{p}screenshot`)\n\
-                 `{p}miss` — Analyze misses & sliderbreaks from an `.osr`, score URL, username, or replied play (`{p}ma`)\n\
-                 `{p}queue` — Show the render queue\n\
-                 `{p}skinlist` — List available skins\n\
-                 `{p}invite` — Bot invite link\n\
-                 `{p}help` — Show this message\n\n\
-                 Slash commands are also available — type `/` to browse them.\n\
-                 Server admins can configure prefix with `/setup`."
-            );
+            let description = if ctx.ai_enabled() {
+                format!(
+                    "**Prefix commands** (current prefix: `{p}`)\n\n\
+                     `{p}ask <question>` — Ask the AI (also works by `@mention`, DM, reply, or in `/setup aichannel`)\n\
+                     `{p}aicontext` — Show context window usage & engine stats (aliases: `{p}context`, `{p}aic`)\n\
+                     `{p}ping` — Check latency\n\
+                     `{p}kys` — Finnish hospital GIF\n\
+                     `{p}render` — Render a replay (attach `.osr`, pass an osu! score URL, or reply to a score embed). Args: `start=MM:SS` `end=MM:SS` `pitch=<float>` `skin=\"<name>\"` `skip` `offset=<ms>` `force`\n\
+                     `{p}rr [user]` — List renderable recent osu!standard plays with render buttons\n\
+                     `{p}rtop [user]` — List renderable osu!standard plays from a player's top 200 (paginated)\n\
+                     `{p}rrn [user]` — Analyze and immediately render the most recent osu!standard play\n\
+                     `{p}link <user>` — Link your osu! profile for `{p}rr`, `{p}rtop`, and `{p}rrn`\n\
+                     `{p}ss <time>` — Snap a PNG screenshot from an `.osr`, score URL, or replied score embed (`{p}screenshot`)\n\
+                     `{p}miss` — Analyze misses & sliderbreaks from an `.osr`, score URL, username, or replied play (`{p}ma`)\n\
+                     `{p}queue` — Show the render queue\n\
+                     `{p}skinlist` — List available skins\n\
+                     `{p}invite` — Bot invite link\n\
+                     `{p}help` — Show this message\n\n\
+                     Slash commands are also available — type `/` to browse them.\n\
+                     Server admins can configure prefix/AI channel with `/setup`."
+                )
+            } else {
+                format!(
+                    "**Prefix commands** (current prefix: `{p}`)\n\n\
+                     `{p}ping` — Check latency\n\
+                     `{p}kys` — Finnish hospital GIF\n\
+                     `{p}render` — Render a replay (attach `.osr`, pass an osu! score URL, or reply to a score embed). Args: `start=MM:SS` `end=MM:SS` `pitch=<float>` `skin=\"<name>\"` `skip` `offset=<ms>` `force`\n\
+                     `{p}rr [user]` — List renderable recent osu!standard plays with render buttons\n\
+                     `{p}rtop [user]` — List renderable osu!standard plays from a player's top 200 (paginated)\n\
+                     `{p}rrn [user]` — Analyze and immediately render the most recent osu!standard play\n\
+                     `{p}link <user>` — Link your osu! profile for `{p}rr`, `{p}rtop`, and `{p}rrn`\n\
+                     `{p}ss <time>` — Snap a PNG screenshot from an `.osr`, score URL, or replied score embed (`{p}screenshot`)\n\
+                     `{p}miss` — Analyze misses & sliderbreaks from an `.osr`, score URL, username, or replied play (`{p}ma`)\n\
+                     `{p}queue` — Show the render queue\n\
+                     `{p}skinlist` — List available skins\n\
+                     `{p}invite` — Bot invite link\n\
+                     `{p}help` — Show this message\n\n\
+                     Slash commands are also available — type `/` to browse them.\n\
+                     Server admins can configure prefix with `/setup`."
+                )
+            };
             let embed = EmbedBuilder::new()
                 .title("Help")
                 .description(description)

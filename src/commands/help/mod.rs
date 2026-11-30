@@ -19,7 +19,9 @@ mod components;
 mod interaction;
 
 fn generate_menus(user: Id<UserMarker>, options: &[CommandOptionExtended]) -> Vec<Component> {
-    let is_owner = BotConfig::get().owners.contains(&user);
+    let config = BotConfig::get();
+    let is_owner = config.owners.contains(&user);
+    let ai_enabled = cfg!(feature = "ai") && config.enable_ai;
     let base_options: Vec<_> = Commands::get().filter_collect(|c| {
         let only_owner = match c {
             Command::Slash(slash) => slash.flags.only_owner(),
@@ -29,7 +31,10 @@ fn generate_menus(user: Id<UserMarker>, options: &[CommandOptionExtended]) -> Ve
         let name = cmd.name;
         let description = cmd.description;
 
-        if description.is_empty() || ((only_owner || name == "owner") && !is_owner) {
+        if description.is_empty()
+            || ((only_owner || name == "owner") && !is_owner)
+            || (!ai_enabled && matches!(name.as_str(), "ask" | "aicontext" | "aiclear"))
+        {
             None
         } else {
             Some(SelectMenuOption {

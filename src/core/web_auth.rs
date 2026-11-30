@@ -9,7 +9,7 @@ use twilight_model::id::{
 
 use crate::{
     core::{
-        web_render::{HttpRequest, HttpResponse},
+        http_server::{HttpRequest, HttpResponse},
         BotConfig, Context,
     },
     database::{DISCORD_LINK_TTL_SECS, WEB_SESSION_TTL_SECS},
@@ -238,11 +238,48 @@ fn escape_html(s: &str) -> String {
     out
 }
 
+/// Redirect to the private web UI when enabled, or render a standalone dark HTML status page
+/// when running without the web frontend/backend so unified osu! OAuth linking works anywhere.
+pub(crate) fn auth_outcome_response(
+    ctx: &Context,
+    redirect_path: &str,
+    status: u16,
+    title: &str,
+    message: &str,
+    set_cookies: Vec<String>,
+) -> HttpResponse {
+    if ctx.web_enabled() {
+        return HttpResponse::redirect(redirect_path.to_owned(), set_cookies);
+    }
+    let safe_title = escape_html(title);
+    let safe_msg = escape_html(message);
+    let html = format!(
+        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <title>{safe_title}</title>\
+         <style>body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;\
+         background:#161922;color:#e5e9f0;font-family:system-ui,-apple-system,sans-serif;padding:20px}}\
+         .card{{max-width:440px;width:100%;background:#1e2330;border:1px solid #30384b;border-radius:12px;padding:24px}}\
+         h1{{margin:0 0 10px;font-size:1.25rem}}p{{color:#b9c2d3;line-height:1.5;font-size:.95rem;margin:0}}</style></head>\
+         <body><div class=\"card\"><h1>{safe_title}</h1><p>{safe_msg}</p></div></body></html>"
+    );
+    let mut resp = HttpResponse::bytes(status, "text/html; charset=utf-8", html.into_bytes());
+    resp.set_cookies = set_cookies;
+    resp
+}
+
 /// Render an explicit confirmation page on GET so an attacker cannot trigger cross-account
 /// Discord<->osu! linking via a silent link/redirect CSRF.
 pub(crate) async fn handle_discord_link_page(ctx: &Context, req: &HttpRequest) -> HttpResponse {
     let Some(token) = query_param(&req.query, "token").filter(|t| is_valid_hex_64(t)) else {
-        return HttpResponse::redirect("/config?auth_error=link_expired".to_owned(), Vec::new());
+        return auth_outcome_response(
+            ctx,
+            "/config?auth_error=link_expired",
+            400,
+            "Link Expired",
+            "This verification link is invalid or expired. Run /link in Discord to generate a new one.",
+            Vec::new(),
+        );
     };
 
     let token_hash = sha256(token.as_bytes());
@@ -250,11 +287,25 @@ pub(crate) async fn handle_discord_link_page(ctx: &Context, req: &HttpRequest) -
     let pending = match ctx.psql().peek_discord_link_token(&token_hash, now).await {
         Ok(Some(p)) => p,
         Ok(None) => {
-            return HttpResponse::redirect("/config?auth_error=link_expired".to_owned(), Vec::new());
+            return auth_outcome_response(
+                ctx,
+                "/config?auth_error=link_expired",
+                400,
+                "Link Expired",
+                "This verification link has expired or was already used. Run /link in Discord to generate a new one.",
+                Vec::new(),
+            );
         }
         Err(err) => {
             warn!(?err, "Failed checking pending Discord link token");
-            return HttpResponse::redirect("/config?auth_error=db_error".to_owned(), Vec::new());
+            return auth_outcome_response(
+                ctx,
+                "/config?auth_error=db_error",
+                500,
+                "Temporary Error",
+                "Could not verify the link right now. Please try again in a moment.",
+                Vec::new(),
+            );
         }
     };
 
@@ -266,6 +317,11 @@ pub(crate) async fn handle_discord_link_page(ctx: &Context, req: &HttpRequest) -
     let display_user = match discord_name {
         Some(name) => format!("{} (ID: {})", escape_html(&name), pending.discord_id),
         None => format!("Discord ID {}", pending.discord_id),
+    };
+    let cancel_link = if ctx.web_enabled() {
+        "<a href=\"/config\">Cancel</a>"
+    } else {
+        ""
     };
 
     let html = format!(
@@ -287,7 +343,7 @@ pub(crate) async fn handle_discord_link_page(ctx: &Context, req: &HttpRequest) -
          <form method=\"POST\" action=\"/api/auth/osu/discord-link\" class=\"actions\">\
          <input type=\"hidden\" name=\"token\" value=\"{token}\">\
          <button type=\"submit\">Continue to osu! OAuth</button>\
-         <a href=\"/config\">Cancel</a></form></div></body></html>"
+         {cancel_link}</form></div></body></html>"
     );
 
     HttpResponse::bytes(200, "text/html; charset=utf-8", html.into_bytes())
@@ -299,7 +355,14 @@ pub(crate) async fn handle_discord_link_confirm(ctx: &Context, req: &HttpRequest
 
     let body_str = std::str::from_utf8(&req.body).unwrap_or("");
     let Some(token) = query_param(body_str, "token").filter(|t| is_valid_hex_64(t)) else {
-        return HttpResponse::redirect("/config?auth_error=link_expired".to_owned(), Vec::new());
+        return auth_outcome_response(
+            ctx,
+            "/config?auth_error=link_expired",
+            400,
+            "Link Expired",
+            "This verification link is invalid or expired. Run /link in Discord to generate a new one.",
+            Vec::new(),
+        );
     };
 
     let token_hash = sha256(token.as_bytes());
@@ -307,11 +370,25 @@ pub(crate) async fn handle_discord_link_confirm(ctx: &Context, req: &HttpRequest
     match ctx.psql().peek_discord_link_token(&token_hash, now).await {
         Ok(Some(_)) => {}
         Ok(None) => {
-            return HttpResponse::redirect("/config?auth_error=link_expired".to_owned(), Vec::new());
+            return auth_outcome_response(
+                ctx,
+                "/config?auth_error=link_expired",
+                400,
+                "Link Expired",
+                "This verification link has expired or was already used. Run /link in Discord to generate a new one.",
+                Vec::new(),
+            );
         }
         Err(err) => {
             warn!(?err, "Failed checking pending Discord link token");
-            return HttpResponse::redirect("/config?auth_error=db_error".to_owned(), Vec::new());
+            return auth_outcome_response(
+                ctx,
+                "/config?auth_error=db_error",
+                500,
+                "Temporary Error",
+                "Could not verify the link right now. Please try again in a moment.",
+                Vec::new(),
+            );
         }
     }
 
@@ -319,7 +396,14 @@ pub(crate) async fn handle_discord_link_confirm(ctx: &Context, req: &HttpRequest
         Ok(s) => s,
         Err(err) => {
             warn!(?err, "Failed generating OAuth state for Discord link");
-            return HttpResponse::redirect("/config?auth_error=rng_failed".to_owned(), Vec::new());
+            return auth_outcome_response(
+                ctx,
+                "/config?auth_error=rng_failed",
+                500,
+                "Temporary Error",
+                "Failed to start OAuth verification. Please try again.",
+                Vec::new(),
+            );
         }
     };
 
@@ -579,22 +663,37 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
                     .await;
                 });
 
-                return HttpResponse::redirect(
-                    "/config?auth=linked".to_owned(),
+                return auth_outcome_response(
+                    &ctx,
+                    "/config?auth=linked",
+                    200,
+                    "osu! Account Linked",
+                    &format!(
+                        "Verified and linked osu! account {} (#{}). You can now close this tab and return to Discord.",
+                        me.username, me.id
+                    ),
                     vec![clear_state, clear_link, session_cookie],
                 );
             }
             Ok(None) => {
                 warn!(osu_user_id = me.id, "Discord link token expired or already consumed during OAuth");
-                return HttpResponse::redirect(
-                    "/config?auth_error=link_expired".to_owned(),
+                return auth_outcome_response(
+                    &ctx,
+                    "/config?auth_error=link_expired",
+                    400,
+                    "Link Expired",
+                    "Your Discord verification link expired or was already used. Run /link in Discord to try again.",
                     vec![clear_state, clear_link, session_cookie],
                 );
             }
             Err(err) => {
                 warn!(?err, "Failed consuming Discord link token");
-                return HttpResponse::redirect(
-                    "/config?auth_error=db_error".to_owned(),
+                return auth_outcome_response(
+                    &ctx,
+                    "/config?auth_error=db_error",
+                    500,
+                    "Link Failed",
+                    "Could not save your Discord link due to a database error. Please try /link again.",
                     vec![clear_state, clear_link, session_cookie],
                 );
             }
@@ -602,8 +701,12 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
     }
 
     info!(osu_user_id = me.id, username = %me.username, "Web user logged in via osu! OAuth");
-    HttpResponse::redirect(
-        append_query_param(&return_to, "auth", "ok"),
+    auth_outcome_response(
+        &ctx,
+        &append_query_param(&return_to, "auth", "ok"),
+        200,
+        "Signed In",
+        &format!("Signed in as {} (#{}). You can close this tab.", me.username, me.id),
         vec![clear_state, clear_link, session_cookie],
     )
 }

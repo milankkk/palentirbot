@@ -231,6 +231,7 @@ pub const RECORDING_900P_HEIGHT: i32 = 900;
 pub const RECORDING_1080P_WIDTH: i32 = 1920;
 pub const RECORDING_1080P_HEIGHT: i32 = 1080;
 pub const LOCKED_RECORDING_FPS: i32 = 60;
+#[allow(dead_code)]
 pub const DEFAULT_PROFILE_NAME: &str = "Default Profile";
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -269,6 +270,7 @@ impl RenderQuality {
         }
     }
 
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub fn from_code(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "720p" | "720p60" | "1280x720" => Some(Self::Hd720p60),
@@ -445,6 +447,7 @@ impl DanserSettings {
 
     /// Merge sanitized user-uploaded settings into a server-default `DanserSettings`,
     /// preserving server-owned `general`, `recording`, and `extra` fields.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub fn merge_sanitized_user_settings(&mut self, mut uploaded: DanserSettings) {
         uploaded.sanitize_user_upload();
         self.audio = uploaded.audio;

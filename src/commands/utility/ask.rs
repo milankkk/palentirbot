@@ -402,6 +402,9 @@ pub(crate) async fn check_ai_access_with_parent(
     channel_id: Id<ChannelMarker>,
     explicit_parent: Option<Id<ChannelMarker>>,
 ) -> std::result::Result<(), String> {
+    if !ctx.ai_enabled() {
+        return Err("AI features are currently disabled (`ENABLE_AI=false`).".to_owned());
+    }
     if is_ai_disabled_in_channel_with_parent(ctx, guild_id, channel_id, explicit_parent) {
         return Err(AI_DISABLED_IN_CHANNEL_MSG.to_owned());
     }
@@ -441,9 +444,12 @@ async fn try_enter_ai_queue(
     ctx: &Context,
     user_id: Id<UserMarker>,
 ) -> std::result::Result<AiQueueTicket, String> {
+    let Some(ai) = ctx.ai() else {
+        return Err("AI features are currently disabled (`ENABLE_AI=false`).".to_owned());
+    };
     let max_per_user =
         (!crate::core::BotConfig::get().owners.contains(&user_id)).then_some(MAX_AI_REQUESTS_PER_USER);
-    match ctx.ai().queue().enter_for_user(user_id, max_per_user).await {
+    match ai.queue().enter_for_user(user_id, max_per_user).await {
         Ok(ticket) => Ok(ticket),
         Err(AiQueueEnterError::UserLimit(active)) => Err(format!(
             "⚠️ You already have {active} AI requests queued or running (limit: {MAX_AI_REQUESTS_PER_USER}). Please wait for one to finish."
@@ -548,10 +554,11 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
     }
 
     let text_files = if let Some(ref att) = file {
+        let num_ctx = ctx.ai().map_or(crate::core::ai::DEFAULT_NUM_CTX, |a| a.num_ctx());
         collect_text_files_from_attachments(
             &ctx,
             std::slice::from_ref(att),
-            max_attached_text_chars(ctx.ai().num_ctx()),
+            max_attached_text_chars(num_ctx),
         )
         .await
     } else {
@@ -659,12 +666,13 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
             }
             summary.push_str(&clean_q);
             if !summary.trim().is_empty() {
-                ctx.ai()
-                    .record_slash_turn(
+                if let Some(ai) = ctx.ai() {
+                    ai.record_slash_turn(
                         sent_msg.id,
                         format!("{author_name}: {}", summary.trim()),
                     )
                     .await;
+                }
             }
         }
     }
@@ -706,7 +714,13 @@ pub async fn handle_prefix_ask(
         return;
     }
 
-    if let Some(len) = ctx.ai().queue().full_len() {
+    let Some(ai) = ctx.ai() else {
+        let _ = msg
+            .error(&ctx, "AI features are currently disabled (`ENABLE_AI=false`).")
+            .await;
+        return;
+    };
+    if let Some(len) = ai.queue().full_len() {
         let _ = msg.error(&ctx, format_queue_full(len)).await;
         return;
     }
@@ -720,7 +734,7 @@ pub async fn handle_prefix_ask(
     let text_files = collect_text_files_from_attachments(
         &ctx,
         &attachments,
-        max_attached_text_chars(ctx.ai().num_ctx()),
+        max_attached_text_chars(ai.num_ctx()),
     )
     .await;
 
@@ -2027,13 +2041,16 @@ pub async fn execute_ai_question_with_options(
     question: &str,
     opts: AiQuestionOptions<'_>,
 ) -> Result<AiQuestionOutput> {
+    let Some(ai) = ctx.ai() else {
+        eyre::bail!("AI features are currently disabled (`ENABLE_AI=false`).");
+    };
     let bot_id = ctx.bot_user_id();
 
     let resolved_guild =
         guild_id.or_else(|| ctx.cache.channel(channel_id, |c| c.guild_id).ok().flatten());
     let guild_prefix = ctx.guild_prefix(resolved_guild);
 
-    let system_prompt_template = ctx.ai().get_prompt().await;
+    let system_prompt_template = ai.get_prompt().await;
 
     let clean_username = sanitize_llm_text(username);
     let clean_question = sanitize_llm_text(question);
@@ -2042,7 +2059,7 @@ pub async fn execute_ai_question_with_options(
         .replace("{username}", &clean_username)
         .replace("{user_id}", &user_id.to_string());
 
-    let runtime_cfg = ctx.ai().runtime_config();
+    let runtime_cfg = ai.runtime_config();
     let persona_mode = runtime_cfg.channel_mode(channel_id);
 
     match persona_mode {
@@ -2088,8 +2105,7 @@ pub async fn execute_ai_question_with_options(
         }
     };
 
-    let slash_turns = ctx
-        .ai()
+    let slash_turns = ai
         .slash_turns_for(
             history
                 .iter()
@@ -2211,7 +2227,7 @@ pub async fn execute_ai_question_with_options(
     let osu_client = ctx.osu();
     let reply = tokio::time::timeout(
         Duration::from_secs(600),
-        ctx.ai().ask_with_stream(
+        ai.ask_with_stream(
             channel_id,
             &messages,
             opts.search_mode,
@@ -2272,8 +2288,10 @@ pub(crate) async fn get_history(
     }
 
     // Filter out messages before the context cutoff, if one exists.
-    if let Some(cutoff) = ctx.ai().get_cutoff(channel_id).await {
-        messages.retain(|msg| msg.timestamp.as_secs() > cutoff);
+    if let Some(ai) = ctx.ai() {
+        if let Some(cutoff) = ai.get_cutoff(channel_id).await {
+            messages.retain(|msg| msg.timestamp.as_secs() > cutoff);
+        }
     }
 
     // Discord returns newest -> oldest.

@@ -57,10 +57,16 @@ pub async fn create_context_embed(
     explicit_guild_id: Option<Id<GuildMarker>>,
     channel_id: Id<ChannelMarker>,
 ) -> Embed {
+    let Some(ai) = ctx.ai() else {
+        return EmbedBuilder::new()
+            .title("AI Disabled")
+            .description("AI features are currently disabled (`ENABLE_AI=false`).")
+            .build();
+    };
     let bot_id = ctx.bot_user_id();
 
     // 1. System prompt metrics
-    let (prompt_chars, prompt_bytes) = ctx.ai().prompt_metrics().await;
+    let (prompt_chars, prompt_bytes) = ai.prompt_metrics().await;
     let prompt_tokens = estimate_tokens(prompt_chars);
 
     let guild_id = explicit_guild_id
@@ -76,8 +82,7 @@ pub async fn create_context_embed(
     .ok()
     .and_then(Result::ok)
     .unwrap_or_default();
-    let slash_turns = ctx
-        .ai()
+    let slash_turns = ai
         .slash_turns_for(history.iter().map(|m| m.id))
         .await;
     let mut user_messages = 0;
@@ -115,7 +120,7 @@ pub async fn create_context_embed(
     let history_tokens = estimate_tokens(history_chars);
 
     // 3. Overall window metrics
-    let cfg = ctx.ai().runtime_config();
+    let cfg = ai.runtime_config();
     let total_used_tokens = prompt_tokens + history_tokens;
     let max_window = (cfg.num_ctx as usize).max(1);
     let free_tokens = max_window.saturating_sub(total_used_tokens);
@@ -125,10 +130,10 @@ pub async fn create_context_embed(
     let progress_bar = make_progress_bar(total_used_tokens, max_window, 16);
 
     // 4. Last actual generation stats from Ollama (if available)
-    let last_stats = ctx.ai().last_stats(channel_id).await;
+    let last_stats = ai.last_stats(channel_id).await;
 
     // 5. Hardware & queue info
-    let queue_len = ctx.ai().queue_len().await;
+    let queue_len = ai.queue_len().await;
     let queue_status = if queue_len == 0 {
         "Idle (0 waiting)".to_string()
     } else {

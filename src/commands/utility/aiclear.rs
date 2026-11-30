@@ -31,6 +31,12 @@ pub struct AiClear {
 }
 
 async fn slash_aiclear(ctx: Arc<Context>, mut command: InteractionCommand) -> Result<()> {
+    let Some(ai) = ctx.ai() else {
+        command
+            .error_callback(&ctx, "AI features are currently disabled (`ENABLE_AI=false`).", true)
+            .await?;
+        return Ok(());
+    };
     let AiClear { action } = AiClear::from_interaction(command.input_data())?;
     let user_id = command.user_id()?;
     let is_owner = BotConfig::get().owners.contains(&user_id);
@@ -67,7 +73,7 @@ async fn slash_aiclear(ctx: Arc<Context>, mut command: InteractionCommand) -> Re
 
     if do_context {
         // Set context cutoff for this channel so older messages are ignored
-        ctx.ai().clear_context(channel_id).await;
+        ai.clear_context(channel_id).await;
     }
 
     let mut response = String::new();
@@ -77,7 +83,7 @@ async fn slash_aiclear(ctx: Arc<Context>, mut command: InteractionCommand) -> Re
     }
 
     if do_prompt {
-        match ctx.ai().reload_prompt().await {
+        match ai.reload_prompt().await {
             Ok(()) => {
                 response.push_str("🔄 System prompt successfully reloaded from file.");
             }
@@ -90,7 +96,7 @@ async fn slash_aiclear(ctx: Arc<Context>, mut command: InteractionCommand) -> Re
         response.push_str("ℹ️ System prompt reload is restricted to the bot owner.");
     }
 
-    let queued = ctx.ai().queue_len().await;
+    let queued = ai.queue_len().await;
     if queued > 0 {
         response.push_str(&format!("\nℹ️ Note: {queued} request(s) currently in the AI queue."));
     }

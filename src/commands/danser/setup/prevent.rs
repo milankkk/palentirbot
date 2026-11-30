@@ -15,6 +15,12 @@ pub async fn prevent_ai(
     command: InteractionCommand,
     args: SetupPreventAi,
 ) -> Result<()> {
+    if !ctx.ai_enabled() {
+        command
+            .error_callback(&ctx, "AI features are disabled (`ENABLE_AI=false`).", true)
+            .await?;
+        return Ok(());
+    }
     let Some(guild_id) = require_guild_admin(
         &ctx,
         &command,

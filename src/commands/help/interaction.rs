@@ -74,18 +74,19 @@ pub async fn slash_help(ctx: Arc<Context>, command: InteractionCommand) -> Resul
     };
 
     let prefix = ctx.guild_prefix(command.guild_id);
-    #[cfg(feature = "ai")]
-    let mut prefix_value = format!(
-        "`{prefix}render`, `{prefix}rr`, `{prefix}rtop`, `{prefix}rrn`, `{prefix}link`, \
-         `{prefix}miss` (`{prefix}ma`), `{prefix}ss`, `{prefix}queue`, `{prefix}ask`, \
-         `{prefix}ping`, `{prefix}kys`, `{prefix}skinlist`, `{prefix}help`"
-    );
-    #[cfg(not(feature = "ai"))]
-    let mut prefix_value = format!(
-        "`{prefix}render`, `{prefix}rr`, `{prefix}rtop`, `{prefix}rrn`, `{prefix}link`, \
-         `{prefix}miss` (`{prefix}ma`), `{prefix}ss`, `{prefix}queue`, \
-         `{prefix}ping`, `{prefix}kys`, `{prefix}skinlist`, `{prefix}help`"
-    );
+    let mut prefix_value = if ctx.ai_enabled() {
+        format!(
+            "`{prefix}render`, `{prefix}rr`, `{prefix}rtop`, `{prefix}rrn`, `{prefix}link`, \
+             `{prefix}miss` (`{prefix}ma`), `{prefix}ss`, `{prefix}queue`, `{prefix}ask`, \
+             `{prefix}ping`, `{prefix}kys`, `{prefix}skinlist`, `{prefix}help`"
+        )
+    } else {
+        format!(
+            "`{prefix}render`, `{prefix}rr`, `{prefix}rtop`, `{prefix}rrn`, `{prefix}link`, \
+             `{prefix}miss` (`{prefix}ma`), `{prefix}ss`, `{prefix}queue`, \
+             `{prefix}ping`, `{prefix}kys`, `{prefix}skinlist`, `{prefix}help`"
+        )
+    };
 
     if let Some(guild_id) = command.guild_id {
         if ctx.cache.guild(guild_id, |_| ()).is_err() {
@@ -111,11 +112,13 @@ pub async fn slash_help(ctx: Arc<Context>, command: InteractionCommand) -> Resul
             }
         }
         #[cfg(feature = "ai")]
-        if crate::commands::utility::is_ai_disabled_in_channel(
-            &ctx,
-            command.guild_id,
-            command.channel_id,
-        ) {
+        if ctx.ai_enabled()
+            && crate::commands::utility::is_ai_disabled_in_channel(
+                &ctx,
+                command.guild_id,
+                command.channel_id,
+            )
+        {
             prefix_value.push_str("\nNote: AI features are disabled in this channel.");
         }
     }

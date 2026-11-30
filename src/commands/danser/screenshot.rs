@@ -478,7 +478,9 @@ async fn run_screenshot_inner(
 
     let _gpu_guard = ctx.gpu_lock().lock().await;
     #[cfg(feature = "ai")]
-    ctx.ai().unload_loaded_models().await;
+    if let Some(ai) = ctx.ai() {
+        ai.unload_loaded_models().await;
+    }
 
     let config = BotConfig::get();
     let danser_bin = config.paths.danser().join("danser");
