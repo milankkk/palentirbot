@@ -18,6 +18,7 @@ use super::Authored;
 #[derive(Debug)]
 pub struct InteractionCommand {
     pub channel_id: Id<ChannelMarker>,
+    #[cfg_attr(not(feature = "ai"), allow(dead_code))]
     pub channel_parent_id: Option<Id<ChannelMarker>>,
     pub data: Box<CommandData>,
     pub guild_id: Option<Id<GuildMarker>>,

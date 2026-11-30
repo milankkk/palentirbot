@@ -24,11 +24,33 @@ macro_rules! command_table {
 }
 
 // Keep entries strictly sorted in ascending ASCII order for binary search and `/help` ordering.
+#[cfg(feature = "ai")]
 static COMMANDS_LIST: &[(&str, Command)] = command_table! {
     msg: RENDER_FROM_MSG,
     slash: AiClear => AICLEAR_SLASH,
     slash: AiContext => AICONTEXT_SLASH,
     slash: Ask => ASK_SLASH,
+    slash: Blacklist => BLACKLIST_SLASH,
+    slash: Help => HELP_SLASH,
+    slash: Invite => INVITE_SLASH,
+    slash: Link => LINK_SLASH,
+    slash: Miss => MISS_SLASH,
+    slash: Owner => OWNER_SLASH,
+    slash: Ping => PING_SLASH,
+    slash: Queue => QUEUE_SLASH,
+    slash: Render => RENDER_SLASH,
+    slash: Rr => RR_SLASH,
+    slash: Rrn => RRN_SLASH,
+    slash: Rtop => RTOP_SLASH,
+    slash: Screenshot => SCREENSHOT_SLASH,
+    slash: Settings => SETTINGS_SLASH,
+    slash: Setup => SETUP_SLASH,
+    slash: Skin => SKIN_SLASH,
+};
+
+#[cfg(not(feature = "ai"))]
+static COMMANDS_LIST: &[(&str, Command)] = command_table! {
+    msg: RENDER_FROM_MSG,
     slash: Blacklist => BLACKLIST_SLASH,
     slash: Help => HELP_SLASH,
     slash: Invite => INVITE_SLASH,
@@ -86,7 +108,16 @@ mod tests {
 
     #[test]
     fn commands_list_is_sorted_and_complete() {
-        assert_eq!(COMMANDS_LIST.len(), 20);
+        #[cfg(feature = "ai")]
+        {
+            assert_eq!(COMMANDS_LIST.len(), 20);
+            assert!(Commands::get().command("ask").is_some());
+        }
+        #[cfg(not(feature = "ai"))]
+        {
+            assert_eq!(COMMANDS_LIST.len(), 17);
+            assert!(Commands::get().command("ask").is_none());
+        }
         for pair in COMMANDS_LIST.windows(2) {
             assert!(
                 pair[0].0 < pair[1].0,
@@ -95,7 +126,6 @@ mod tests {
                 pair[1].0
             );
         }
-        assert!(Commands::get().command("ask").is_some());
         assert!(Commands::get().command("Render score").is_some());
         assert!(Commands::get().command("nonexistent").is_none());
     }

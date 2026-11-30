@@ -13,7 +13,8 @@ pub mod commands;
 pub mod logging;
 pub mod replay_queue;
 pub use self::replay_queue::{ReplayData, ReplayStatus, TimePoints};
-pub mod ai;
+#[cfg(feature = "ai")]
+pub use palentir_ai as ai;
 pub mod analyzer;
 pub mod settings;
 pub mod stats;

@@ -155,7 +155,7 @@ impl CustomClient {
         for _ in 0..=MAX_REDIRECTS {
             let redacted_url = redact_url_for_log(&current_url);
             tracing::debug!("Sending GET request to: {redacted_url}");
-            let target = crate::core::ai::search::validate_and_resolve_url(&current_url).await?;
+            let target = crate::util::ssrf::validate_and_resolve_url(&current_url).await?;
             let remaining = deadline
                 .checked_duration_since(tokio::time::Instant::now())
                 .ok_or_else(|| eyre::eyre!("timed out requesting {redacted_url}"))?;
@@ -223,7 +223,7 @@ impl CustomClient {
         let mut current_url = url.to_owned();
         for _ in 0..=MAX_REDIRECTS {
             let redacted = redact_url_for_log(&current_url);
-            let target = crate::core::ai::search::validate_and_resolve_url(&current_url).await?;
+            let target = crate::util::ssrf::validate_and_resolve_url(&current_url).await?;
             let remaining = deadline
                 .checked_duration_since(tokio::time::Instant::now())
                 .ok_or_else(|| eyre::eyre!("timed out downloading skin from {redacted}"))?;
@@ -430,7 +430,7 @@ impl CustomClient {
             .ok()
             .is_some_and(|u| u.host_str() == parsed.host_str());
         if !same_as_upload
-            && crate::core::ai::search::validate_and_resolve_url(url)
+            && crate::util::ssrf::validate_and_resolve_url(url)
                 .await
                 .is_err()
         {

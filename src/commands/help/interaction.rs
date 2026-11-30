@@ -74,9 +74,16 @@ pub async fn slash_help(ctx: Arc<Context>, command: InteractionCommand) -> Resul
     };
 
     let prefix = ctx.guild_prefix(command.guild_id);
+    #[cfg(feature = "ai")]
     let mut prefix_value = format!(
         "`{prefix}render`, `{prefix}rr`, `{prefix}rtop`, `{prefix}rrn`, `{prefix}link`, \
          `{prefix}miss` (`{prefix}ma`), `{prefix}ss`, `{prefix}queue`, `{prefix}ask`, \
+         `{prefix}ping`, `{prefix}kys`, `{prefix}skinlist`, `{prefix}help`"
+    );
+    #[cfg(not(feature = "ai"))]
+    let mut prefix_value = format!(
+        "`{prefix}render`, `{prefix}rr`, `{prefix}rtop`, `{prefix}rrn`, `{prefix}link`, \
+         `{prefix}miss` (`{prefix}ma`), `{prefix}ss`, `{prefix}queue`, \
          `{prefix}ping`, `{prefix}kys`, `{prefix}skinlist`, `{prefix}help`"
     );
 
@@ -103,6 +110,7 @@ pub async fn slash_help(ctx: Arc<Context>, command: InteractionCommand) -> Resul
                 );
             }
         }
+        #[cfg(feature = "ai")]
         if crate::commands::utility::is_ai_disabled_in_channel(
             &ctx,
             command.guild_id,

@@ -9,15 +9,13 @@ use std::{
 };
 
 use crate::{
-    core::{
-        ai::search::validate_and_resolve_url, replay_queue::process::extract_zip_safely,
-        BotConfig, Context as TwilightContext,
-    },
+    core::{replay_queue::process::extract_zip_safely, BotConfig, Context as TwilightContext},
     custom_client::MAX_SKIN_BYTES,
     util::{
         builder::MessageBuilder,
         constants::GENERAL_ISSUE,
         interaction::InteractionCommand,
+        ssrf::validate_and_resolve_url,
         str::percent_decode_utf8,
         InteractionCommandExt,
     },

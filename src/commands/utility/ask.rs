@@ -13,7 +13,7 @@ use twilight_model::{
         message::{embed::Embed, MessageFlags},
         Attachment, Message,
     },
-    guild::{Permissions, PremiumTier},
+    guild::PremiumTier,
     id::{
         marker::{ChannelMarker, GuildMarker, MessageMarker, UserMarker},
         Id,
@@ -692,7 +692,7 @@ pub async fn handle_prefix_ask(
 
     let bot_id = ctx.bot_user_id();
     let required_perms = ctx.cache.required_send_permissions(msg.channel_id);
-    if !bot_has_channel_perms(&ctx, msg.channel_id, bot_id, required_perms) {
+    if !super::bot_has_channel_perms(&ctx, msg.channel_id, bot_id, required_perms) {
         tracing::warn!(
             channel_id = %msg.channel_id,
             ?required_perms,
@@ -897,27 +897,6 @@ pub async fn handle_prefix_ask(
             }
         }
     }
-}
-
-/// Check cached bot permissions when guild & member metadata are available.
-/// Returns `true` when metadata is missing so uncached channels never fail closed.
-pub(crate) fn bot_has_channel_perms(
-    ctx: &Context,
-    channel_id: Id<ChannelMarker>,
-    bot_id: Id<UserMarker>,
-    required: Permissions,
-) -> bool {
-    let Ok(Some(guild_id)) = ctx.cache.channel(channel_id, |c| c.guild_id) else {
-        return true;
-    };
-    if ctx.cache.member(guild_id, bot_id, |_| ()).is_err()
-        || ctx.cache.role(guild_id.cast(), |_| ()).is_err()
-    {
-        return true;
-    }
-    ctx.cache
-        .get_channel_permissions(bot_id, channel_id, Some(guild_id))
-        .contains(required)
 }
 
 fn configured_history_limit() -> u16 {
@@ -2240,7 +2219,7 @@ pub async fn execute_ai_question_with_options(
                 osu: &osu_client,
                 blocked_discord_handles: &blocked_discord_handles,
                 raw_user_prompt: Some(raw_user_text),
-                ctx: Some(ctx),
+                refresher: Some(ctx),
                 include_osu_tools,
             }),
             opts.stream_tx,

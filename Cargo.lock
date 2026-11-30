@@ -1600,6 +1600,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "palentir-ai"
+version = "0.1.0"
+dependencies = [
+ "eyre",
+ "futures",
+ "reqwest",
+ "rosu-pp 4.0.1",
+ "rosu-v2",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "tracing",
+ "twilight-model",
+]
+
+[[package]]
 name = "palentirbot"
 version = "420.69.67"
 dependencies = [
@@ -1614,6 +1631,7 @@ dependencies = [
  "futures",
  "leaky-bucket-lite",
  "osu-db",
+ "palentir-ai",
  "reqwest",
  "rosu-pp 0.9.5",
  "rosu-pp 1.1.0",

@@ -9,6 +9,7 @@ pub mod fs;
 pub mod hasher;
 pub mod interaction;
 pub mod numbers;
+pub mod ssrf;
 pub mod str;
 
 mod ext;

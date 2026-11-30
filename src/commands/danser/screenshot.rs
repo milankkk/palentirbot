@@ -477,6 +477,7 @@ async fn run_screenshot_inner(
     let map_label = format!("{mapset_title} [{map_version}]");
 
     let _gpu_guard = ctx.gpu_lock().lock().await;
+    #[cfg(feature = "ai")]
     ctx.ai().unload_loaded_models().await;
 
     let config = BotConfig::get();

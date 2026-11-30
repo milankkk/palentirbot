@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use command_macros::SlashCommand;
 use eyre::Result;
-use twilight_interactions::command::{CommandModel, CommandOption, CreateCommand, CreateOption};
+use twilight_interactions::command::{CommandModel, CreateCommand};
+#[cfg(feature = "ai")]
+use twilight_interactions::command::{CommandOption, CreateOption};
+#[cfg(feature = "ai")]
+use twilight_model::id::marker::ChannelMarker;
 use twilight_model::{
     guild::Permissions,
-    id::{
-        marker::{ChannelMarker, GuildMarker},
-        Id,
-    },
+    id::{marker::GuildMarker, Id},
 };
 
 use crate::{
@@ -16,9 +17,13 @@ use crate::{
     Context,
 };
 
-use self::{aichannel::*, prevent::*, view::*};
+#[cfg(feature = "ai")]
+use self::{aichannel::*, prevent::*};
+use self::view::*;
 
+#[cfg(feature = "ai")]
 mod aichannel;
+#[cfg(feature = "ai")]
 mod prevent;
 mod setprefix;
 mod view;
@@ -53,8 +58,10 @@ pub enum Setup {
     View(SetupView),
     #[command(name = "setprefix")]
     SetPrefix(SetupSetPrefix),
+    #[cfg(feature = "ai")]
     #[command(name = "aichannel")]
     AiChannel(SetupAiChannel),
+    #[cfg(feature = "ai")]
     #[command(name = "prevent")]
     Prevent(SetupPrevent),
 }
@@ -72,6 +79,7 @@ pub struct SetupSetPrefix {
     pub prefix: String,
 }
 
+#[cfg(feature = "ai")]
 #[derive(CommandModel, CreateCommand)]
 #[command(name = "aichannel")]
 /// Set a dedicated AI chat channel where no prefix is required (omit to clear)
@@ -81,6 +89,7 @@ pub struct SetupAiChannel {
     pub channel: Option<Id<ChannelMarker>>,
 }
 
+#[cfg(feature = "ai")]
 #[derive(CommandModel, CreateCommand)]
 #[command(name = "prevent")]
 /// Restrict features in specific channels
@@ -89,6 +98,7 @@ pub enum SetupPrevent {
     Ai(SetupPreventAi),
 }
 
+#[cfg(feature = "ai")]
 #[derive(CommandModel, CreateCommand)]
 #[command(name = "ai")]
 /// Block or re-enable all AI features in this channel (or a chosen channel)
@@ -99,6 +109,7 @@ pub struct SetupPreventAi {
     pub channel: Option<Id<ChannelMarker>>,
 }
 
+#[cfg(feature = "ai")]
 #[derive(Copy, Clone, CommandOption, CreateOption, Eq, PartialEq)]
 pub enum PreventAiMode {
     #[option(name = "block (disable AI)", value = "block")]
@@ -111,7 +122,9 @@ async fn slash_setup(ctx: Arc<Context>, mut command: InteractionCommand) -> Resu
     match Setup::from_interaction(command.input_data())? {
         Setup::View(_) => view(ctx, command).await,
         Setup::SetPrefix(args) => setprefix::set_prefix(ctx, command, args).await,
+        #[cfg(feature = "ai")]
         Setup::AiChannel(args) => aichannel(ctx, command, args).await,
+        #[cfg(feature = "ai")]
         Setup::Prevent(SetupPrevent::Ai(args)) => prevent_ai(ctx, command, args).await,
     }
 }

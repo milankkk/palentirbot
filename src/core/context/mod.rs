@@ -1,3 +1,4 @@
+#[cfg(feature = "ai")]
 use crate::core::ai::AiClient;
 use eyre::{Result, WrapErr};
 use flexmap::tokio::TokioMutexMap;
@@ -42,6 +43,7 @@ pub struct Context {
     clients: Clients,
     osu_refresh_lock: tokio::sync::Mutex<Option<Instant>>,
     gpu_lock: tokio::sync::Mutex<()>,
+    #[cfg(feature = "ai")]
     ai: AiClient,
 }
 
@@ -144,6 +146,7 @@ impl Context {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    #[cfg(feature = "ai")]
     pub fn ai(&self) -> &AiClient {
         &self.ai
     }
@@ -219,10 +222,24 @@ impl Context {
             stats,
             replay_queue: ReplayQueue::load().await,
             skin_list: Mutex::default(),
-            ai: AiClient::new().await,
+            #[cfg(feature = "ai")]
+            ai: AiClient::new(config.paths.folders().clone()).await,
         };
 
         Ok((ctx, shards))
+    }
+}
+
+#[cfg(feature = "ai")]
+impl palentir_ai::OsuClientRefresher for Context {
+    fn current_osu(&self) -> Arc<Osu> {
+        self.osu()
+    }
+
+    fn refresh_osu<'a>(
+        &'a self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Arc<Osu>>> + Send + 'a>> {
+        Box::pin(self.refresh_osu_client())
     }
 }
 

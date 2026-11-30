@@ -47,6 +47,7 @@ impl<'c> MessageBuilder<'c> {
         self
     }
 
+    #[cfg_attr(not(feature = "ai"), allow(dead_code))]
     pub fn attachments<I>(mut self, files: I) -> Self
     where
         I: IntoIterator<Item = (String, Vec<u8>)>,

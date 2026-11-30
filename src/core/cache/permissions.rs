@@ -63,6 +63,7 @@ impl Cache {
             .unwrap_or(false)
     }
 
+    #[cfg_attr(not(feature = "ai"), allow(dead_code))]
     pub fn thread_parent_id(&self, channel: Id<ChannelMarker>) -> Option<Id<ChannelMarker>> {
         self.channel(channel, |c| is_thread_kind(c.kind).then_some(c.parent_id).flatten())
             .ok()

@@ -12,39 +12,56 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
         return;
     }
 
-    // Resolve per-guild prefix, AI channel, and AI-disabled state in a single map lookup.
-    let thread_parent = ctx.cache.thread_parent_id(msg.channel_id);
-    let (prefix, ai_channel, ai_disabled) = msg
+    // Resolve per-guild prefix (and AI channel/disabled state when the `ai` feature is enabled).
+    #[cfg(feature = "ai")]
+    let (prefix, ai_channel, ai_disabled) = {
+        let thread_parent = ctx.cache.thread_parent_id(msg.channel_id);
+        msg.guild_id
+            .and_then(|gid| {
+                ctx.guild_settings(gid, |s| {
+                    let p = s
+                        .prefix
+                        .as_ref()
+                        .map_or(Cow::Borrowed(DEFAULT_PREFIX), |p| Cow::Owned(p.clone()));
+                    let disabled = s.no_ai_channels.contains(&msg.channel_id)
+                        || thread_parent.is_some_and(|parent| s.no_ai_channels.contains(&parent));
+                    (p, s.ai_channel, disabled)
+                })
+            })
+            .unwrap_or((Cow::Borrowed(DEFAULT_PREFIX), None, false))
+    };
+
+    #[cfg(not(feature = "ai"))]
+    let prefix = msg
         .guild_id
         .and_then(|gid| {
             ctx.guild_settings(gid, |s| {
-                let p = s
-                    .prefix
+                s.prefix
                     .as_ref()
-                    .map_or(Cow::Borrowed(DEFAULT_PREFIX), |p| Cow::Owned(p.clone()));
-                let disabled = s.no_ai_channels.contains(&msg.channel_id)
-                    || thread_parent.is_some_and(|parent| s.no_ai_channels.contains(&parent));
-                (p, s.ai_channel, disabled)
+                    .map_or(Cow::Borrowed(DEFAULT_PREFIX), |p| Cow::Owned(p.clone()))
             })
         })
-        .unwrap_or((Cow::Borrowed(DEFAULT_PREFIX), None, false));
+        .unwrap_or(Cow::Borrowed(DEFAULT_PREFIX));
 
-    let bot_id = ctx.bot_user_id();
+    #[cfg(feature = "ai")]
+    let (bot_id, is_reply_to_bot, is_dm, is_ai_channel, ai_passive_eligible) = {
+        let bot_id = ctx.bot_user_id();
+        // Check if the message is a direct reply to a conversational AI message sent by the bot
+        let is_reply_to_bot = !ai_disabled
+            && msg
+                .referenced_message
+                .as_deref()
+                .map(|replied| {
+                    replied.author.id == bot_id
+                        && crate::commands::utility::is_conversational_ai_message(replied)
+                })
+                .unwrap_or(false);
 
-    // Check if the message is a direct reply to a conversational AI message sent by the bot
-    let is_reply_to_bot = !ai_disabled
-        && msg
-            .referenced_message
-            .as_deref()
-            .map(|replied| {
-                replied.author.id == bot_id
-                    && crate::commands::utility::is_conversational_ai_message(replied)
-            })
-            .unwrap_or(false);
-
-    let is_dm = msg.guild_id.is_none();
-    let is_ai_channel = !ai_disabled && ai_channel == Some(msg.channel_id);
-    let ai_passive_eligible = !ai_disabled && (is_reply_to_bot || is_dm || is_ai_channel);
+        let is_dm = msg.guild_id.is_none();
+        let is_ai_channel = !ai_disabled && ai_channel == Some(msg.channel_id);
+        let ai_passive_eligible = !ai_disabled && (is_reply_to_bot || is_dm || is_ai_channel);
+        (bot_id, is_reply_to_bot, is_dm, is_ai_channel, ai_passive_eligible)
+    };
 
     let trimmed_start = msg.content.trim_start();
     let content = match trimmed_start.strip_prefix(prefix.as_ref()) {
@@ -68,6 +85,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
             {
                 return;
             }
+            #[cfg(feature = "ai")]
             if !ai_disabled {
                 let trimmed = msg.content.trim();
                 if is_reply_to_bot
@@ -99,6 +117,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
         }
     };
     if content.is_empty() {
+        #[cfg(feature = "ai")]
         forward_passive_ai_if_eligible(ctx, &msg, &prefix, ai_passive_eligible).await;
         return;
     }
@@ -118,11 +137,13 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
 
     match cmd_name.as_str() {
         // ── ask / ai ──────────────────────────────────────────────────────────
+        #[cfg(feature = "ai")]
         "ask" | "ai" | "a" => {
             crate::commands::utility::handle_prefix_ask(ctx, &msg, args_str, &prefix).await;
         }
 
         // ── aicontext / context ───────────────────────────────────────────────
+        #[cfg(feature = "ai")]
         "aicontext" | "context" | "aic" => {
             if let Err(reason) = crate::commands::utility::check_ai_access(
                 &ctx,
@@ -263,6 +284,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
             use crate::util::builder::{EmbedBuilder, MessageBuilder};
             let p = prefix.as_ref();
 
+            #[cfg(feature = "ai")]
             let description = format!(
                 "**Prefix commands** (current prefix: `{p}`)\n\n\
                  `{p}ask <question>` — Ask the AI (also works by `@mention`, DM, reply, or in `/setup aichannel`)\n\
@@ -282,6 +304,25 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                  `{p}help` — Show this message\n\n\
                  Slash commands are also available — type `/` to browse them.\n\
                  Server admins can configure prefix/AI channel with `/setup`."
+            );
+            #[cfg(not(feature = "ai"))]
+            let description = format!(
+                "**Prefix commands** (current prefix: `{p}`)\n\n\
+                 `{p}ping` — Check latency\n\
+                 `{p}kys` — Finnish hospital GIF\n\
+                 `{p}render` — Render a replay (attach `.osr`, pass an osu! score URL, or reply to a score embed). Args: `start=MM:SS` `end=MM:SS` `pitch=<float>` `skin=\"<name>\"` `skip` `offset=<ms>` `force`\n\
+                 `{p}rr [user]` — List renderable recent osu!standard plays with render buttons\n\
+                 `{p}rtop [user]` — List renderable osu!standard plays from a player's top 200 (paginated)\n\
+                 `{p}rrn [user]` — Analyze and immediately render the most recent osu!standard play\n\
+                 `{p}link <user>` — Link your osu! profile for `{p}rr`, `{p}rtop`, and `{p}rrn`\n\
+                 `{p}ss <time>` — Snap a PNG screenshot from an `.osr`, score URL, or replied score embed (`{p}screenshot`)\n\
+                 `{p}miss` — Analyze misses & sliderbreaks from an `.osr`, score URL, username, or replied play (`{p}ma`)\n\
+                 `{p}queue` — Show the render queue\n\
+                 `{p}skinlist` — List available skins\n\
+                 `{p}invite` — Bot invite link\n\
+                 `{p}help` — Show this message\n\n\
+                 Slash commands are also available — type `/` to browse them.\n\
+                 Server admins can configure prefix with `/setup`."
             );
             let embed = EmbedBuilder::new()
                 .title("Help")
@@ -364,6 +405,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
 
         // ── unknown: forward to passive AI if eligible ────────────────────────
         _ => {
+            #[cfg(feature = "ai")]
             forward_passive_ai_if_eligible(ctx, &msg, &prefix, ai_passive_eligible).await;
         }
     }
@@ -377,15 +419,13 @@ fn split_command_and_args(content: &str) -> (String, &str) {
 }
 
 fn is_known_prefix_command(cmd: &str) -> bool {
+    #[cfg(feature = "ai")]
+    if matches!(cmd, "ask" | "ai" | "a" | "aicontext" | "context" | "aic") {
+        return true;
+    }
     matches!(
         cmd,
-        "ask"
-            | "ai"
-            | "a"
-            | "aicontext"
-            | "context"
-            | "aic"
-            | "ping"
+        "ping"
             | "kys"
             | "render"
             | "rr"
@@ -456,6 +496,7 @@ async fn send_prefix_error(
     }
 }
 
+#[cfg(feature = "ai")]
 async fn forward_passive_ai_if_eligible(
     ctx: Arc<Context>,
     msg: &Message,
