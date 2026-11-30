@@ -19,7 +19,21 @@
     return k1 | k2 | m1 | m2;
   }
 
+  const MAX_SESSION_MEM_CACHE = 6;
   const sessionMemCache = new Map();
+
+  function putSessionMemCache(prepared) {
+    if (!prepared || !prepared.session_id) return;
+    if (sessionMemCache.has(prepared.session_id)) {
+      sessionMemCache.delete(prepared.session_id);
+    }
+    sessionMemCache.set(prepared.session_id, prepared);
+    while (sessionMemCache.size > MAX_SESSION_MEM_CACHE) {
+      const oldestKey = sessionMemCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      sessionMemCache.delete(oldestKey);
+    }
+  }
 
   function escapeHtml(s) {
     return String(s == null ? "" : s)
@@ -335,21 +349,12 @@
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data || !data.ok || !data.analysis) {
-      throw new Error((data && data.error) || "Failed to analyze replay.");
+      const msg = (data && data.error)
+        || ("Failed to analyze replay" + (res.status && !res.ok ? " (HTTP " + res.status + ")" : "") + ".");
+      const err = new Error(msg);
+      err.status = res.status;
+      throw err;
     }
-  const MAX_SESSION_MEM_CACHE = 6;
-  function putSessionMemCache(prepared) {
-    if (!prepared || !prepared.session_id) return;
-    if (sessionMemCache.has(prepared.session_id)) {
-      sessionMemCache.delete(prepared.session_id);
-    }
-    sessionMemCache.set(prepared.session_id, prepared);
-    while (sessionMemCache.size > MAX_SESSION_MEM_CACHE) {
-      const oldestKey = sessionMemCache.keys().next().value;
-      if (oldestKey === undefined) break;
-      sessionMemCache.delete(oldestKey);
-    }
-  }
 
     const prepared = prepareAnalysis(data.analysis);
     putSessionMemCache(prepared);
@@ -368,7 +373,11 @@
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data || !data.ok || !data.analysis) {
-      throw new Error((data && data.error) || "Failed to fetch or analyze osu! score.");
+      const msg = (data && data.error)
+        || ("Failed to fetch or analyze osu! score" + (res.status && !res.ok ? " (HTTP " + res.status + ")" : "") + ".");
+      const err = new Error(msg);
+      err.status = res.status;
+      throw err;
     }
     const prepared = prepareAnalysis(data.analysis);
     putSessionMemCache(prepared);
@@ -391,7 +400,11 @@
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data || !data.ok || !data.analysis) {
-      throw new Error((data && data.error) || "Analysis session expired or not found.");
+      const msg = (data && data.error)
+        || ("Analysis session expired or not found" + (res.status && !res.ok ? " (HTTP " + res.status + ")" : "") + ".");
+      const err = new Error(msg);
+      err.status = res.status;
+      throw err;
     }
     const prepared = prepareAnalysis(data.analysis);
     putSessionMemCache(prepared);

@@ -89,7 +89,10 @@ pub(crate) async fn handle_analyze(ctx: &Context, req: &HttpRequest) -> HttpResp
                 analysis: &analysis.payload,
             },
         ),
-        Err(msg) => HttpResponse::json(400, &serde_json::json!({ "ok": false, "error": msg })),
+        Err(msg) => {
+            tracing::warn!(error = %msg, "Web analyzer request failed");
+            HttpResponse::json(400, &serde_json::json!({ "ok": false, "error": msg }))
+        }
     }
 }
 

@@ -1259,10 +1259,16 @@ pub fn compute_strain_timeline(osu_bytes: &[u8], mods: u32, map: &ParsedBeatmap)
 
 #[inline]
 fn round2(v: f64) -> f64 {
+    if !v.is_finite() {
+        return 0.0;
+    }
     (v * 100.0).round() / 100.0
 }
 
 #[inline]
 fn round2_f32(v: f32) -> f32 {
+    if !v.is_finite() {
+        return 0.0;
+    }
     (v * 100.0).round() / 100.0
 }

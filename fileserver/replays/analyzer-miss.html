@@ -506,7 +506,7 @@
   </div>
 
   <script src="/render-shared.js?v=10"></script>
-  <script src="/analyzer-shared.js?v=3"></script>
+  <script src="/analyzer-shared.js?v=4"></script>
   <script>
     (function () {
       const A = window.OsuAnalyzer;
@@ -953,7 +953,7 @@
       });
 
       document.addEventListener("keydown", (e) => {
-        if (!analysis || !filteredIndices.length || viewMode !== "inspector") return;
+        if (!analysis || !workspace.classList.contains("ready") || !filteredIndices.length || viewMode !== "inspector") return;
         const tag = e.target && e.target.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
         if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); selectPosition(selectedPos + 1); }
@@ -981,6 +981,7 @@
           const payload = await A.analyzeOsrFile(file);
           if (mySeq !== missLoadSeq) return;
           setStatus("", "");
+          A.updateUrlParams({ id: payload.session_id, miss: null });
           loadAnalysis(payload, 0);
         } catch (err) {
           if (mySeq !== missLoadSeq) return;
@@ -1004,6 +1005,7 @@
           const payload = await A.analyzeScoreUrl(val);
           if (mySeq !== missLoadSeq) return;
           setStatus("", "");
+          A.updateUrlParams({ id: payload.session_id, miss: null });
           loadAnalysis(payload, 0);
         } catch (err) {
           if (mySeq !== missLoadSeq) return;
@@ -1029,8 +1031,10 @@
           })
           .catch((err) => {
             if (mySeq !== missLoadSeq) return;
-            A.clearUrlQuery();
-            A.initAnalyzerNav(null);
+            if (err && (err.status === 404 || err.status === 400)) {
+              A.clearUrlQuery();
+              A.initAnalyzerNav(null);
+            }
             setStatus(err.message || "Session expired. Upload a .osr to start a new analysis.", "error");
           });
       }

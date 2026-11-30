@@ -1029,7 +1029,7 @@
   <audio id="beatmap-audio-fallback" preload="auto"></audio>
 
   <script src="/render-shared.js?v=10"></script>
-  <script src="/analyzer-shared.js?v=3"></script>
+  <script src="/analyzer-shared.js?v=4"></script>
   <script>
     (function () {
       const A = window.OsuAnalyzer;
@@ -1726,6 +1726,7 @@
         loadSessionSeq++;
         bgLoadSeq++;
         setPlaying(false);
+        if (rafId != null) { cancelAnimationFrame(rafId); rafId = null; }
         stopMusicPlayback();
         audioLoadSeq++;
         decodedAudioBuf = null;
@@ -1883,6 +1884,7 @@
           startMusicFrom(currentTimeMs);
           ensureRaf();
         } else {
+          if (rafId != null) { cancelAnimationFrame(rafId); rafId = null; }
           stopMusicPlayback();
         }
         renderFrame();
@@ -3898,7 +3900,7 @@
       });
 
       document.addEventListener("keydown", (e) => {
-        if (!analysis) return;
+        if (!analysis || !workspace.classList.contains("ready")) return;
         const tag = e.target && e.target.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
         if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); }
@@ -3921,11 +3923,16 @@
         }
       });
 
+      let resizeRafId = null;
       window.addEventListener("resize", () => {
-        if (!analysis) return;
-        renderFrame();
-        renderAnalytics();
-        renderDiagnostics();
+        if (!analysis || resizeRafId != null) return;
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = null;
+          if (!analysis) return;
+          renderFrame();
+          renderAnalytics();
+          renderDiagnostics();
+        });
       });
 
       async function handleOsr(file) {
@@ -3938,6 +3945,7 @@
           const payload = await A.analyzeOsrFile(file);
           if (mySeq !== loadSessionSeq) return;
           setStatus("", "");
+          A.updateUrlParams({ id: payload.session_id, t: null, speed: null, autoplay: null });
           loadAnalysis(payload, {});
         } catch (err) {
           if (mySeq !== loadSessionSeq) return;
@@ -3962,6 +3970,7 @@
           const payload = await A.analyzeScoreUrl(val);
           if (mySeq !== loadSessionSeq) return;
           setStatus("", "");
+          A.updateUrlParams({ id: payload.session_id, t: null, speed: null, autoplay: null });
           loadAnalysis(payload, {});
         } catch (err) {
           if (mySeq !== loadSessionSeq) return;
@@ -3990,8 +3999,10 @@
           })
           .catch((err) => {
             if (mySeq !== loadSessionSeq) return;
-            A.clearUrlQuery();
-            A.initAnalyzerNav(null);
+            if (err && (err.status === 404 || err.status === 400)) {
+              A.clearUrlQuery();
+              A.initAnalyzerNav(null);
+            }
             setStatus(err.message || "Session expired. Upload a .osr to start a new analysis.", "error");
           });
       }

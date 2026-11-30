@@ -290,12 +290,12 @@ impl ParsedBeatmap {
                         if let Ok(val) = v.parse::<f64>() {
                             if val.is_finite() {
                                 match k {
-                                    "HPDrainRate" => hp = val,
-                                    "CircleSize" => cs = val,
-                                    "OverallDifficulty" => od = val,
-                                    "ApproachRate" => ar = Some(val),
-                                    "SliderMultiplier" => slider_multiplier = val.max(0.1),
-                                    "SliderTickRate" => slider_tick_rate = val.max(0.1),
+                                    "HPDrainRate" => hp = val.clamp(0.0, 11.0),
+                                    "CircleSize" => cs = val.clamp(0.0, 11.0),
+                                    "OverallDifficulty" => od = val.clamp(0.0, 11.0),
+                                    "ApproachRate" => ar = Some(val.clamp(0.0, 11.0)),
+                                    "SliderMultiplier" => slider_multiplier = val.clamp(0.1, 100.0),
+                                    "SliderTickRate" => slider_tick_rate = val.clamp(0.1, 100.0),
                                     _ => {}
                                 }
                             }
@@ -551,7 +551,7 @@ impl ParsedBeatmap {
                     .clamp(1.0, 200_000.0);
 
                 let (beat_len, sv_mult) = timing_at(&timing_points, start_time);
-                let px_per_beat = slider_multiplier * 100.0 * sv_mult;
+                let px_per_beat = (slider_multiplier * 100.0 * sv_mult).max(1.0);
                 let span_dur = ((pixel_length / px_per_beat) * beat_len).max(1.0);
                 let end_time = start_time + span_dur * f64::from(slides);
 
@@ -779,7 +779,7 @@ fn timing_at(points: &[TimingPoint], time: f64) -> (f64, f64) {
         }
     }
 
-    (beat_length, sv_mult)
+    (beat_length.clamp(1.0, 60_000.0), sv_mult)
 }
 
 fn sample_timing_at(points: &[TimingPoint], time: f64, default_set: u8) -> (u8, u8) {
@@ -1043,6 +1043,9 @@ fn eval_perfect_circle(a: Point, b: Point, c: Point) -> Option<Vec<Point>> {
     let c2 = c.x * c.x + c.y * c.y;
     let ux = (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d;
     let uy = (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d;
+    if !ux.is_finite() || !uy.is_finite() {
+        return None;
+    }
     let center = Point::new(ux, uy);
     let r = center.dist(a);
     if !r.is_finite() || !(1.0..=50_000.0).contains(&r) {
@@ -1108,6 +1111,9 @@ fn eval_catmull(pts: &[Point]) -> Vec<Point> {
 }
 
 fn push_dedup(out: &mut Vec<Point>, p: Point) {
+    if !p.x.is_finite() || !p.y.is_finite() {
+        return;
+    }
     if out.last().is_none_or(|prev| prev.dist_sq(p) > 1e-4) {
         out.push(p);
     }

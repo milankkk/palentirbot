@@ -455,7 +455,11 @@ pub fn decode_lzma_frames(compressed: &[u8]) -> Option<Vec<ReplayFrame>> {
     let mut decoder = XzDecoder::new_stream(compressed, stream);
     let mut raw = Vec::new();
     let mut limited = (&mut decoder).take((MAX_REPLAY_FRAME_TEXT_BYTES + 1) as u64);
-    limited.read_to_end(&mut raw).ok()?;
+    if let Err(err) = limited.read_to_end(&mut raw) {
+        if raw.is_empty() || err.kind() != std::io::ErrorKind::UnexpectedEof {
+            return None;
+        }
+    }
     if raw.len() > MAX_REPLAY_FRAME_TEXT_BYTES {
         return None;
     }

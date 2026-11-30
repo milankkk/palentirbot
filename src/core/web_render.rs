@@ -215,9 +215,18 @@ impl HttpResponse {
     }
 
     pub fn json_serializable<T: serde::Serialize + ?Sized>(status: u16, value: &T) -> Self {
-        let body = serde_json::to_vec(value).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
+        let (actual_status, body) = match serde_json::to_vec(value) {
+            Ok(bytes) => (status, bytes),
+            Err(err) => {
+                error!(?err, status, "Failed to serialize HTTP JSON response");
+                (
+                    500,
+                    b"{\"ok\":false,\"error\":\"Internal serialization error.\"}".to_vec(),
+                )
+            }
+        };
         Self {
-            status,
+            status: actual_status,
             content_type: "application/json; charset=utf-8",
             location: None,
             set_cookies: Vec::new(),
@@ -297,6 +306,7 @@ async fn read_http_request(
 
     let peer_trusted = is_trusted_proxy_peer(peer_ip);
     let mut content_length: Option<usize> = None;
+    let mut is_chunked = false;
     let mut client_ip = peer_ip.to_string();
     let mut via_proxy = false;
     let mut cookies: Vec<String> = Vec::new();
@@ -310,7 +320,10 @@ async fn read_http_request(
             let key = k.trim();
             let val = v.trim();
             if key.eq_ignore_ascii_case("transfer-encoding") {
-                return Err((501, "Transfer-Encoding is not supported"));
+                if !val.eq_ignore_ascii_case("chunked") {
+                    return Err((501, "Transfer-Encoding is not supported"));
+                }
+                is_chunked = true;
             } else if key.eq_ignore_ascii_case("content-length") {
                 let parsed = val
                     .parse::<usize>()
@@ -349,7 +362,9 @@ async fn read_http_request(
             }
         }
     }
-    let content_length = content_length.unwrap_or(0);
+    if is_chunked && content_length.is_some() {
+        return Err((400, "Conflicting Transfer-Encoding and Content-Length"));
+    }
 
     let trimmed_path = path.trim_end_matches('/');
     let max_body = if method == "POST"
@@ -362,29 +377,39 @@ async fn read_http_request(
         MAX_SMALL_BODY_BYTES
     };
 
-    if content_length > max_body {
-        return Err((413, "Payload too large"));
-    }
-
     let body_start = header_end + 4;
-    let mut body = Vec::with_capacity(content_length.min(64 * 1024));
-    if buf.len() > body_start {
-        let take = (buf.len() - body_start).min(content_length);
-        body.extend_from_slice(&buf[body_start..body_start + take]);
-    }
     let body_deadline = tokio::time::Instant::now() + Duration::from_secs(45);
-    while body.len() < content_length {
-        let remaining = content_length - body.len();
-        let to_read = remaining.min(tmp.len());
-        let n = tokio::time::timeout_at(body_deadline, stream.read(&mut tmp[..to_read]))
-            .await
-            .map_err(|_| (408, "Body read timeout"))?
-            .map_err(|_| (400, "Failed reading request body"))?;
-        if n == 0 {
-            return Err((400, "Truncated request body"));
+    let body = if is_chunked {
+        let initial = if buf.len() > body_start {
+            &buf[body_start..]
+        } else {
+            &[]
+        };
+        read_chunked_body(stream, initial, max_body, body_deadline).await?
+    } else {
+        let content_length = content_length.unwrap_or(0);
+        if content_length > max_body {
+            return Err((413, "Payload too large"));
         }
-        body.extend_from_slice(&tmp[..n]);
-    }
+        let mut body = Vec::with_capacity(content_length.min(64 * 1024));
+        if buf.len() > body_start {
+            let take = (buf.len() - body_start).min(content_length);
+            body.extend_from_slice(&buf[body_start..body_start + take]);
+        }
+        while body.len() < content_length {
+            let remaining = content_length - body.len();
+            let to_read = remaining.min(tmp.len());
+            let n = tokio::time::timeout_at(body_deadline, stream.read(&mut tmp[..to_read]))
+                .await
+                .map_err(|_| (408, "Body read timeout"))?
+                .map_err(|_| (400, "Failed reading request body"))?;
+            if n == 0 {
+                return Err((400, "Truncated request body"));
+            }
+            body.extend_from_slice(&tmp[..n]);
+        }
+        body
+    };
 
     let cookie = if cookies.is_empty() {
         None
@@ -410,6 +435,86 @@ async fn read_http_request(
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+async fn read_chunked_body(
+    stream: &mut TcpStream,
+    initial: &[u8],
+    max_body: usize,
+    deadline: tokio::time::Instant,
+) -> std::result::Result<Vec<u8>, (u16, &'static str)> {
+    const MAX_CHUNK_LINE_BYTES: usize = 1024;
+    let mut pending = Vec::with_capacity(initial.len().max(4096));
+    pending.extend_from_slice(initial);
+    let mut pos = 0usize;
+    let mut out = Vec::new();
+    let mut tmp = [0u8; 8192];
+
+    loop {
+        // Compact consumed prefix periodically to keep O(N) throughput.
+        if pos >= 4096 {
+            pending.drain(..pos);
+            pos = 0;
+        }
+
+        // Read until chunk-size line CRLF.
+        let line_end = loop {
+            let slice = &pending[pos..];
+            if let Some(rel) = slice.windows(2).position(|w| w == b"\r\n") {
+                break pos + rel;
+            }
+            if slice.len() > MAX_CHUNK_LINE_BYTES {
+                return Err((400, "Malformed chunked header"));
+            }
+            let n = tokio::time::timeout_at(deadline, stream.read(&mut tmp))
+                .await
+                .map_err(|_| (408, "Body read timeout"))?
+                .map_err(|_| (400, "Failed reading request body"))?;
+            if n == 0 {
+                return Err((400, "Truncated chunked body"));
+            }
+            pending.extend_from_slice(&tmp[..n]);
+        };
+
+        let line = std::str::from_utf8(&pending[pos..line_end])
+            .map_err(|_| (400, "Invalid chunk size header"))?;
+        let size_hex = line.split(';').next().unwrap_or("").trim();
+        if size_hex.is_empty() {
+            return Err((400, "Missing chunk size"));
+        }
+        let chunk_size = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| (400, "Invalid chunk size"))?;
+        pos = line_end + 2;
+
+        if chunk_size == 0 {
+            break;
+        }
+        if out.len().checked_add(chunk_size).is_none_or(|n| n > max_body) {
+            return Err((413, "Payload too large"));
+        }
+
+        let need = chunk_size
+            .checked_add(2)
+            .ok_or((413, "Payload too large"))?;
+        while pending.len() - pos < need {
+            let n = tokio::time::timeout_at(deadline, stream.read(&mut tmp))
+                .await
+                .map_err(|_| (408, "Body read timeout"))?
+                .map_err(|_| (400, "Failed reading request body"))?;
+            if n == 0 {
+                return Err((400, "Truncated chunked body"));
+            }
+            pending.extend_from_slice(&tmp[..n]);
+        }
+
+        if &pending[pos + chunk_size..pos + chunk_size + 2] != b"\r\n" {
+            return Err((400, "Malformed chunked body"));
+        }
+        out.extend_from_slice(&pending[pos..pos + chunk_size]);
+        pos += need;
+    }
+
+    Ok(out)
 }
 
 async fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> Result<()> {
