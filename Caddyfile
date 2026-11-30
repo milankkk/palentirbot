@@ -50,146 +50,7 @@
 		respond "Not Found" 404
 	}
 
-	# 5. Live stats dashboard (/stats)
-	@stats {
-		path /stats /stats/
-		method GET HEAD
-	}
-	handle @stats {
-		header Cache-Control "no-cache"
-		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://a.ppy.sh https://osu.ppy.sh; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-		encode zstd gzip
-		rewrite * /stats.html
-		templates {
-			root /srv/replays
-		}
-		file_server {
-			root /etc/caddy/replays
-		}
-	}
-
-	# 5b. Web replay render uploader & live queue (/render)
-	@render_page {
-		path /render /render/
-		method GET HEAD
-	}
-	handle @render_page {
-		header Cache-Control "no-cache"
-		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://a.ppy.sh https://osu.ppy.sh; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-		encode zstd gzip
-		rewrite * /render.html
-		file_server {
-			root /etc/caddy/replays
-		}
-	}
-
-	# 5c. Web replay render config (/config)
-	@config_page {
-		path /config /config/
-		method GET HEAD
-	}
-	handle @config_page {
-		header Cache-Control "no-cache"
-		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://a.ppy.sh https://osu.ppy.sh; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-		encode zstd gzip
-		rewrite * /config.html
-		file_server {
-			root /etc/caddy/replays
-		}
-	}
-
-	# 5d. Shared drag-and-drop & browser config script (/render-shared.js)
-	@render_shared_js {
-		path /render-shared.js
-		method GET HEAD
-	}
-	handle @render_shared_js {
-		header Content-Type "application/javascript; charset=utf-8"
-		header Cache-Control "public, max-age=0, must-revalidate"
-		header CDN-Cache-Control "no-store"
-		header Cloudflare-CDN-Cache-Control "no-store"
-		encode zstd gzip
-		file_server {
-			root /etc/caddy/replays
-		}
-	}
-
-	# 5d2. Shared theme stylesheet (/themes.css)
-	@themes_css {
-		path /themes.css
-		method GET HEAD
-	}
-	handle @themes_css {
-		header Content-Type "text/css; charset=utf-8"
-		header Cache-Control "public, max-age=0, must-revalidate"
-		header CDN-Cache-Control "no-store"
-		header Cloudflare-CDN-Cache-Control "no-store"
-		encode zstd gzip
-		file_server {
-			root /etc/caddy/replays
-		}
-	}
-
-	# 5d3. Shared Analyzer JS (/analyzer-shared.js)
-	@analyzer_shared_js {
-		path /analyzer-shared.js
-		method GET HEAD
-	}
-	handle @analyzer_shared_js {
-		header Content-Type "application/javascript; charset=utf-8"
-		header Cache-Control "public, max-age=0, must-revalidate"
-		header CDN-Cache-Control "no-store"
-		header Cloudflare-CDN-Cache-Control "no-store"
-		encode zstd gzip
-		file_server {
-			root /etc/caddy/replays
-		}
-	}
-
-	# 5d4. Analyzer Hub, Replay Analyzer & Miss Analyzer
-	@replays_analyzer_hub {
-		path /analyzer /analyzer/
-		method GET HEAD
-	}
-	handle @replays_analyzer_hub {
-		header Cache-Control "no-cache"
-		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://a.ppy.sh https://osu.ppy.sh; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-		encode zstd gzip
-		rewrite * /analyzer.html
-		file_server {
-			root /etc/caddy/replays
-		}
-	}
-
-	@replays_analyzer_replay {
-		path /analyzer/replay /analyzer/replay/
-		method GET HEAD
-	}
-	handle @replays_analyzer_replay {
-		header Cache-Control "no-cache"
-		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://a.ppy.sh https://osu.ppy.sh; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-		encode zstd gzip
-		rewrite * /analyzer-replay.html
-		file_server {
-			root /etc/caddy/replays
-		}
-	}
-
-	@replays_analyzer_miss {
-		path /analyzer/miss /analyzer/miss/
-		method GET HEAD
-	}
-	handle @replays_analyzer_miss {
-		header Cache-Control "no-cache"
-		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://a.ppy.sh https://osu.ppy.sh; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-		encode zstd gzip
-		rewrite * /analyzer-miss.html
-		file_server {
-			root /etc/caddy/replays
-		}
-	}
-
-	# 5e. Web render, Analyzer & osu! OAuth backend API (proxied to palentirbot)
+	# 5. Bot HTTP API (web render, analyzer, osu! OAuth)
 	@web_render_api path /api/web-render/* /api/auth/* /api/analyzer/*
 	handle @web_render_api {
 		header Cache-Control "private, no-store, no-cache, must-revalidate"
@@ -201,13 +62,13 @@
 		}
 	}
 
-	# 6. Watch page (/watch/<short_id> or legacy /watch/<slug>)
+	# 6. Plain watch page (/watch/<short_id> or /watch/<slug>)
 	@watchpage path_regexp watchpage ^/watch/([A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.[A-Za-z0-9_-])*)$
 	handle @watchpage {
 		@mp4_exists file /{re.watchpage.1}.mp4
 		handle @mp4_exists {
 			header Cache-Control "public, max-age=300, s-maxage=3600"
-			header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://a.ppy.sh https://osu.ppy.sh; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+			header Content-Security-Policy "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
 			encode zstd gzip
 			rewrite * /watch.html
 			templates {
@@ -223,7 +84,7 @@
 			@short_txt file /.links/{re.watchpage.1}.txt
 			handle @short_txt {
 				header Cache-Control "public, max-age=300, s-maxage=3600"
-				header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://a.ppy.sh https://osu.ppy.sh; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+				header Content-Security-Policy "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
 				encode zstd gzip
 				rewrite * /watch.html
 				templates {
@@ -238,10 +99,9 @@
 		handle {
 			header Cache-Control "no-store"
 			header X-Robots-Tag "noindex"
-			header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://a.ppy.sh https://osu.ppy.sh; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+			header Content-Security-Policy "default-src 'self'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
 			encode zstd gzip
 			rewrite * /404.html
-			templates
 			file_server {
 				root /etc/caddy/replays
 				status 404
@@ -253,36 +113,16 @@
 	handle @watch_bad {
 		header Cache-Control "no-store"
 		header X-Robots-Tag "noindex"
-		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://a.ppy.sh https://osu.ppy.sh; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+		header Content-Security-Policy "default-src 'self'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
 		encode zstd gzip
 		rewrite * /404.html
-		templates
 		file_server {
 			root /etc/caddy/replays
 			status 404
 		}
 	}
 
-	# 7. Replay gallery at root (GET/HEAD /)
-	@gallery {
-		path /
-		method GET HEAD
-	}
-	handle @gallery {
-		header Cache-Control "no-cache"
-		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://a.ppy.sh https://osu.ppy.sh; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-		encode zstd gzip
-		templates {
-			between [[ ]]
-			root /srv/replays
-		}
-		file_server {
-			browse /etc/caddy/replays/gallery.html
-			hide .*
-		}
-	}
-
-	# 8. Fallback thumbnail
+	# 7. Fallback thumbnail
 	@fallback_thumb {
 		path /fallback-thumb.jpg
 		method GET HEAD
@@ -295,25 +135,7 @@
 		}
 	}
 
-	# 9. Hover storyboard sprites (/sprites/<slug>.webp -> /.sprites/<slug>.webp)
-	@sprites {
-		path_regexp sprites ^/sprites/([A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.[A-Za-z0-9_-])*)\.webp$
-		method GET HEAD
-	}
-	handle @sprites {
-		@sprite_exists file /.sprites/{re.sprites.1}.webp
-		handle @sprite_exists {
-			header Cache-Control "public, max-age=604800, immutable"
-			rewrite * /.sprites/{re.sprites.1}.webp
-			file_server
-		}
-		handle {
-			header Cache-Control "no-store"
-			respond "Not Found" 404
-		}
-	}
-
-	# 10. Instant Discordbot MP4 validator stub
+	# 8. Instant Discordbot MP4 validator stub
 	@discord_mp4_probe {
 		path_regexp discord_mp4 ^/([A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.[A-Za-z0-9_-])*)\.mp4$
 		method GET HEAD
@@ -337,7 +159,7 @@
 		}
 	}
 
-	# 11. Mutable archive index (/index.json)
+	# 9. Mutable archive index (/index.json)
 	@index_json {
 		path /index.json
 		method GET HEAD
@@ -349,7 +171,7 @@
 		file_server
 	}
 
-	# 12. Static replay media assets (*.mp4, *.jpg, *.webp)
+	# 10. Static replay media assets (*.mp4, *.jpg, *.webp)
 	@media_assets {
 		path /*.mp4 /*.jpg /*.webp
 		method GET HEAD
@@ -362,7 +184,7 @@
 		}
 	}
 
-	# 12b. Static osu! replay files (*.osr)
+	# 11. Static osu! replay files (*.osr)
 	@osr_assets {
 		path /*.osr
 		method GET HEAD
@@ -377,7 +199,7 @@
 		}
 	}
 
-	# 13. Static metadata sidecars (*.json)
+	# 12. Static metadata sidecars (*.json)
 	@json_assets {
 		path /*.json
 		method GET HEAD
@@ -391,14 +213,13 @@
 		}
 	}
 
-	# 14. Fallback 404
+	# 13. Fallback 404
 	handle {
 		header Cache-Control "no-store"
 		header X-Robots-Tag "noindex"
-		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://a.ppy.sh https://osu.ppy.sh; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+		header Content-Security-Policy "default-src 'self'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
 		encode zstd gzip
 		rewrite * /404.html
-		templates
 		file_server {
 			root /etc/caddy/replays
 			status 404

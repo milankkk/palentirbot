@@ -17,7 +17,14 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)"
 BOT_DIR="${BOT_DIR:-${SCRIPT_DIR}}"
 BOT_BIN="${BOT_BIN:-${BOT_DIR}/target/release/palentirbot}"
-SERVE_DIR="${SERVE_DIR:-$(cd -- "${BOT_DIR}/.." && pwd)/fileserver}"
+PARENT_DIR="$(cd -- "${BOT_DIR}/.." && pwd)"
+if [ -z "${SERVE_DIR:-}" ]; then
+    if [ -d "${PARENT_DIR}/palentir-web/fileserver" ]; then
+        SERVE_DIR="${PARENT_DIR}/palentir-web/fileserver"
+    else
+        SERVE_DIR="${PARENT_DIR}/fileserver"
+    fi
+fi
 SERVE_SCRIPT="${SERVE_SCRIPT:-${SERVE_DIR}/again.py}"
 
 BOT_SCREEN="palentirbot"
