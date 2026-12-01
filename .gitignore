@@ -13,6 +13,7 @@
 /data/*
 out*.txt
 prompt.txt
+/HANDOFF.md
 # Temporary & extra directories
 extra/
 backups/

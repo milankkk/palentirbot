@@ -27,7 +27,7 @@ osu-db = { version = "0.3", default-features = false }
 palentir-ai = { path = "../palentir-ai", optional = true }
 palentir-web-api = { path = "../palentir-web/backend", optional = true }
 rosu-v2 = { git = "https://github.com/MaxOhn/rosu-v2", rev = "669c5971e4f6b337e5b2b7a6c9405ef9945785e1", default-features = false }
-rosu-pp = { git = "https://github.com/MaxOhn/rosu-pp", rev = "27a67242cad155a2767f5a25a423ca4ec3e3c274" }
+rosu-pp = "4.0.1"
 rosu-pp-2021 = { package = "rosu-pp", version = "1.1.0" }
 rosu-pp-2022 = { package = "rosu-pp", version = "0.9.5" }
 rosu-pp-2024 = { package = "rosu-pp", version = "2.0.0" }
@@ -35,9 +35,9 @@ rosu-pp-2025 = { package = "rosu-pp", version = "3.0.0" }
 reqwest = { version = "0.13", default-features = false, features = ["charset", "form", "http2", "json", "multipart", "native-tls", "query", "stream", "system-proxy"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
-sqlx = { version = "0.8",  features = ["macros", "postgres", "runtime-tokio", "tls-rustls"]}
+sqlx = { version = "0.9", features = ["macros", "postgres", "runtime-tokio", "tls-rustls"] }
 time = { version = "0.3.14", features = ["macros", "parsing", "formatting"] }
-tiny-skia = { version = "0.11" }
+tiny-skia = { version = "0.12" }
 tokio = { version = "1.20", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tracing = { version = "0.1" }

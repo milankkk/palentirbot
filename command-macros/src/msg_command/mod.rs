@@ -2,8 +2,8 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote, ToTokens};
 use syn::{
     parse::{Parse, ParseStream},
-    parse_quote, Attribute, Block, Error, FnArg, Item, ItemFn, Lit, LitBool, LitStr, MetaNameValue,
-    PatType, Result, ReturnType, Token,
+    parse_quote, Attribute, Block, Error, Expr, ExprLit, FnArg, Item, ItemFn, Lit, LitBool,
+    LitStr, MetaNameValue, PatType, Result, ReturnType, Token,
 };
 
 use crate::util::IdentExt;
@@ -104,13 +104,18 @@ impl Parse for Attributes {
 
             if let Some(ident) = value.path.get_ident() {
                 match ident.to_string().as_str() {
-                    "name" => match value.lit {
-                        Lit::Str(lit) => name = Some(lit),
-                        _ => return Err(Error::new_spanned(value.lit, "expected string literal")),
+                    "name" => match value.value {
+                        Expr::Lit(ExprLit {
+                            lit: Lit::Str(lit), ..
+                        }) => name = Some(lit),
+                        other => return Err(Error::new_spanned(other, "expected string literal")),
                     },
-                    "dm_permission" => match value.lit {
-                        Lit::Bool(lit) => dm_permission = Some(lit),
-                        _ => return Err(Error::new_spanned(value.lit, "expected boolean")),
+                    "dm_permission" => match value.value {
+                        Expr::Lit(ExprLit {
+                            lit: Lit::Bool(lit),
+                            ..
+                        }) => dm_permission = Some(lit),
+                        other => return Err(Error::new_spanned(other, "expected boolean")),
                     },
                     _ => {
                         return Err(Error::new_spanned(

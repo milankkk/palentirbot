@@ -23,8 +23,7 @@ pub fn parse_flags(attrs: &[Attribute]) -> Result<Flags> {
     let mut combined = quote!(0);
 
     for attr in attrs {
-        let is_flags = attr.path.get_ident().is_some_and(|ident| ident == "flags");
-        if is_flags {
+        if attr.path().is_ident("flags") {
             let parsed: Flags = attr.parse_args()?;
             let inner = parsed.tokens;
             combined.extend(quote!( | (#inner)));
