@@ -98,15 +98,14 @@ impl IpRateLimiter {
                 }
                 !q.is_empty()
             });
-            if map.len() >= MAX_RATE_TRACKED_KEYS {
-                if let Some(oldest_key) = map
+            if map.len() >= MAX_RATE_TRACKED_KEYS
+                && let Some(oldest_key) = map
                     .iter()
                     .min_by_key(|(_, q)| q.back().copied().unwrap_or(now))
                     .map(|(k, _)| k.clone())
                 {
                     map.remove(&oldest_key);
                 }
-            }
         }
 
         let q = map.entry(key).or_default();
@@ -518,11 +517,10 @@ async fn read_http_request(
             let parsed = val
                 .parse::<usize>()
                 .map_err(|_| (400, "Invalid Content-Length"))?;
-            if let Some(prev) = content_length {
-                if prev != parsed {
+            if let Some(prev) = content_length
+                && prev != parsed {
                     return Err((400, "Conflicting Content-Length headers"));
                 }
-            }
             content_length = Some(parsed);
         } else if key.eq_ignore_ascii_case("x-real-ip") && peer_trusted && !val.is_empty() {
             if real_ip_seen {

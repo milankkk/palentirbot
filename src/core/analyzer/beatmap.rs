@@ -262,11 +262,10 @@ impl ParsedBeatmap {
                                 };
                             }
                             "StackLeniency" => {
-                                if let Ok(sl) = v.parse::<f64>() {
-                                    if sl.is_finite() {
+                                if let Ok(sl) = v.parse::<f64>()
+                                    && sl.is_finite() {
                                         stack_leniency = sl.clamp(0.0, 1.0);
                                     }
-                                }
                             }
                             _ => {}
                         }
@@ -286,9 +285,9 @@ impl ParsedBeatmap {
                     }
                 }
                 "Difficulty" => {
-                    if let Some((k, v)) = split_kv(line) {
-                        if let Ok(val) = v.parse::<f64>() {
-                            if val.is_finite() {
+                    if let Some((k, v)) = split_kv(line)
+                        && let Ok(val) = v.parse::<f64>()
+                            && val.is_finite() {
                                 match k {
                                     "HPDrainRate" => hp = val.clamp(0.0, 11.0),
                                     "CircleSize" => cs = val.clamp(0.0, 11.0),
@@ -299,8 +298,6 @@ impl ParsedBeatmap {
                                     _ => {}
                                 }
                             }
-                        }
-                    }
                 }
                 "Events" => {
                     let parts: Vec<&str> = line.split(',').collect();
@@ -313,24 +310,20 @@ impl ParsedBeatmap {
                             if !fname.is_empty() && !fname.contains("..") {
                                 background_filename = Some(fname.to_owned());
                             }
-                        } else if ev_type == "2" || ev_type.eq_ignore_ascii_case("Break") {
-                            if let (Ok(s), Ok(e)) =
+                        } else if (ev_type == "2" || ev_type.eq_ignore_ascii_case("Break"))
+                            && let (Ok(s), Ok(e)) =
                                 (parts[1].trim().parse::<f64>(), parts[2].trim().parse::<f64>())
-                            {
-                                if s.is_finite() && e.is_finite() && e > s {
+                                && s.is_finite() && e.is_finite() && e > s {
                                     breaks.push(BreakPeriod { start: s, end: e });
                                 }
-                            }
-                        }
                     }
                 }
                 "TimingPoints" => {
                     let parts: Vec<&str> = line.split(',').collect();
-                    if parts.len() >= 2 {
-                        if let (Ok(time), Ok(bl)) =
+                    if parts.len() >= 2
+                        && let (Ok(time), Ok(bl)) =
                             (parts[0].trim().parse::<f64>(), parts[1].trim().parse::<f64>())
-                        {
-                            if time.is_finite() && bl.is_finite() && bl != 0.0 {
+                            && time.is_finite() && bl.is_finite() && bl != 0.0 {
                                 let uninherited = if parts.len() >= 7 {
                                     parts[6].trim() != "0" && bl > 0.0
                                 } else {
@@ -353,12 +346,10 @@ impl ParsedBeatmap {
                                     volume,
                                 });
                             }
-                        }
-                    }
                 }
                 "Colours" => {
-                    if let Some((k, v)) = split_kv(line) {
-                        if k.starts_with("Combo") {
+                    if let Some((k, v)) = split_kv(line)
+                        && k.starts_with("Combo") {
                             let rgb: Vec<u8> = v
                                 .split(',')
                                 .filter_map(|p| p.trim().parse::<u8>().ok())
@@ -367,7 +358,6 @@ impl ParsedBeatmap {
                                 combo_colors.push([rgb[0], rgb[1], rgb[2]]);
                             }
                         }
-                    }
                 }
                 "HitObjects" => {
                     raw_objects.push(line.to_owned());
@@ -776,11 +766,10 @@ fn timing_at(points: &[TimingPoint], time: f64) -> (f64, f64) {
         }
     }
 
-    if !found_red {
-        if let Some(first_red) = points.iter().find(|tp| tp.uninherited && tp.beat_length > 0.0) {
+    if !found_red
+        && let Some(first_red) = points.iter().find(|tp| tp.uninherited && tp.beat_length > 0.0) {
             beat_length = first_red.beat_length;
         }
-    }
 
     (beat_length.clamp(1.0, 60_000.0), sv_mult)
 }
@@ -961,16 +950,14 @@ fn build_slider_curve(start: Point, curve_field: &str, pixel_length: f32) -> (Ve
         if control_pts.len() >= MAX_SLIDER_CONTROL_PTS {
             break;
         }
-        if let Some((xs, ys)) = tok.split_once(':') {
-            if let (Ok(px), Ok(py)) = (xs.trim().parse::<f32>(), ys.trim().parse::<f32>()) {
-                if px.is_finite() && py.is_finite() {
+        if let Some((xs, ys)) = tok.split_once(':')
+            && let (Ok(px), Ok(py)) = (xs.trim().parse::<f32>(), ys.trim().parse::<f32>())
+                && px.is_finite() && py.is_finite() {
                     control_pts.push(Point::new(
                         px.clamp(-10_000.0, 10_000.0),
                         py.clamp(-10_000.0, 10_000.0),
                     ));
                 }
-            }
-        }
     }
 
     if control_pts.len() < 2 {

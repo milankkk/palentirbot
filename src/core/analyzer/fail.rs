@@ -311,11 +311,10 @@ pub fn detect_replay_fail_with_config(
         if ends_at_zero && !continued_past_terminal_zero {
             let tzs = terminal_zero_start.unwrap_or(first_zero);
             let mut cutoff = last_frame_time.min(tzs);
-            if let Some(lc) = last_click_time {
-                if lc <= tzs + 500.0 * clock_rate && lc <= last_frame_time && lc > cutoff {
+            if let Some(lc) = last_click_time
+                && lc <= tzs + 500.0 * clock_rate && lc <= last_frame_time && lc > cutoff {
                     cutoff = lc;
                 }
-            }
             return finalize_normal_cutoff(cutoff);
         }
 

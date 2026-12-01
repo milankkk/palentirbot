@@ -900,14 +900,12 @@ pub(crate) async fn handle_logout(ctx: &Context, req: &HttpRequest) -> HttpRespo
         .cookie
         .as_deref()
         .and_then(|c| get_cookie_value(c, sess_name))
-    {
-        if is_valid_hex_64(&token) {
+        && is_valid_hex_64(&token) {
             let token_hash = sha256(token.as_bytes());
             if let Err(err) = ctx.psql().delete_web_session(&token_hash).await {
                 warn!(?err, "Failed deleting web session during logout");
             }
         }
-    }
 
     let mut resp = HttpResponse::json(200, &serde_json::json!({ "ok": true, "logged_in": false }));
     resp.set_cookies
@@ -1069,11 +1067,10 @@ fn query_param(query: &str, name: &str) -> Option<String> {
 fn get_cookie_value(cookie_header: &str, name: &str) -> Option<String> {
     for part in cookie_header.split(';') {
         let trimmed = part.trim();
-        if let Some((k, v)) = trimmed.split_once('=') {
-            if k.trim() == name {
+        if let Some((k, v)) = trimmed.split_once('=')
+            && k.trim() == name {
                 return Some(v.trim().to_owned());
             }
-        }
     }
     None
 }

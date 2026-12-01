@@ -429,8 +429,8 @@ pub(crate) async fn clamp_oversized_mp4(
             if let Some(h) = stderr_handle {
                 let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
             }
-            if let Ok(meta) = tokio::fs::metadata(&clamp_path).await {
-                if meta.len() > 0 && meta.len() < orig_bytes {
+            if let Ok(meta) = tokio::fs::metadata(&clamp_path).await
+                && meta.len() > 0 && meta.len() < orig_bytes {
                     if let Err(err) = tokio::fs::rename(&clamp_path, mp4_path).await {
                         warn!(?err, "Failed to replace MP4 with clamped file");
                         let _ = tokio::fs::remove_file(&clamp_path).await;
@@ -444,7 +444,6 @@ pub(crate) async fn clamp_oversized_mp4(
                     }
                     return false;
                 }
-            }
             let _ = tokio::fs::remove_file(&clamp_path).await;
         }
         Ok(Ok(status)) => {

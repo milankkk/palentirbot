@@ -200,13 +200,11 @@ pub(crate) fn parse_osu_profile_ref(raw: &str) -> Option<OsuProfileTarget> {
     // Discord mention: <@12345678901234567> or <@!12345678901234567>
     if let Some(inner) = unquoted.strip_prefix("<@").and_then(|s| s.strip_suffix('>')) {
         let digits = inner.strip_prefix('!').unwrap_or(inner);
-        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-            if let Ok(id) = digits.parse::<u64>() {
-                if id > 0 {
+        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(id) = digits.parse::<u64>()
+                && id > 0 {
                     return Some(OsuProfileTarget::DiscordUser(Id::new(id)));
                 }
-            }
-        }
     }
 
     // osu! profile URL: https://osu.ppy.sh/users/12345(/osu) or /u/12345 or lazer.ppy.sh/users/...
@@ -221,33 +219,28 @@ pub(crate) fn parse_osu_profile_ref(raw: &str) -> Option<OsuProfileTarget> {
             let path_part = &without_scheme[host.len()..];
             let path_only = path_part.split(['?', '#']).next().unwrap_or(path_part);
             let mut segs = path_only.split('/').filter(|s| !s.is_empty());
-            if let (Some(kind), Some(user_seg)) = (segs.next(), segs.next()) {
-                if kind.eq_ignore_ascii_case("users") || kind.eq_ignore_ascii_case("u") {
+            if let (Some(kind), Some(user_seg)) = (segs.next(), segs.next())
+                && (kind.eq_ignore_ascii_case("users") || kind.eq_ignore_ascii_case("u")) {
                     let decoded = percent_decode_utf8(user_seg);
                     let decoded = decoded.trim();
                     if !decoded.is_empty() {
-                        if decoded.bytes().all(|b| b.is_ascii_digit()) {
-                            if let Ok(uid) = decoded.parse::<u32>() {
-                                if uid > 0 {
+                        if decoded.bytes().all(|b| b.is_ascii_digit())
+                            && let Ok(uid) = decoded.parse::<u32>()
+                                && uid > 0 {
                                     return Some(OsuProfileTarget::OsuId(uid));
                                 }
-                            }
-                        }
                         return Some(OsuProfileTarget::OsuUsername(decoded.to_owned()));
                     }
                 }
-            }
         }
     }
 
     // Pure numeric osu! ID (will still fall back to username lookup on 404)
-    if unquoted.bytes().all(|b| b.is_ascii_digit()) {
-        if let Ok(uid) = unquoted.parse::<u32>() {
-            if uid > 0 {
+    if unquoted.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(uid) = unquoted.parse::<u32>()
+            && uid > 0 {
                 return Some(OsuProfileTarget::OsuId(uid));
             }
-        }
-    }
 
     Some(OsuProfileTarget::OsuUsername(unquoted.to_owned()))
 }
@@ -1083,11 +1076,10 @@ pub async fn handle_prefix_rrn(ctx: Arc<Context>, msg: &Message, args_str: &str,
 
     // 1. Immediately return score info embed (with auto-expiring PP rework menu)
     let (info_builder, has_pp_select) = rrn_info_message(info);
-    if let Ok(info_msg) = msg.channel_id.create_message(&ctx, &info_builder).await {
-        if has_pp_select {
+    if let Ok(info_msg) = msg.channel_id.create_message(&ctx, &info_builder).await
+        && has_pp_select {
             spawn_pp_select_expiry(Arc::clone(&ctx), msg.channel_id, info_msg.id, Vec::new());
         }
-    }
 
     // 2. Enqueue render (process_single_replay skips duplicate info embed and sends only replay video)
     enqueue_replay_in_channel(ctx, msg.channel_id, replay_data, None).await;

@@ -683,8 +683,8 @@ impl Drop for ProcessGroupGuard {
 
 pub(crate) async fn terminate_danser_group(child: &mut Child, pgid: Option<u32>) {
     #[cfg(unix)]
-    if let Some(pid) = child.id().or(pgid) {
-        if pid > 1 {
+    if let Some(pid) = child.id().or(pgid)
+        && pid > 1 {
             let pgid_arg = format!("-{pid}");
             let _ = tokio::task::spawn_blocking(move || {
                 let _ = std::process::Command::new("kill")
@@ -693,7 +693,6 @@ pub(crate) async fn terminate_danser_group(child: &mut Child, pgid: Option<u32>)
             })
             .await;
         }
-    }
     let _ = child.kill().await;
     let _ = child.wait().await;
 }

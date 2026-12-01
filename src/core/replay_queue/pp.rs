@@ -122,14 +122,13 @@ async fn calc_single_latest_pp(
     match tokio::time::timeout(Duration::from_secs(30), cmd.output()).await {
         Ok(Ok(output)) if output.status.success() => {
             if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&output.stdout) {
-                if let Some(attrs) = json.get("performance_attributes") {
-                    if let Some(pp) = attrs.get("pp").and_then(|pp| pp.as_f64()) {
+                if let Some(attrs) = json.get("performance_attributes")
+                    && let Some(pp) = attrs.get("pp").and_then(|pp| pp.as_f64()) {
                         let aim = attrs.get("aim").and_then(|v| v.as_f64());
                         let speed = attrs.get("speed").and_then(|v| v.as_f64());
                         let acc = attrs.get("accuracy").and_then(|v| v.as_f64());
                         return Some((pp, aim, speed, acc));
                     }
-                }
                 tracing::warn!("Failed to parse PP from JSON: {:?}", json);
             } else {
                 tracing::warn!(
@@ -155,18 +154,16 @@ async fn calc_single_latest_pp(
 }
 
 async fn resolve_dotnet_path() -> Option<String> {
-    if let Ok(custom) = std::env::var("DOTNET_PATH") {
-        if custom == "dotnet" || tokio::fs::try_exists(&custom).await.unwrap_or(false) {
+    if let Ok(custom) = std::env::var("DOTNET_PATH")
+        && (custom == "dotnet" || tokio::fs::try_exists(&custom).await.unwrap_or(false)) {
             return Some(custom);
         }
-    }
     let mut cmd = tokio::process::Command::new("dotnet");
     cmd.arg("--version").kill_on_drop(true);
-    if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
-        if output.status.success() {
+    if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(5), cmd.output()).await
+        && output.status.success() {
             return Some("dotnet".to_owned());
         }
-    }
     if let Ok(home) = std::env::var("HOME") {
         let user_dotnet = std::path::PathBuf::from(home).join(".dotnet/dotnet");
         if tokio::fs::try_exists(&user_dotnet).await.unwrap_or(false) {

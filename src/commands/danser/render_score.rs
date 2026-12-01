@@ -553,13 +553,12 @@ pub(crate) async fn prepare_score_replay_data(
 
     let score_id = score_to_render.id;
     let mut replay_bytes_res = crate::osu_call!(ctx, |osu| osu.replay_raw(score_id));
-    if replay_bytes_res.is_err() {
-        if let Some(legacy_id) = score_to_render.legacy_score_id {
+    if replay_bytes_res.is_err()
+        && let Some(legacy_id) = score_to_render.legacy_score_id {
             replay_bytes_res = crate::osu_call!(ctx, |osu| {
                 osu.replay_raw(legacy_id).mode(score_to_render.mode)
             });
         }
-    }
 
     let replay_bytes = match replay_bytes_res {
         Ok(bytes) => bytes,
@@ -1070,11 +1069,10 @@ fn parse_embed(embed: &Embed) -> Option<ParsedEmbed> {
         let (_, fragment) = beatmap_url.split_once('#')?;
         let clean_frag = fragment.split('?').next()?.trim_end_matches('/');
         let mut frag_parts = clean_frag.split('/');
-        if let Some(mode_tok) = frag_parts.next() {
-            if is_non_standard_mode_token(mode_tok) {
+        if let Some(mode_tok) = frag_parts.next()
+            && is_non_standard_mode_token(mode_tok) {
                 return None;
             }
-        }
         clean_frag
             .split('/')
             .next_back()

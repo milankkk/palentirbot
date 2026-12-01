@@ -178,11 +178,10 @@ fn spawn_stream_updater(
                         break;
                     };
                     apply_coalesced_stream_batch(&mut ui, Some(ev), &mut rx);
-                    if ui.should_flush_urgent(MIN_URGENT_COOLDOWN) {
-                        if let Some(text) = ui.next_changed_text() {
+                    if ui.should_flush_urgent(MIN_URGENT_COOLDOWN)
+                        && let Some(text) = ui.next_changed_text() {
                             send_stream_edit(&target, &text).await;
                         }
-                    }
                 }
                 _ = tick.tick() => {
                     apply_coalesced_stream_batch(&mut ui, None, &mut rx);
@@ -319,14 +318,13 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
 
     // Reject if the AI queue is already full before downloading attachments, and download
     // attachments before taking an active execution slot so network I/O never blocks other users.
-    if let Some(ai) = ctx.ai() {
-        if let Some(len) = ai.queue().full_len() {
+    if let Some(ai) = ctx.ai()
+        && let Some(len) = ai.queue().full_len() {
             command
                 .update(&ctx, &MessageBuilder::new().content(format_queue_full(len)))
                 .await?;
             return Ok(());
         }
-    }
 
     let images = if let Some(ref att) = image {
         collect_images_from_attachments(&ctx, std::slice::from_ref(att)).await
@@ -472,8 +470,8 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
             }
             Err(err) => return Err(err),
         };
-        if let Some(sent_msg) = sent_msg {
-            if !is_ephemeral {
+        if let Some(sent_msg) = sent_msg
+            && !is_ephemeral {
                 let prompt_text = truncate_history_message(resolved_question.trim());
                 let author_name = sanitize_llm_text(&user.name);
                 let clean_q = sanitize_llm_text(prompt_text);
@@ -482,17 +480,15 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
                     summary.push_str(&format!("[Attached file(s): {}] ", attached_file_names.join(", ")));
                 }
                 summary.push_str(&clean_q);
-                if !summary.trim().is_empty() {
-                    if let Some(ai) = ctx.ai() {
+                if !summary.trim().is_empty()
+                    && let Some(ai) = ctx.ai() {
                         ai.record_slash_turn(
                             sent_msg.id,
                             format!("{author_name}: {}", summary.trim()),
                         )
                         .await;
                     }
-                }
             }
-        }
     }
     let interaction = ctx.interaction();
     for chunk in iter {
@@ -591,8 +587,8 @@ pub async fn handle_prefix_ask(
     .await;
 
     // If the message is a reply to another message/embed (not the AI), include that as context
-    if let Some(ref replied) = msg.referenced_message {
-        if !is_reply_to_ai {
+    if let Some(ref replied) = msg.referenced_message
+        && !is_reply_to_ai {
             let ref_author = sanitize_llm_text(&replied.author.name);
             let ref_content = format_message_text_and_embeds(replied);
             if !ref_content.is_empty() {
@@ -605,7 +601,6 @@ pub async fn handle_prefix_ask(
                 question = format!("What do you think about this image posted by {ref_author}?");
             }
         }
-    }
 
     if question.is_empty() {
         if !images.is_empty() {
@@ -1208,11 +1203,10 @@ pub(crate) async fn get_history(
     }
 
     // Filter out messages before the context cutoff, if one exists.
-    if let Some(ai) = ctx.ai() {
-        if let Some(cutoff) = ai.get_cutoff(channel_id).await {
+    if let Some(ai) = ctx.ai()
+        && let Some(cutoff) = ai.get_cutoff(channel_id).await {
             messages.retain(|msg| msg.timestamp.as_secs() > cutoff);
         }
-    }
 
     // Discord returns newest -> oldest.
     // Give the AI chronological history.

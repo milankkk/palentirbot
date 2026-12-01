@@ -103,11 +103,10 @@ impl Context {
 
     pub async fn refresh_osu_client(&self) -> Result<Arc<Osu>> {
         let mut guard = self.osu_refresh_lock.lock().await;
-        if let Some(last) = *guard {
-            if last.elapsed() < Duration::from_secs(10) {
+        if let Some(last) = *guard
+            && last.elapsed() < Duration::from_secs(10) {
                 return Ok(self.osu());
             }
-        }
 
         let config = BotConfig::get();
         let fresh = Arc::new(

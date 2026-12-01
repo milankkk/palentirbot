@@ -126,8 +126,8 @@ impl WebBackendHost for WebHost<'_> {
             let mut map_max_combo: Option<u32> = None;
             let mut beatmap_url: Option<String> = None;
 
-            if let Some(ref hash) = slim.beatmap_hash {
-                if let Ok(map) = crate::osu_call!(self.0, |osu| osu.beatmap().checksum(hash)) {
+            if let Some(ref hash) = slim.beatmap_hash
+                && let Ok(map) = crate::osu_call!(self.0, |osu| osu.beatmap().checksum(hash)) {
                     beatmap_id = Some(map.map_id);
                     mapset_id = Some(map.mapset_id);
                     stars = Some((f64::from(map.stars) * 100.0).round() / 100.0);
@@ -139,7 +139,6 @@ impl WebBackendHost for WebHost<'_> {
                         map_title = Some(map.version);
                     }
                 }
-            }
 
             Ok(serde_json::json!({
                 "filename": filename,
@@ -232,14 +231,13 @@ impl WebBackendHost for WebHost<'_> {
                 (500, "Server default settings are unavailable.".to_owned())
             })?;
 
-            if let Some(ref raw_json) = input.raw_settings_json {
-                if !raw_json.trim().is_empty() {
+            if let Some(ref raw_json) = input.raw_settings_json
+                && !raw_json.trim().is_empty() {
                     let uploaded: DanserSettings = serde_json::from_str(raw_json).map_err(|err| {
                         (400, format!("Invalid imported Danser JSON: {err}"))
                     })?;
                     danser_settings.merge_sanitized_user_settings(uploaded);
                 }
-            }
 
             if let Some(ref ws) = input.settings {
                 apply_web_settings_to_danser(ws, ctx, &mut danser_settings, input.can_use_900p)

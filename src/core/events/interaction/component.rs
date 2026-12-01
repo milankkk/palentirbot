@@ -288,13 +288,12 @@ async fn handle_pp_version_select(
     for row in &mut components {
         if let Component::ActionRow(action_row) = row {
             for comp in &mut action_row.components {
-                if let Component::SelectMenu(sm) = comp {
-                    if let Some(opts) = &mut sm.options {
+                if let Component::SelectMenu(sm) = comp
+                    && let Some(opts) = &mut sm.options {
                         for option in opts {
                             option.default = option.value == *value;
                         }
                     }
-                }
             }
         }
     }

@@ -31,11 +31,10 @@ fn main() {
     let dotenv_res = dotenvy::dotenv();
     let _log_worker_guard = logging::init();
 
-    if let Err(err) = dotenv_res {
-        if !matches!(err, dotenvy::Error::Io(ref io_err) if io_err.kind() == std::io::ErrorKind::NotFound) {
+    if let Err(err) = dotenv_res
+        && !matches!(err, dotenvy::Error::Io(ref io_err) if io_err.kind() == std::io::ErrorKind::NotFound) {
             warn!("Failed to parse .env file: {err:?}");
         }
-    }
 
     let runtime = RuntimeBuilder::new_multi_thread()
         .enable_all()

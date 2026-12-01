@@ -262,14 +262,13 @@ pub(crate) fn extract_clicks_and_holds(frames: &[ReplayFrame]) -> ExtractedClick
         let eff_falling = prev_eff & !cur_eff;
         for bit_i in 0..4u8 {
             let mask = 1u8 << bit_i;
-            if (eff_falling & mask) != 0 {
-                if let Some(t0) = key_down_time[bit_i as usize].take() {
+            if (eff_falling & mask) != 0
+                && let Some(t0) = key_down_time[bit_i as usize].take() {
                     let dur = f.time - t0;
                     if dur > 0.0 && dur < 10_000.0 {
                         hold_spans.push((t0, f.time));
                     }
                 }
-            }
             if (eff_rising & mask) != 0 {
                 // Guard against phantom M1/M2 start if K1/K2 just released while raw M1/M2 trailed by 1 frame.
                 let phantom_m1 = mask == KEY_M1 && (prev_keys & KEY_K1) != 0;
@@ -629,11 +628,10 @@ pub fn simulate_replay_with_config(
                     head_click_xy = Some((c.x, c.y));
                     hit_errors.push(err);
                 } else {
-                    if let Some(cutoff) = normal_fail_cutoff {
-                        if obj.start_time + hit50 > cutoff + 30.0 {
+                    if let Some(cutoff) = normal_fail_cutoff
+                        && obj.start_time + hit50 > cutoff + 30.0 {
                             break;
                         }
-                    }
                     // Missed slider head = sliderbreak at head! Snapshot combo BEFORE zeroing.
                     slider_broke_at = Some((obj.start_time, obj_pos, "Missed slider head", combo));
                 }
@@ -1251,8 +1249,8 @@ pub fn compute_strain_timeline(osu_bytes: &[u8], mods: u32, map: &ParsedBeatmap)
         i = end;
     }
 
-    if let Some(last) = out.last() {
-        if last.total > 0.0 {
+    if let Some(last) = out.last()
+        && last.total > 0.0 {
             let taper_t = (last.time_ms + section_ms * clock_rate)
                 .min(last_obj_end)
                 .round();
@@ -1265,7 +1263,6 @@ pub fn compute_strain_timeline(osu_bytes: &[u8], mods: u32, map: &ParsedBeatmap)
                 });
             }
         }
-    }
 
     out
 }

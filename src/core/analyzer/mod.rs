@@ -274,16 +274,14 @@ fn extract_osu_media_filenames(osu_bytes: &[u8]) -> (Option<String>, Option<Stri
         }
         match section {
             "General" => {
-                if audio.is_none() {
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.trim() == "AudioFilename" {
+                if audio.is_none()
+                    && let Some((k, v)) = line.split_once(':')
+                        && k.trim() == "AudioFilename" {
                             let val = v.trim();
                             if !val.is_empty() {
                                 audio = Some(val.to_owned());
                             }
                         }
-                    }
-                }
             }
             "Events" if bg.is_none() => {
                 let mut parts = line.split(',');
@@ -330,14 +328,13 @@ async fn resolve_mapset_asset(
 
     let canonical_root = tokio::fs::canonicalize(mapset_dir).await.ok()?;
     let direct = mapset_dir.join(&trimmed);
-    if let Ok(canon) = tokio::fs::canonicalize(&direct).await {
-        if canon.starts_with(&canonical_root)
+    if let Ok(canon) = tokio::fs::canonicalize(&direct).await
+        && canon.starts_with(&canonical_root)
             && has_allowed_ext(&canon)
             && tokio::fs::metadata(&canon).await.is_ok_and(|m| m.is_file())
         {
             return Some(canon);
         }
-    }
 
     // Case-insensitive segment-by-segment lookup (supports nested `sb/bg.jpg` on Linux)
     let segments: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
@@ -670,11 +667,10 @@ pub async fn analyze_score_ref(
 
     let score_id = score.id;
     let mut replay_res = crate::osu_call!(ctx, |osu| osu.replay_raw(score_id));
-    if replay_res.is_err() {
-        if let Some(legacy_id) = score.legacy_score_id {
+    if replay_res.is_err()
+        && let Some(legacy_id) = score.legacy_score_id {
             replay_res = crate::osu_call!(ctx, |osu| osu.replay_raw(legacy_id).mode(GameMode::Osu));
         }
-    }
     let replay_bytes = replay_res.map_err(|_| {
         "Replay is not available from osu! for this score (only top leaderboard / saved replays can be downloaded).".to_owned()
     })?;

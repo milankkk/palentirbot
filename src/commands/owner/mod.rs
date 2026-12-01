@@ -72,11 +72,9 @@ pub async fn slash_owner_autocomplete(
 ) -> Result<()> {
     if let OwnerParsable::Ai(OwnerAiParsable::Model(args)) =
         OwnerParsable::from_interaction(command.input_data())?
-    {
-        if let AutocompleteValue::Focused(partial) = args.name {
+        && let AutocompleteValue::Focused(partial) = args.name {
             handle_owner_model_autocomplete(&ctx, &command, &partial).await?;
         }
-    }
     Ok(())
 }
 

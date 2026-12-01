@@ -193,8 +193,7 @@ fn strip_internal_prefix(stem: &str) -> &str {
     let mut parts = stem.splitn(4, '_');
     if let (Some(p0), Some(p1), Some(p2), Some(p3)) =
         (parts.next(), parts.next(), parts.next(), parts.next())
-    {
-        if is_ascii_digits(p0)
+        && is_ascii_digits(p0)
             && p1.len() >= 15
             && is_ascii_digits(p1)
             && is_ascii_digits(p2)
@@ -202,14 +201,12 @@ fn strip_internal_prefix(stem: &str) -> &str {
         {
             return p3;
         }
-    }
 
     // Check `{snowflake_id (>=15 digits)}_{filename}` from message/interaction uploads
-    if let Some((first, rest)) = stem.split_once('_') {
-        if first.len() >= 15 && is_ascii_digits(first) && !rest.is_empty() {
+    if let Some((first, rest)) = stem.split_once('_')
+        && first.len() >= 15 && is_ascii_digits(first) && !rest.is_empty() {
             return rest;
         }
-    }
 
     stem
 }

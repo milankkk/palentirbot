@@ -832,8 +832,8 @@ async fn process_single_replay(
                 .filter(|s| !s.is_empty())
                 .and_then(|s| Path::new(s).file_name().and_then(OsStr::to_str).or(Some(s)));
             let mut skin_mismatched = false;
-            if let (Some(expected), Some(actual)) = (configured_skin, actual_loaded_skin.as_deref()) {
-                if !expected.eq_ignore_ascii_case(actual) {
+            if let (Some(expected), Some(actual)) = (configured_skin, actual_loaded_skin.as_deref())
+                && !expected.eq_ignore_ascii_case(actual) {
                     skin_mismatched = true;
                     warn!(
                         expected_skin = expected,
@@ -841,7 +841,6 @@ async fn process_single_replay(
                         "danser loaded a different skin than configured; recording actual loaded skin and skipping render cache insert"
                     );
                 }
-            }
             let resolved_skin = actual_loaded_skin
                 .as_deref()
                 .or(configured_skin)
@@ -938,8 +937,8 @@ async fn process_single_replay(
                 };
 
             info!("Finished upload to server");
-            if !skin_mismatched {
-                if let Some(ref key) = cache_key {
+            if !skin_mismatched
+                && let Some(ref key) = cache_key {
                     let created_at = time::OffsetDateTime::now_utc().unix_timestamp();
                     ctx.replay_queue
                         .cache
@@ -954,7 +953,6 @@ async fn process_single_replay(
                         )
                         .await;
                 }
-            }
 
             if cancelled.load(Ordering::Acquire) {
                 return handle_cancelled_cleanup(
@@ -1019,11 +1017,10 @@ async fn process_single_replay(
         }
     } else {
         let mut link_buttons = vec![link_button("Watch Replay", &watch_url)];
-        if let Some(ref vid_url) = video_url {
-            if vid_url.starts_with("http") {
+        if let Some(ref vid_url) = video_url
+            && vid_url.starts_with("http") {
                 link_buttons.push(link_button("Download MP4", vid_url));
             }
-        }
         let link_buttons_row = action_row(link_buttons);
 
         let mut link_row_for_msg = Some(link_buttons_row);
@@ -1112,19 +1109,16 @@ async fn process_single_replay(
     }
 
     rendered_mp4_guard.0 = None;
-    if let Some(new_filepath) = rendered_mp4_path {
-        if let Err(err) = tokio::fs::remove_file(&new_filepath).await {
-            if err.kind() != std::io::ErrorKind::NotFound {
+    if let Some(new_filepath) = rendered_mp4_path
+        && let Err(err) = tokio::fs::remove_file(&new_filepath).await
+            && err.kind() != std::io::ErrorKind::NotFound {
                 warn!("Failed to delete local MP4 file {:?}: {}", new_filepath, err);
             }
-        }
-    }
 
-    if let Err(err) = tokio::fs::remove_file(&path).await {
-        if err.kind() != std::io::ErrorKind::NotFound {
+    if let Err(err) = tokio::fs::remove_file(&path).await
+        && err.kind() != std::io::ErrorKind::NotFound {
             warn!("Failed to delete local OSR file {:?}: {}", path, err);
         }
-    }
 
     Ok(())
 }
