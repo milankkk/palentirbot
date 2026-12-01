@@ -171,30 +171,30 @@ pub struct SettingsEdit {
     video: Option<State>,
     #[command(min_value = 0, max_value = 100)]
     /// Percent background dim
-    dim: Option<u8>,
+    dim: Option<i64>,
     #[command(min_value = 0, max_value = 100)]
     /// Percent music volume
-    music_volume: Option<u8>,
+    music_volume: Option<i64>,
     #[command(min_value = 0, max_value = 100)]
     /// Percent hitsound volume
-    hitsound_volume: Option<u8>,
+    hitsound_volume: Option<i64>,
     /// Whether the beatmap's hitsounds should be used
     beatmap_hitsounds: Option<State>,
     /// Whether pp should be displayed
     pp: Option<Visibility>,
     #[command(min_value = 0, max_value = 3)]
     /// How many decimal places the pp value should have
-    pp_decimals: Option<u32>,
+    pp_decimals: Option<i64>,
     /// Whether the hit error meter should be displayed
     hit_error_meter: Option<Visibility>,
     #[command(min_value = 0, max_value = 3)]
     /// How many decimal places the hit error should have
-    hit_error_decimals: Option<u32>,
+    hit_error_decimals: Option<i64>,
     /// Whether the aim error meter should be displayed
     aim_error_meter: Option<Visibility>,
     #[command(min_value = 0, max_value = 3)]
     /// How many decimal places the aim error UR should have
-    aim_error_decimals: Option<u32>,
+    aim_error_decimals: Option<i64>,
     /// Whether the hit counter should be displayed
     hit_counter: Option<Visibility>,
     /// Whether sliderbreaks should be displayed
@@ -294,16 +294,16 @@ pub struct SettingsEditAutocomplete {
     leaderboard: Option<Visibility>,
     storyboard: Option<State>,
     video: Option<State>,
-    dim: Option<u8>,
-    music_volume: Option<u8>,
-    hitsound_volume: Option<u8>,
+    dim: Option<i64>,
+    music_volume: Option<i64>,
+    hitsound_volume: Option<i64>,
     beatmap_hitsounds: Option<State>,
     pp: Option<Visibility>,
-    pp_decimals: Option<u32>,
+    pp_decimals: Option<i64>,
     hit_error_meter: Option<Visibility>,
-    hit_error_decimals: Option<u32>,
+    hit_error_decimals: Option<i64>,
     aim_error_meter: Option<Visibility>,
-    aim_error_decimals: Option<u32>,
+    aim_error_decimals: Option<i64>,
     hit_counter: Option<Visibility>,
     sliderbreaks: Option<Visibility>,
     strain_graph: Option<Visibility>,

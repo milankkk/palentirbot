@@ -1194,6 +1194,7 @@ mod tests {
                 name: "Map\t<t:1700000000:R>".to_owned(),
                 value: String::new(),
             }],
+            flags: None,
             footer: None,
             image: None,
             kind: "rich".to_owned(),

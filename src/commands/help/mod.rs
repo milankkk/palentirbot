@@ -5,7 +5,7 @@ use crate::{
     },
     util::builder::text_select_row,
 };
-use twilight_interactions::command::CommandOptionExtended;
+use twilight_model::application::command::CommandOption;
 use twilight_model::channel::message::component::{Component, SelectMenuOption};
 use twilight_model::channel::message::embed::EmbedField;
 use twilight_model::id::{marker::UserMarker, Id};
@@ -18,7 +18,20 @@ pub use self::{
 mod components;
 mod interaction;
 
-fn generate_menus(user: Id<UserMarker>, options: &[CommandOptionExtended]) -> Vec<Component> {
+/// Long-form help texts for commands that want more than their one-line description.
+/// Keyed by the full space-separated command path (e.g. `"ping"` or `"settings edit"`).
+pub(crate) fn command_help(path: &str) -> Option<&'static str> {
+    match path {
+        "ping" => Some(
+            "Most basic command, generally used to check if the bot is online.\n\
+            The displayed latency is the time it takes for the bot \
+            to receive a response from discord after sending a message.",
+        ),
+        _ => None,
+    }
+}
+
+fn generate_menus(user: Id<UserMarker>, options: &[CommandOption]) -> Vec<Component> {
     let config = BotConfig::get();
     let is_owner = config.owners.contains(&user);
     let ai_enabled = cfg!(feature = "ai") && config.enable_ai;
@@ -55,7 +68,7 @@ fn generate_menus(user: Id<UserMarker>, options: &[CommandOptionExtended]) -> Ve
     }
 }
 
-fn parse_subcommand_menu(options: &[CommandOptionExtended]) -> Option<Component> {
+fn parse_subcommand_menu(options: &[CommandOption]) -> Option<Component> {
     if options.is_empty() {
         return None;
     }
@@ -82,7 +95,7 @@ fn parse_subcommand_menu(options: &[CommandOptionExtended]) -> Option<Component>
     (!options.is_empty()).then(|| text_select_row("help_subcommand", "Select a subcommand", options))
 }
 
-fn option_fields(children: &[CommandOptionExtended]) -> Vec<EmbedField> {
+fn option_fields(children: &[CommandOption]) -> Vec<EmbedField> {
     use twilight_model::application::command::CommandOptionType;
 
     children
@@ -98,11 +111,7 @@ fn option_fields(children: &[CommandOptionExtended]) -> Vec<EmbedField> {
                 name.push_str(" (required)");
             }
 
-            let value: String = child
-                .help
-                .as_ref()
-                .map(|h| h.to_string())
-                .unwrap_or_else(|| child.description.clone());
+            let value: String = child.description.clone();
 
             Some(EmbedField {
                 inline: value.len() <= 37,
@@ -111,4 +120,71 @@ fn option_fields(children: &[CommandOptionExtended]) -> Vec<EmbedField> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_command_help_and_all_commands_metadata() {
+        assert!(command_help("ping")
+            .expect("ping help should exist")
+            .contains("displayed latency"));
+        assert!(command_help("nonexistent").is_none());
+
+        let mut slash_count = 0usize;
+        for cmd in Commands::get().collect(|c| c.create()) {
+            assert!(
+                !cmd.name.is_empty() && cmd.name.len() <= 32,
+                "invalid command name {:?}",
+                cmd.name
+            );
+            if matches!(
+                cmd.kind,
+                twilight_model::application::command::CommandType::ChatInput
+            ) {
+                slash_count += 1;
+                assert!(
+                    !cmd.description.is_empty() && cmd.description.chars().count() <= 100,
+                    "invalid description length for slash command {}",
+                    cmd.name
+                );
+            }
+            assert!(
+                cmd.options.len() <= 25,
+                "too many top-level options on {}",
+                cmd.name
+            );
+            let fields = option_fields(&cmd.options);
+            assert!(fields.len() <= 25);
+            let _ = parse_subcommand_menu(&cmd.options);
+        }
+        assert!(
+            slash_count <= 25,
+            "help base command menu cannot exceed 25 Discord select options (got {slash_count})"
+        );
+    }
+
+    #[test]
+    fn test_resolve_subcommand_paths() {
+        let mut title = "settings".to_owned();
+        let (desc, opts, _authority) =
+            components::resolve_subcommand(&mut title, "edit").expect("settings edit");
+        assert_eq!(title, "settings edit");
+        assert!(!desc.is_empty());
+        assert!(option_fields(&opts).len() <= 25);
+
+        let mut group_title = "blacklist".to_owned();
+        let (_, _, _) =
+            components::resolve_subcommand(&mut group_title, "server").expect("blacklist server");
+        assert_eq!(group_title, "blacklist server");
+        let (_, leaf_opts, _) =
+            components::resolve_subcommand(&mut group_title, "add").expect("blacklist server add");
+        assert_eq!(group_title, "blacklist server add");
+        assert_eq!(option_fields(&leaf_opts).len(), 2);
+
+        let mut bad_title = "settings".to_owned();
+        assert!(components::resolve_subcommand(&mut bad_title, "nope").is_err());
+    }
 }

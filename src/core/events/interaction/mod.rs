@@ -104,7 +104,7 @@ pub async fn handle_interaction(ctx: Arc<Context>, interaction: Interaction) {
         Some(InteractionData::ModalSubmit(data)) => {
             let modal = InteractionModal {
                 channel_id,
-                data,
+                data: *data,
                 guild_id,
                 id,
                 member,

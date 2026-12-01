@@ -10,12 +10,7 @@ use crate::{
 };
 
 #[derive(CreateCommand, SlashCommand)]
-#[command(
-    name = "ping",
-    help = "Most basic command, generally used to check if the bot is online.\n\
-    The displayed latency is the time it takes for the bot \
-    to receive a response from discord after sending a message."
-)]
+#[command(name = "ping")]
 #[flags(SKIP_DEFER)]
 /// Check if the bot is online
 pub struct Ping;

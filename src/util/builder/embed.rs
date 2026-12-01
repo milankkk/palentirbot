@@ -16,6 +16,7 @@ impl Default for EmbedBuilder {
             color: Some(BEIGE),
             description: None,
             fields: Vec::new(),
+            flags: None,
             footer: None,
             image: None,
             kind: String::new(),
@@ -76,7 +77,11 @@ impl EmbedBuilder {
 
     pub fn image(mut self, url: impl Into<String>) -> Self {
         self.0.image = Some(EmbedImage {
+            content_type: None,
+            flags: None,
             height: None,
+            placeholder: None,
+            placeholder_version: None,
             proxy_url: None,
             url: url.into(),
             width: None,

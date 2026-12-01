@@ -7,7 +7,10 @@ use twilight_model::channel::message::{
 
 /// Wrap a row of Discord components in an `ActionRow`.
 pub fn action_row(components: Vec<Component>) -> Component {
-    Component::ActionRow(ActionRow { components })
+    Component::ActionRow(ActionRow {
+        components,
+        id: None,
+    })
 }
 
 /// Build an enabled labeled Discord button component.
@@ -27,6 +30,7 @@ pub fn button_disabled(
     disabled: bool,
 ) -> Component {
     Component::Button(Button {
+        id: None,
         sku_id: None,
         custom_id: Some(custom_id.into()),
         disabled,
@@ -45,6 +49,7 @@ pub fn emoji_button(
     disabled: bool,
 ) -> Component {
     Component::Button(Button {
+        id: None,
         sku_id: None,
         custom_id: Some(custom_id.into()),
         disabled,
@@ -58,6 +63,7 @@ pub fn emoji_button(
 /// Build a Discord URL link button component.
 pub fn link_button(label: impl Into<String>, url: impl Into<String>) -> Component {
     Component::Button(Button {
+        id: None,
         sku_id: None,
         custom_id: None,
         disabled: false,
@@ -75,6 +81,8 @@ pub fn text_select(
     options: Vec<SelectMenuOption>,
 ) -> Component {
     Component::SelectMenu(SelectMenu {
+        id: None,
+        required: None,
         custom_id: custom_id.into(),
         disabled: false,
         max_values: Some(1),

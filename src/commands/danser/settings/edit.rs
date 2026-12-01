@@ -380,6 +380,14 @@ fn modify_settings(
         skip_intro,
     } = args;
 
+    // Discord enforces min/max, but clamp anyway since slash options arrive as i64.
+    let dim = dim.map(|v| v.clamp(0, 100) as u8);
+    let music_volume = music_volume.map(|v| v.clamp(0, 100) as u8);
+    let hitsound_volume = hitsound_volume.map(|v| v.clamp(0, 100) as u8);
+    let pp_decimals = pp_decimals.map(|v| v.clamp(0, 3) as u32);
+    let hit_error_decimals = hit_error_decimals.map(|v| v.clamp(0, 3) as u32);
+    let aim_error_decimals = aim_error_decimals.map(|v| v.clamp(0, 3) as u32);
+
     let mut changed = false;
 
     if let Some(skin) = skin {

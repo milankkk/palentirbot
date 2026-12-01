@@ -32,8 +32,9 @@ pub async fn remove(
         let mut skin_list = ctx.skin_list();
         skin_list.get().map(|skins| {
             (
-                args.index
-                    .checked_sub(1)
+                usize::try_from(args.index)
+                    .ok()
+                    .and_then(|idx| idx.checked_sub(1))
                     .and_then(|idx| skins.get(idx))
                     .cloned(),
                 skins.len(),

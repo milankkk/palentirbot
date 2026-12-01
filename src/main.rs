@@ -25,6 +25,9 @@ use crate::core::{
 };
 
 fn main() {
+    // twilight 0.18 no longer enables a rustls crypto provider itself; install `ring` explicitly.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     let dotenv_res = dotenvy::dotenv();
     let _log_worker_guard = logging::init();
 

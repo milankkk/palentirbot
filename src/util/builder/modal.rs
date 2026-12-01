@@ -9,35 +9,33 @@ pub struct ModalBuilder {
     title: Option<String>,
 }
 
+#[allow(deprecated)]
 impl ModalBuilder {
-    pub fn new(component_id: impl Into<String>, label: impl Into<String>) -> Self {
-        Self {
-            custom_id: None,
-            inputs: vec![TextInput {
-                custom_id: component_id.into(),
-                label: label.into(),
-                max_length: None,
-                min_length: None,
-                placeholder: None,
-                required: Some(true),
-                style: TextInputStyle::Short,
-                value: None,
-            }],
-            title: None,
-        }
-    }
-
-    pub fn add_input(mut self, component_id: impl Into<String>, label: impl Into<String>) -> Self {
-        self.inputs.push(TextInput {
-            custom_id: component_id.into(),
-            label: label.into(),
+    fn text_input(custom_id: String, label: String) -> TextInput {
+        TextInput {
+            custom_id,
+            id: None,
+            label: Some(label),
             max_length: None,
             min_length: None,
             placeholder: None,
             required: Some(true),
             style: TextInputStyle::Short,
             value: None,
-        });
+        }
+    }
+
+    pub fn new(component_id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            custom_id: None,
+            inputs: vec![Self::text_input(component_id.into(), label.into())],
+            title: None,
+        }
+    }
+
+    pub fn add_input(mut self, component_id: impl Into<String>, label: impl Into<String>) -> Self {
+        self.inputs
+            .push(Self::text_input(component_id.into(), label.into()));
 
         self
     }
@@ -105,6 +103,7 @@ impl ModalBuilder {
             .map(|input| {
                 Component::ActionRow(ActionRow {
                     components: vec![Component::TextInput(input)],
+                    id: None,
                 })
             })
             .collect();

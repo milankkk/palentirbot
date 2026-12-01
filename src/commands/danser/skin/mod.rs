@@ -48,7 +48,7 @@ pub struct SkinAdd {
 pub struct SkinRemove {
     /// Index of the skin that you want to remove
     #[command(min_value = 1, max_value = 65_535)]
-    index: usize,
+    index: i64,
 }
 
 #[derive(CommandModel, CreateCommand)]

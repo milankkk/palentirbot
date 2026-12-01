@@ -1,9 +1,9 @@
 use std::fmt::Write;
 
 use eyre::{ContextCompat, Result};
-use twilight_interactions::command::{ApplicationCommandData, CommandOptionExtended};
+use twilight_interactions::command::ApplicationCommandData;
 use twilight_model::{
-    application::command::CommandOptionType,
+    application::command::{CommandOption, CommandOptionType},
     id::{marker::UserMarker, Id},
 };
 
@@ -30,7 +30,7 @@ async fn send_help_view(
     user_id: Id<UserMarker>,
     title: String,
     description: String,
-    options: Vec<CommandOptionExtended>,
+    options: Vec<CommandOption>,
     authority: bool,
 ) -> Result<()> {
     let mut embed = EmbedBuilder::new()
@@ -71,12 +71,11 @@ pub async fn handle_help_basecommand(ctx: &Context, component: InteractionCompon
     let ApplicationCommandData {
         name,
         description,
-        help,
         options,
         ..
     } = (cmd.create)();
 
-    let description = help.map_or(description, |s| s.to_string());
+    let description = super::command_help(&name).map_or(description, str::to_owned);
     send_help_view(
         ctx,
         &component,
@@ -112,10 +111,10 @@ pub async fn handle_help_subcommand(
     send_help_view(ctx, &component, user_id, title, help, options, authority).await
 }
 
-fn resolve_subcommand(
+pub(super) fn resolve_subcommand(
     title: &mut String,
     selected: &str,
-) -> Result<(String, Vec<CommandOptionExtended>, bool)> {
+) -> Result<(String, Vec<CommandOption>, bool)> {
     let mut names = title.split(' ');
     let base = names.next().context("missing embed title")?;
 
@@ -143,11 +142,13 @@ fn resolve_subcommand(
             }
             _ => Vec::new(),
         };
-        found = Some((opt.name, opt.help.map_or(opt.description, |s| s.to_string())));
+        found = Some((opt.name, opt.description));
     }
 
-    let (leaf_name, help) = found.context("unknown command")?;
+    let (leaf_name, description) = found.context("unknown command")?;
     let _ = write!(title, " {leaf_name}");
+    let help = super::command_help(title.as_str())
+        .map_or(description, str::to_owned);
 
     Ok((help, options, authority))
 }

@@ -1,5 +1,5 @@
 use eyre::{Context as _, Result};
-use twilight_gateway::{create_recommended, Config, Intents, MessageSender, Shard};
+use twilight_gateway::{bucket, Config, Intents, MessageSender, Shard};
 use twilight_http::Client;
 
 pub async fn build_shards(
@@ -14,9 +14,17 @@ pub async fn build_shards(
 
     let config = Config::new(token.to_owned(), intents);
 
-    let shards: Vec<Shard> = create_recommended(http, config, |_, builder| builder.build())
+    let info = http
+        .gateway()
+        .authed()
         .await
-        .context("failed to build shards")?
+        .context("failed to fetch recommended shard count")?
+        .model()
+        .await
+        .context("failed to deserialize gateway info")?;
+
+    let shards: Vec<Shard> = bucket(0, 1, info.shards)
+        .map(|id| Shard::with_config(id, config.clone()))
         .collect();
 
     let senders = shards.iter().map(|s| s.sender()).collect();

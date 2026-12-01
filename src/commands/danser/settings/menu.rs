@@ -830,12 +830,9 @@ pub async fn handle_user_settings_modal(
         return Ok(());
     };
 
-    let pair_refs: Vec<(&str, &str)> = modal
-        .data
-        .components
-        .iter()
-        .flat_map(|row| row.components.iter())
-        .map(|inp| (inp.custom_id.as_str(), inp.value.as_deref().unwrap_or("")))
+    let pair_refs: Vec<(&str, &str)> = crate::util::interaction::modal_text_inputs(&modal.data)
+        .into_iter()
+        .map(|inp| (inp.custom_id.as_str(), inp.value.as_str()))
         .collect();
 
     let user_lock = lock_user_settings(owner_uid).await;

@@ -46,11 +46,12 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 xz2 = "0.1"
 zip = { version = "9.7", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
-twilight-gateway = "0.16"
-twilight-cache-inmemory = { version = "0.16", default-features = false }
-twilight-http = { version = "0.16", default-features = false, features = ["rustls-webpki-roots", "rustls-ring"] }
-twilight-interactions = { git = "https://github.com/MaxOhn/twilight-interactions", rev = "f24136c6d3912a4a2499e81adab1db853fec355d", default-features = false, features = ["derive"] }
-twilight-model = { version = "0.16", default-features = false }
+twilight-gateway = "0.18"
+twilight-cache-inmemory = { version = "0.18", default-features = false }
+twilight-http = { version = "0.18", default-features = false, features = ["rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+twilight-interactions = { version = "0.18", default-features = false, features = ["derive"] }
+twilight-model = { version = "0.18", default-features = false }
 
 
 [profile.release]

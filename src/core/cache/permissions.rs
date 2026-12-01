@@ -228,9 +228,15 @@ mod tests {
         util::Timestamp,
     };
 
+    #[allow(deprecated)]
     fn make_role(id: u64, permissions: Permissions) -> Role {
         Role {
             color: 0,
+            colors: twilight_model::guild::RoleColors {
+                primary_color: 0,
+                secondary_color: None,
+                tertiary_color: None,
+            },
             flags: RoleFlags::empty(),
             hoist: false,
             icon: None,
@@ -286,6 +292,7 @@ mod tests {
             rtc_region: None,
             thread_metadata: None,
             topic: None,
+            total_message_sent: None,
             user_limit: None,
             video_quality_mode: None,
         }
@@ -356,6 +363,8 @@ mod tests {
             guild_id: Id::new(guild_id),
             member: Member {
                 avatar: None,
+                avatar_decoration_data: None,
+                banner: None,
                 communication_disabled_until: None,
                 deaf: false,
                 flags: MemberFlags::empty(),
@@ -381,6 +390,7 @@ mod tests {
                     mfa_enabled: None,
                     name: "bot".to_owned(),
                     premium_type: None,
+                    primary_guild: None,
                     public_flags: None,
                     system: None,
                     verified: None,

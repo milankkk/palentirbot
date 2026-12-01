@@ -134,14 +134,12 @@ pub async fn handle_pagination_custom(
 }
 
 pub async fn handle_pagination_modal(ctx: Arc<Context>, modal: InteractionModal) -> Result<()> {
-    let input = modal
-        .data
-        .components
+    let inputs = crate::util::interaction::modal_text_inputs(&modal.data);
+    let input = inputs
         .first()
-        .and_then(|component| component.components.first())
         .context("missing input for page number")?;
 
-    let page: usize = if let Some(Ok(n)) = input.value.as_deref().map(|s| s.trim().parse()) {
+    let page: usize = if let Ok(n) = input.value.trim().parse() {
         n
     } else {
         debug!("failed to parse page input `{:?}` as usize", input.value);

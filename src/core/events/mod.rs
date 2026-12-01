@@ -153,7 +153,7 @@ async fn process_shard(ctx: Arc<Context>, mut shard: Shard) {
             }
             twilight_gateway::Event::MessageCreate(msg) => {
                 let ctx = Arc::clone(&ctx);
-                tokio::spawn(async move { handle_message(ctx, msg.0).await });
+                tokio::spawn(async move { handle_message(ctx, msg.message).await });
             }
             other => {
                 if let Err(err) = handle_sync_event(&ctx, other, shard_id)

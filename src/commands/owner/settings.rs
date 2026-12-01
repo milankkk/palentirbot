@@ -346,12 +346,9 @@ pub async fn handle_owner_settings_modal(
         .await
         .context("failed to defer modal")?;
 
-    let new_value_str = modal
-        .data
-        .components
+    let new_value_str = crate::util::interaction::modal_text_inputs(&modal.data)
         .first()
-        .and_then(|component| component.components.first())
-        .and_then(|input| input.value.clone())
+        .map(|input| input.value.clone())
         .unwrap_or_default();
 
     let _save_guard = WRITE_SETTINGS_LOCK.lock().await;
