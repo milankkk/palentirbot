@@ -31,7 +31,7 @@ use crate::{
 /// Default idle timeout before interactive buttons/menus are removed from embeds (90s).
 pub(crate) const COMPONENT_IDLE_TIMEOUT_SECS: u64 = 90;
 const COMPONENT_EXTEND_SECS: u64 = 60;
-const COMPONENT_HARD_CAP_SECS: u64 = 300;
+pub(crate) const COMPONENT_HARD_CAP_SECS: u64 = 300;
 
 struct ActivityMap(OnceLock<Mutex<HashMap<Id<MessageMarker>, Instant, IntBuildHasher>>>);
 

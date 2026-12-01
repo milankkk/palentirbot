@@ -9,19 +9,68 @@ use eyre::Result;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::Semaphore,
+    sync::{Notify, Semaphore},
 };
 
 use crate::core::{replay_queue::ReplayStatus, Context};
 
 const DEFAULT_BIND: &str = "127.0.0.1:5556";
 const MAX_CONCURRENT_HTTP_CONNS: usize = 64;
+const MAX_CONNS_PER_IP: usize = 16;
+const READ_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 const MAX_SMALL_BODY_BYTES: usize = 16 * 1024;
 #[cfg(feature = "web")]
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const MAX_RATE_TRACKED_KEYS: usize = 4096;
+
+struct PerIpConnTracker {
+    counts: StdMutex<HashMap<String, usize>>,
+}
+
+struct IpConnGuard {
+    tracker: Arc<PerIpConnTracker>,
+    ip: String,
+}
+
+impl Drop for IpConnGuard {
+    fn drop(&mut self) {
+        let mut map = self
+            .tracker
+            .counts
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(count) = map.get_mut(&self.ip) {
+            if *count <= 1 {
+                map.remove(&self.ip);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+}
+
+impl PerIpConnTracker {
+    fn new() -> Self {
+        Self {
+            counts: StdMutex::new(HashMap::new()),
+        }
+    }
+
+    fn try_acquire(self: &Arc<Self>, ip: &str, max_per_ip: usize) -> Option<IpConnGuard> {
+        let mut map = self.counts.lock().unwrap_or_else(|p| p.into_inner());
+        let entry = map.entry(ip.to_owned()).or_insert(0);
+        if *entry >= max_per_ip {
+            return None;
+        }
+        *entry += 1;
+        Some(IpConnGuard {
+            tracker: Arc::clone(self),
+            ip: ip.to_owned(),
+        })
+    }
+}
 
 struct IpRateLimiter {
     buckets: StdMutex<HashMap<(String, &'static str), VecDeque<Instant>>>,
@@ -75,70 +124,128 @@ impl IpRateLimiter {
     }
 }
 
-fn is_trusted_proxy_peer(ip: IpAddr) -> bool {
+fn configured_trusted_proxies() -> &'static Option<Vec<IpAddr>> {
+    static TRUSTED: std::sync::LazyLock<Option<Vec<IpAddr>>> = std::sync::LazyLock::new(|| {
+        let raw = std::env::var("TRUSTED_PROXY_IPS").ok()?;
+        let parsed: Vec<IpAddr> = raw
+            .split(',')
+            .filter_map(|s| s.trim().parse::<IpAddr>().ok())
+            .collect();
+        (!parsed.is_empty()).then_some(parsed)
+    });
+    &TRUSTED
+}
+
+fn is_trusted_proxy_peer(ip: IpAddr, allow_private_peers: bool) -> bool {
+    if let Some(list) = configured_trusted_proxies() {
+        return list.contains(&ip);
+    }
     match ip {
-        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+        IpAddr::V4(v4) => v4.is_loopback() || (allow_private_peers && v4.is_private()),
         IpAddr::V6(v6) => {
             v6.is_loopback()
                 || v6
                     .to_ipv4_mapped()
-                    .is_some_and(|v4| v4.is_loopback() || v4.is_private())
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                    .is_some_and(|v4| v4.is_loopback() || (allow_private_peers && v4.is_private()))
+                || (allow_private_peers && (v6.segments()[0] & 0xfe00) == 0xfc00)
         }
     }
 }
 
-pub fn spawn(ctx: Arc<Context>) {
+pub async fn start(ctx: Arc<Context>, shutdown: Arc<Notify>) -> Result<()> {
     let bind = std::env::var("WEB_RENDER_BIND")
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_BIND.to_owned());
 
+    let allow_private_peers = bind
+        .parse::<std::net::SocketAddr>()
+        .map(|addr| !addr.ip().is_loopback())
+        .unwrap_or(false);
+
     let web_enabled = ctx.web_enabled();
 
-    tokio::spawn(async move {
-        let mut bound_listener = None;
-        for attempt in 1..=10u8 {
-            match TcpListener::bind(&bind).await {
-                Ok(l) => {
-                    bound_listener = Some(l);
-                    break;
-                }
-                Err(err) if attempt < 10 => {
-                    warn!(%bind, attempt, ?err, "HTTP API bind busy; retrying in 500ms");
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                }
-                Err(err) => {
-                    error!(%bind, ?err, "Failed to bind HTTP API after 10 attempts; exiting");
-                    std::process::exit(1);
-                }
+    let mut bound_listener = None;
+    let mut last_err = None;
+    for attempt in 1..=10u8 {
+        match TcpListener::bind(&bind).await {
+            Ok(l) => {
+                bound_listener = Some(l);
+                break;
+            }
+            Err(err) if attempt < 10 => {
+                warn!(%bind, attempt, ?err, "HTTP API bind busy; retrying in 500ms");
+                last_err = Some(err);
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            Err(err) => {
+                last_err = Some(err);
             }
         }
-        let Some(listener) = bound_listener else {
-            std::process::exit(1);
-        };
-        if web_enabled {
-            info!(%bind, "Web render HTTP API listening");
-        } else {
-            info!(
-                %bind,
-                "Core HTTP API listening (web backend disabled; serving health, queue, and unified osu! OAuth only)"
-            );
-        }
+    }
+    let Some(listener) = bound_listener else {
+        let err = last_err
+            .map(eyre::Report::from)
+            .unwrap_or_else(|| eyre::eyre!("unknown bind error"));
+        return Err(err.wrap_err(format!("Failed to bind HTTP API on {bind} after 10 attempts")));
+    };
 
+    if web_enabled {
+        info!(%bind, "Web render HTTP API listening");
+    } else {
+        info!(
+            %bind,
+            "Core HTTP API listening (web backend disabled; serving health, queue, and unified osu! OAuth only)"
+        );
+    }
+
+    tokio::spawn(async move {
         let conn_sem = Arc::new(Semaphore::new(MAX_CONCURRENT_HTTP_CONNS));
         let busy_sem = Arc::new(Semaphore::new(16));
+        let peer_tracker = Arc::new(PerIpConnTracker::new());
+        let client_tracker = Arc::new(PerIpConnTracker::new());
         let limiter = Arc::new(IpRateLimiter::new());
         #[cfg(feature = "web")]
         let web_router = web_enabled.then(|| Arc::new(palentir_web_api::WebApiRouter::new()));
 
         loop {
-            match listener.accept().await {
+            let accepted = tokio::select! {
+                biased;
+                _ = shutdown.notified() => {
+                    info!("HTTP API server shutting down");
+                    break;
+                }
+                res = listener.accept() => res,
+            };
+            match accepted {
                 Ok((mut stream, peer)) => {
+                    let peer_ip = peer.ip();
+                    let peer_trusted = is_trusted_proxy_peer(peer_ip, allow_private_peers);
+                    let peer_guard = if !peer_trusted {
+                        match peer_tracker.try_acquire(&peer_ip.to_string(), MAX_CONNS_PER_IP) {
+                            Some(g) => Some(g),
+                            None => {
+                                if let Ok(busy_permit) = busy_sem.clone().try_acquire_owned() {
+                                    let busy = HttpResponse::json(
+                                        429,
+                                        &serde_json::json!({ "ok": false, "error": "Too many concurrent connections." }),
+                                    );
+                                    tokio::spawn(async move {
+                                        let _busy_permit = busy_permit;
+                                        let _ = write_http_response(&mut stream, &busy).await;
+                                    });
+                                }
+                                continue;
+                            }
+                        }
+                    } else {
+                        None
+                    };
                     let permit = match conn_sem.clone().try_acquire_owned() {
                         Ok(p) => p,
                         Err(_) => {
+                            drop(peer_guard);
                             if let Ok(busy_permit) = busy_sem.clone().try_acquire_owned() {
                                 let busy = HttpResponse::json(
                                     429,
@@ -154,18 +261,21 @@ pub fn spawn(ctx: Arc<Context>) {
                     };
                     let ctx_clone = Arc::clone(&ctx);
                     let limiter_clone = Arc::clone(&limiter);
+                    let client_tracker_clone = Arc::clone(&client_tracker);
                     #[cfg(feature = "web")]
                     let web_router_clone = web_router.clone();
-                    let peer_ip = peer.ip();
                     tokio::spawn(async move {
                         let _permit = permit;
+                        let _peer_guard = peer_guard;
                         if let Err(err) = handle_connection(
                             ctx_clone,
                             limiter_clone,
+                            client_tracker_clone,
                             #[cfg(feature = "web")]
                             web_router_clone,
                             stream,
                             peer_ip,
+                            peer_trusted,
                         )
                         .await
                         {
@@ -180,6 +290,7 @@ pub fn spawn(ctx: Arc<Context>) {
             }
         }
     });
+    Ok(())
 }
 
 pub(crate) struct HttpRequest {
@@ -187,7 +298,6 @@ pub(crate) struct HttpRequest {
     pub path: String,
     pub query: String,
     pub client_ip: String,
-    pub via_proxy: bool,
     pub cookie: Option<String>,
     pub origin: Option<String>,
     pub host: Option<String>,
@@ -290,20 +400,56 @@ fn max_body_for_request(method: &str, trimmed_path: &str, web_enabled: bool) -> 
     MAX_SMALL_BODY_BYTES
 }
 
+async fn read_with_idle_timeout(
+    stream: &mut TcpStream,
+    buf: &mut [u8],
+    overall_deadline: tokio::time::Instant,
+) -> std::result::Result<usize, (u16, &'static str)> {
+    let step_deadline = overall_deadline.min(tokio::time::Instant::now() + READ_IDLE_TIMEOUT);
+    tokio::time::timeout_at(step_deadline, stream.read(buf))
+        .await
+        .map_err(|_| (408, "Request timeout"))?
+        .map_err(|_| (400, "Failed reading request"))
+}
+
+fn is_valid_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
+
 async fn read_http_request(
     stream: &mut TcpStream,
     peer_ip: IpAddr,
+    peer_trusted: bool,
     web_enabled: bool,
-) -> std::result::Result<HttpRequest, (u16, &'static str)> {
+    client_tracker: &Arc<PerIpConnTracker>,
+    limiter: &IpRateLimiter,
+) -> std::result::Result<(HttpRequest, IpConnGuard), (u16, &'static str)> {
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
 
     let header_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     let header_end = loop {
-        let n = tokio::time::timeout_at(header_deadline, stream.read(&mut tmp))
-            .await
-            .map_err(|_| (408, "Request timeout"))?
-            .map_err(|_| (400, "Failed reading request"))?;
+        let n = read_with_idle_timeout(stream, &mut tmp, header_deadline).await?;
         if n == 0 {
             return Err((400, "Empty request"));
         }
@@ -320,11 +466,18 @@ async fn read_http_request(
         std::str::from_utf8(&buf[..header_end]).map_err(|_| (400, "Invalid UTF-8 headers"))?;
     let mut lines = header_str.split("\r\n");
     let request_line = lines.next().ok_or((400, "Missing request line"))?;
-    let mut parts = request_line.split_whitespace();
+    if request_line.bytes().any(|b| b == b'\r' || b == b'\n') {
+        return Err((400, "Malformed request line"));
+    }
+    let mut parts = request_line.split(' ');
     let method = parts.next().ok_or((400, "Missing method"))?.to_owned();
     let raw_target = parts.next().ok_or((400, "Missing target"))?;
     let http_version = parts.next().ok_or((400, "Missing HTTP version"))?;
-    if !matches!(http_version, "HTTP/1.1" | "HTTP/1.0") || parts.next().is_some() {
+    if method.is_empty()
+        || raw_target.is_empty()
+        || !matches!(http_version, "HTTP/1.1" | "HTTP/1.0")
+        || parts.next().is_some()
+    {
         return Err((400, "Malformed request line"));
     }
     let (path, query) = match raw_target.split_once('?') {
@@ -332,11 +485,10 @@ async fn read_http_request(
         None => (raw_target.to_owned(), String::new()),
     };
 
-    let peer_trusted = is_trusted_proxy_peer(peer_ip);
     let mut content_length: Option<usize> = None;
     let mut is_chunked = false;
+    let mut real_ip_seen = false;
     let mut client_ip = peer_ip.to_string();
-    let mut via_proxy = false;
     let mut cookies: Vec<String> = Vec::new();
     let mut origin: Option<String> = None;
     let mut host: Option<String> = None;
@@ -344,61 +496,87 @@ async fn read_http_request(
     let mut sec_fetch_site: Option<String> = None;
     let mut range: Option<String> = None;
     for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim();
-            let val = v.trim();
-            if key.eq_ignore_ascii_case("transfer-encoding") {
-                if !val.eq_ignore_ascii_case("chunked") {
-                    return Err((501, "Transfer-Encoding is not supported"));
-                }
-                is_chunked = true;
-            } else if key.eq_ignore_ascii_case("content-length") {
-                let parsed = val
-                    .parse::<usize>()
-                    .map_err(|_| (400, "Invalid Content-Length"))?;
-                if let Some(prev) = content_length {
-                    if prev != parsed {
-                        return Err((400, "Conflicting Content-Length headers"));
-                    }
-                }
-                content_length = Some(parsed);
-            } else if key.eq_ignore_ascii_case("x-real-ip") && peer_trusted && !val.is_empty() {
-                client_ip = val.chars().take(64).collect();
-                via_proxy = true;
-            } else if key.eq_ignore_ascii_case("cookie") && !val.is_empty() {
-                cookies.push(val.to_owned());
-            } else if key.eq_ignore_ascii_case("origin") && !val.is_empty() {
-                if origin.is_some() {
-                    return Err((400, "Duplicate Origin header"));
-                }
-                origin = Some(val.chars().take(256).collect());
-            } else if key.eq_ignore_ascii_case("host") && !val.is_empty() {
-                if host.is_some() {
-                    return Err((400, "Duplicate Host header"));
-                }
-                host = Some(val.chars().take(256).collect());
-            } else if key.eq_ignore_ascii_case("x-forwarded-proto")
-                && peer_trusted
-                && !val.is_empty()
-            {
-                forwarded_proto = Some(val.chars().take(16).collect());
-                via_proxy = true;
-            } else if key.eq_ignore_ascii_case("sec-fetch-site") && !val.is_empty() {
-                if sec_fetch_site.is_some() {
-                    return Err((400, "Duplicate Sec-Fetch-Site header"));
-                }
-                sec_fetch_site = Some(val.chars().take(32).collect());
-            } else if key.eq_ignore_ascii_case("range") && !val.is_empty() {
-                range = Some(val.chars().take(64).collect());
+        if line.bytes().any(|b| b == b'\r' || b == b'\n') {
+            return Err((400, "Malformed header line"));
+        }
+        let Some((key, v)) = line.split_once(':') else {
+            return Err((400, "Malformed header line"));
+        };
+        if !is_valid_header_name(key) {
+            return Err((400, "Invalid header name"));
+        }
+        let val = v.trim();
+        if key.eq_ignore_ascii_case("transfer-encoding") {
+            if !val.eq_ignore_ascii_case("chunked") {
+                return Err((501, "Transfer-Encoding is not supported"));
             }
+            is_chunked = true;
+        } else if key.eq_ignore_ascii_case("content-length") {
+            if val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit()) {
+                return Err((400, "Invalid Content-Length"));
+            }
+            let parsed = val
+                .parse::<usize>()
+                .map_err(|_| (400, "Invalid Content-Length"))?;
+            if let Some(prev) = content_length {
+                if prev != parsed {
+                    return Err((400, "Conflicting Content-Length headers"));
+                }
+            }
+            content_length = Some(parsed);
+        } else if key.eq_ignore_ascii_case("x-real-ip") && peer_trusted && !val.is_empty() {
+            if real_ip_seen {
+                return Err((400, "Duplicate X-Real-IP header"));
+            }
+            let parsed_ip = val
+                .parse::<IpAddr>()
+                .map_err(|_| (400, "Invalid X-Real-IP header"))?;
+            client_ip = parsed_ip.to_string();
+            real_ip_seen = true;
+        } else if key.eq_ignore_ascii_case("cookie") && !val.is_empty() {
+            cookies.push(val.to_owned());
+        } else if key.eq_ignore_ascii_case("origin") && !val.is_empty() {
+            if origin.is_some() {
+                return Err((400, "Duplicate Origin header"));
+            }
+            origin = Some(val.chars().take(256).collect());
+        } else if key.eq_ignore_ascii_case("host") && !val.is_empty() {
+            if host.is_some() {
+                return Err((400, "Duplicate Host header"));
+            }
+            host = Some(val.chars().take(256).collect());
+        } else if key.eq_ignore_ascii_case("x-forwarded-proto")
+            && peer_trusted
+            && !val.is_empty()
+        {
+            if forwarded_proto.is_some() {
+                return Err((400, "Duplicate X-Forwarded-Proto header"));
+            }
+            forwarded_proto = Some(val.chars().take(16).collect());
+        } else if key.eq_ignore_ascii_case("sec-fetch-site") && !val.is_empty() {
+            if sec_fetch_site.is_some() {
+                return Err((400, "Duplicate Sec-Fetch-Site header"));
+            }
+            sec_fetch_site = Some(val.chars().take(32).collect());
+        } else if key.eq_ignore_ascii_case("range") && !val.is_empty() {
+            range = Some(val.chars().take(64).collect());
         }
     }
     if is_chunked && content_length.is_some() {
         return Err((400, "Conflicting Transfer-Encoding and Content-Length"));
     }
 
+    let Some(client_guard) = client_tracker.try_acquire(&client_ip, MAX_CONNS_PER_IP) else {
+        return Err((429, "Too many concurrent requests from your IP."));
+    };
+
     let trimmed_path = path.trim_end_matches('/');
     let max_body = max_body_for_request(&method, trimmed_path, web_enabled);
+
+    // Rate-limit large body POSTs before buffering megabytes into memory.
+    if max_body > MAX_SMALL_BODY_BYTES && !limiter.check_and_record(&client_ip, "large_body_pre", 30) {
+        return Err((429, "Too many requests. Please wait a moment."));
+    }
 
     let body_start = header_end + 4;
     let body_deadline = tokio::time::Instant::now() + Duration::from_secs(45);
@@ -422,10 +600,7 @@ async fn read_http_request(
         while body.len() < content_length {
             let remaining = content_length - body.len();
             let to_read = remaining.min(tmp.len());
-            let n = tokio::time::timeout_at(body_deadline, stream.read(&mut tmp[..to_read]))
-                .await
-                .map_err(|_| (408, "Body read timeout"))?
-                .map_err(|_| (400, "Failed reading request body"))?;
+            let n = read_with_idle_timeout(stream, &mut tmp[..to_read], body_deadline).await?;
             if n == 0 {
                 return Err((400, "Truncated request body"));
             }
@@ -440,20 +615,22 @@ async fn read_http_request(
         Some(cookies.join("; "))
     };
 
-    Ok(HttpRequest {
-        method,
-        path,
-        query,
-        client_ip,
-        via_proxy,
-        cookie,
-        origin,
-        host,
-        forwarded_proto,
-        sec_fetch_site,
-        range,
-        body,
-    })
+    Ok((
+        HttpRequest {
+            method,
+            path,
+            query,
+            client_ip,
+            cookie,
+            origin,
+            host,
+            forwarded_proto,
+            sec_fetch_site,
+            range,
+            body,
+        },
+        client_guard,
+    ))
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
@@ -467,11 +644,20 @@ async fn read_chunked_body(
     deadline: tokio::time::Instant,
 ) -> std::result::Result<Vec<u8>, (u16, &'static str)> {
     const MAX_CHUNK_LINE_BYTES: usize = 1024;
+    const MAX_CHUNKS: usize = 8192;
+    const MAX_TRAILER_BYTES: usize = 8192;
+    let max_wire_bytes = max_body.saturating_add(256 * 1024);
+    let mut wire_bytes = initial.len();
+    if wire_bytes > max_wire_bytes {
+        return Err((413, "Payload too large"));
+    }
+
     let mut pending = Vec::with_capacity(initial.len().max(4096));
     pending.extend_from_slice(initial);
     let mut pos = 0usize;
     let mut out = Vec::new();
     let mut tmp = [0u8; 8192];
+    let mut chunks = 0usize;
 
     loop {
         if pos >= 4096 {
@@ -487,12 +673,13 @@ async fn read_chunked_body(
             if slice.len() > MAX_CHUNK_LINE_BYTES {
                 return Err((400, "Malformed chunked header"));
             }
-            let n = tokio::time::timeout_at(deadline, stream.read(&mut tmp))
-                .await
-                .map_err(|_| (408, "Body read timeout"))?
-                .map_err(|_| (400, "Failed reading request body"))?;
+            let n = read_with_idle_timeout(stream, &mut tmp, deadline).await?;
             if n == 0 {
                 return Err((400, "Truncated chunked body"));
+            }
+            wire_bytes = wire_bytes.saturating_add(n);
+            if wire_bytes > max_wire_bytes {
+                return Err((413, "Payload too large"));
             }
             pending.extend_from_slice(&tmp[..n]);
         };
@@ -500,15 +687,51 @@ async fn read_chunked_body(
         let line = std::str::from_utf8(&pending[pos..line_end])
             .map_err(|_| (400, "Invalid chunk size header"))?;
         let size_hex = line.split(';').next().unwrap_or("").trim();
-        if size_hex.is_empty() {
-            return Err((400, "Missing chunk size"));
+        if size_hex.is_empty() || !size_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err((400, "Invalid chunk size"));
         }
         let chunk_size =
             usize::from_str_radix(size_hex, 16).map_err(|_| (400, "Invalid chunk size"))?;
         pos = line_end + 2;
 
         if chunk_size == 0 {
+            // Consume mandatory terminating CRLF (and optional trailer headers) so closing does not RST.
+            let mut trailer_bytes = 0usize;
+            loop {
+                if pos >= 4096 {
+                    pending.drain(..pos);
+                    pos = 0;
+                }
+                let t_end = loop {
+                    let slice = &pending[pos..];
+                    if let Some(rel) = slice.windows(2).position(|w| w == b"\r\n") {
+                        break pos + rel;
+                    }
+                    if trailer_bytes + slice.len() > MAX_TRAILER_BYTES {
+                        return Err((400, "Malformed chunked trailers"));
+                    }
+                    let n = read_with_idle_timeout(stream, &mut tmp, deadline).await?;
+                    if n == 0 {
+                        return Err((400, "Truncated chunked body"));
+                    }
+                    pending.extend_from_slice(&tmp[..n]);
+                };
+                let t_len = t_end - pos;
+                pos = t_end + 2;
+                if t_len == 0 {
+                    break;
+                }
+                trailer_bytes = trailer_bytes.saturating_add(t_len + 2);
+                if trailer_bytes > MAX_TRAILER_BYTES {
+                    return Err((400, "Malformed chunked trailers"));
+                }
+            }
             break;
+        }
+
+        chunks += 1;
+        if chunks > MAX_CHUNKS {
+            return Err((413, "Too many request chunks"));
         }
         if out
             .len()
@@ -518,25 +741,51 @@ async fn read_chunked_body(
             return Err((413, "Payload too large"));
         }
 
-        let need = chunk_size
-            .checked_add(2)
-            .ok_or((413, "Payload too large"))?;
-        while pending.len() - pos < need {
-            let n = tokio::time::timeout_at(deadline, stream.read(&mut tmp))
-                .await
-                .map_err(|_| (408, "Body read timeout"))?
-                .map_err(|_| (400, "Failed reading request body"))?;
+        // Stream chunk payload directly into `out` to avoid buffering the full chunk twice.
+        let mut remaining = chunk_size;
+        while remaining > 0 {
+            if pos < pending.len() {
+                let avail = (pending.len() - pos).min(remaining);
+                out.extend_from_slice(&pending[pos..pos + avail]);
+                pos += avail;
+                remaining -= avail;
+                if pos == pending.len() {
+                    pending.clear();
+                    pos = 0;
+                }
+                continue;
+            }
+            let n = read_with_idle_timeout(stream, &mut tmp, deadline).await?;
             if n == 0 {
                 return Err((400, "Truncated chunked body"));
             }
-            pending.extend_from_slice(&tmp[..n]);
+            wire_bytes = wire_bytes.saturating_add(n);
+            if wire_bytes > max_wire_bytes {
+                return Err((413, "Payload too large"));
+            }
+            let take = n.min(remaining);
+            out.extend_from_slice(&tmp[..take]);
+            remaining -= take;
+            if take < n {
+                pending.extend_from_slice(&tmp[take..n]);
+            }
         }
 
-        if &pending[pos + chunk_size..pos + chunk_size + 2] != b"\r\n" {
+        while pending.len() - pos < 2 {
+            let n = read_with_idle_timeout(stream, &mut tmp, deadline).await?;
+            if n == 0 {
+                return Err((400, "Truncated chunked body"));
+            }
+            wire_bytes = wire_bytes.saturating_add(n);
+            if wire_bytes > max_wire_bytes {
+                return Err((413, "Payload too large"));
+            }
+            pending.extend_from_slice(&tmp[..n]);
+        }
+        if &pending[pos..pos + 2] != b"\r\n" {
             return Err((400, "Malformed chunked body"));
         }
-        out.extend_from_slice(&pending[pos..pos + chunk_size]);
-        pos += need;
+        pos += 2;
     }
 
     Ok(out)
@@ -581,7 +830,11 @@ async fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> Res
         resp.body.len()
     );
     if resp.content_type.starts_with("text/html") {
-        header.push_str("X-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\n");
+        header.push_str(
+            "X-Frame-Options: DENY\r\n\
+             Referrer-Policy: no-referrer\r\n\
+             Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://osu.ppy.sh; frame-ancestors 'none'\r\n",
+        );
     }
     if resp.accept_ranges {
         header.push_str("Accept-Ranges: bytes\r\n");
@@ -622,11 +875,22 @@ async fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> Res
 async fn handle_connection(
     ctx: Arc<Context>,
     limiter: Arc<IpRateLimiter>,
+    client_tracker: Arc<PerIpConnTracker>,
     #[cfg(feature = "web")] web_router: Option<Arc<palentir_web_api::WebApiRouter>>,
     mut stream: TcpStream,
     peer_ip: IpAddr,
+    peer_trusted: bool,
 ) -> Result<()> {
-    let req = match read_http_request(&mut stream, peer_ip, ctx.web_enabled()).await {
+    let (req, _client_guard) = match read_http_request(
+        &mut stream,
+        peer_ip,
+        peer_trusted,
+        ctx.web_enabled(),
+        &client_tracker,
+        &limiter,
+    )
+    .await
+    {
         Ok(r) => r,
         Err((code, msg)) => {
             let resp = HttpResponse::json(code, &serde_json::json!({ "ok": false, "error": msg }));
@@ -665,7 +929,7 @@ async fn route_request(
                     Vec::new(),
                 );
             }
-            crate::core::web_auth::handle_osu_login(&req).await
+            crate::core::web_auth::handle_osu_login(&ctx, &req).await
         }
         ("GET", "/api/auth/osu/discord-link") => {
             if !limiter.check_and_record(&req.client_ip, "auth_oauth", 15) {

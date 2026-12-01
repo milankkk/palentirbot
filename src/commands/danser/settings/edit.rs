@@ -224,7 +224,15 @@ pub async fn edit(
 
     let user_lock = lock_user_settings(author).await;
     let _user_guard = user_lock.lock().await;
-    let (user_path, mut settings) = load_or_init_user_settings(author).await?;
+    let (user_path, mut settings) = match load_or_init_user_settings(author).await {
+        Ok(res) => res,
+        Err(err) => {
+            let _ = command
+                .error(&ctx, "Failed to load your settings file.")
+                .await;
+            return Err(err);
+        }
+    };
     let is_linked = ctx
         .psql()
         .get_linked_osu_user(author)
@@ -235,16 +243,7 @@ pub async fn edit(
 
     let had_attachment = attached.is_some();
     if let Some(attached) = attached {
-        settings.audio = attached.audio;
-        settings.input = attached.input;
-        settings.gameplay = attached.gameplay;
-        settings.cursor = attached.cursor;
-        settings.objects = attached.objects;
-        settings.playfield = attached.playfield;
-
-        settings.skin.use_colors_from_skin = attached.skin.use_colors_from_skin;
-        settings.skin.use_beatmap_colors = attached.skin.use_beatmap_colors;
-        settings.skin.cursor = attached.skin.cursor;
+        settings.merge_sanitized_user_settings(attached);
     }
 
     // Modify the settings and check if something changed
@@ -314,6 +313,8 @@ pub async fn quality(
         return Ok(());
     }
 
+    let user_lock = lock_user_settings(author).await;
+    let _user_guard = user_lock.lock().await;
     let (user_path, mut settings) = load_or_init_user_settings(author).await?;
     let target = match args.quality {
         QualityChoice::FullHd1080p => crate::core::settings::RenderQuality::FullHd1080p60,

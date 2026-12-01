@@ -95,9 +95,9 @@ fn scale_down_even(bw: i32, bh: i32, max_w: i32, max_h: i32) -> (i32, i32) {
     (w, h)
 }
 
-fn nvenc_rate_window(total_kbps: f64, audio_kbps: u32) -> (u32, u32, u32) {
+fn nvenc_rate_window(total_kbps: f64, audio_kbps: u32, max_video_kbps: i64) -> (u32, u32, u32) {
     let raw_video_kbps = total_kbps - f64::from(audio_kbps);
-    let video_kbps = (raw_video_kbps.floor() as i64).clamp(300, 3500) as u32;
+    let video_kbps = (raw_video_kbps.floor() as i64).clamp(300, max_video_kbps) as u32;
     let maxrate_kbps = ((f64::from(video_kbps) * 1.15).round() as u32).max(video_kbps);
     let bufsize_kbps = video_kbps.saturating_mul(2);
     (video_kbps, maxrate_kbps, bufsize_kbps)
@@ -125,7 +125,7 @@ pub(crate) fn compute_adaptive_render_plan(
         return None;
     }
 
-    let (video_kbps, maxrate_kbps, bufsize_kbps) = nvenc_rate_window(total_kbps, audio_kbps);
+    let (video_kbps, maxrate_kbps, bufsize_kbps) = nvenc_rate_window(total_kbps, audio_kbps, 3500);
 
     let bw = base_width.max(640);
     let bh = base_height.max(360);
@@ -321,7 +321,7 @@ pub(crate) async fn clamp_oversized_mp4(
     }
 
     let total_kbps = (450.0 * 8_000.0 / dur_secs) * 0.96;
-    let (video_kbps, maxrate_kbps, bufsize_kbps) = nvenc_rate_window(total_kbps, 128);
+    let (video_kbps, maxrate_kbps, bufsize_kbps) = nvenc_rate_window(total_kbps, 128, 25_000);
 
     let bundled_ffmpeg = danser_dir.join("ffmpeg/bin/ffmpeg");
     let ffmpeg_bin: PathBuf = if tokio::fs::try_exists(&bundled_ffmpeg).await.unwrap_or(false) {
@@ -332,6 +332,15 @@ pub(crate) async fn clamp_oversized_mp4(
 
     let clamp_path = mp4_path.with_extension("clamp.mp4");
     let _ = tokio::fs::remove_file(&clamp_path).await;
+    struct ClampFileGuard(Option<PathBuf>);
+    impl Drop for ClampFileGuard {
+        fn drop(&mut self) {
+            if let Some(p) = self.0.take() {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    let mut clamp_guard = ClampFileGuard(Some(clamp_path.clone()));
 
     warn!(
         orig_bytes,
@@ -383,7 +392,18 @@ pub(crate) async fn clamp_oversized_mp4(
         tokio::spawn(async move {
             use tokio::io::AsyncReadExt as _;
             let mut buf = Vec::new();
-            let _ = (&mut err).take(8192).read_to_end(&mut buf).await;
+            let mut tmp = [0u8; 4096];
+            loop {
+                match err.read(&mut tmp).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if buf.len() < 8192 {
+                            let take = n.min(8192 - buf.len());
+                            buf.extend_from_slice(&tmp[..take]);
+                        }
+                    }
+                }
+            }
             String::from_utf8_lossy(&buf).into_owned()
         })
     });
@@ -415,6 +435,7 @@ pub(crate) async fn clamp_oversized_mp4(
                         warn!(?err, "Failed to replace MP4 with clamped file");
                         let _ = tokio::fs::remove_file(&clamp_path).await;
                     } else {
+                        clamp_guard.0 = None;
                         info!(
                             orig_bytes,
                             clamped_bytes = meta.len(),

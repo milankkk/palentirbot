@@ -121,24 +121,35 @@ impl Database {
         self.clear_blacklisted(BlacklistKind::User, user_id).await
     }
 
-    /// Check both user and optional server blacklists concurrently, returning user hit first if both match.
+    /// Check both user and optional server blacklists in a single query, returning user hit first if both match.
     pub async fn check_blacklisted(
         &self,
         user_id: Id<UserMarker>,
         guild_id: Option<Id<GuildMarker>>,
     ) -> Result<Option<BlacklistHit>> {
         if let Some(gid) = guild_id {
-            let ((user_hit, user_reason), (guild_hit, guild_reason)) = tokio::try_join!(
-                self.fetch_blacklist_entry(BlacklistKind::User, user_id.get()),
-                self.fetch_blacklist_entry(BlacklistKind::Server, gid.get()),
-            )?;
-            if user_hit {
-                return Ok(Some(BlacklistHit::User(user_reason)));
-            }
-            if guild_hit {
-                return Ok(Some(BlacklistHit::Server(guild_reason)));
-            }
-            return Ok(None);
+            let row = sqlx::query(
+                "SELECT 0::int2 AS kind, reason FROM blacklisted_users WHERE user_id = $1 \
+                 UNION ALL \
+                 SELECT 1::int2 AS kind, reason FROM blacklisted_servers WHERE guild_id = $2 \
+                 ORDER BY kind ASC \
+                 LIMIT 1",
+            )
+            .bind(user_id.get() as i64)
+            .bind(gid.get() as i64)
+            .fetch_optional(&self.pool)
+            .await
+            .wrap_err("failed to check user and server blacklist")?;
+
+            return Ok(row.map(|r| {
+                let kind: i16 = r.get("kind");
+                let reason: Option<String> = r.get("reason");
+                if kind == 0 {
+                    BlacklistHit::User(reason)
+                } else {
+                    BlacklistHit::Server(reason)
+                }
+            }));
         }
 
         if let (true, reason) = self

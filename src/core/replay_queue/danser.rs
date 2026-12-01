@@ -416,6 +416,16 @@ pub(crate) async fn run_danser_attempt(
         stderr_reader,
         Arc::clone(&watchdog),
     ));
+    struct AbortOnDrop<T>(Option<JoinHandle<T>>);
+    impl<T> Drop for AbortOnDrop<T> {
+        fn drop(&mut self) {
+            if let Some(h) = self.0.take() {
+                h.abort();
+            }
+        }
+    }
+    let mut stdout_guard = AbortOnDrop(Some(stdout_handle));
+    let mut stderr_guard = AbortOnDrop(Some(stderr_handle));
 
     enum SelectStop {
         Cancelled,
@@ -463,14 +473,22 @@ pub(crate) async fn run_danser_attempt(
         SelectStop::Cancelled => {
             terminate_danser_group(&mut child, pgid).await;
             pgid_guard.disarm();
-            let _ = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
+            let _ = drain_or_abort_stdio(
+                stdout_guard.0.take().expect("stdout handle"),
+                stderr_guard.0.take().expect("stderr handle"),
+            )
+            .await;
             Ok(DanserAttemptOutcome::Cancelled)
         }
         SelectStop::Fatal => {
             let _ = tokio::time::timeout(Duration::from_millis(250), child.wait()).await;
             terminate_danser_group(&mut child, pgid).await;
             pgid_guard.disarm();
-            let (out_tail, err_tail) = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
+            let (out_tail, err_tail) = drain_or_abort_stdio(
+                stdout_guard.0.take().expect("stdout handle"),
+                stderr_guard.0.take().expect("stderr handle"),
+            )
+            .await;
             Ok(DanserAttemptOutcome::FatalLine {
                 line: watchdog.take_fatal().unwrap_or_default(),
                 out_tail: out_tail.unwrap_or_default(),
@@ -478,14 +496,19 @@ pub(crate) async fn run_danser_attempt(
             })
         }
         SelectStop::Exit(Ok(status)) => {
-            // Drain stdio BEFORE checking watchdog.take_fatal() so fatal log lines written
-            // right before exit are never missed.
-            let (out_tail, err_tail) = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
-            let fatal = watchdog.take_fatal();
-            if fatal.is_some() || !status.success() {
+            // If danser exited non-zero or already flagged a fatal line, terminate any
+            // surviving ffmpeg child holding inherited stdio pipes before draining.
+            if !status.success() || watchdog.take_fatal().is_some() {
                 terminate_danser_group(&mut child, pgid).await;
             }
             pgid_guard.disarm();
+            // Drain stdio BEFORE the final fatal check so trailing fatal lines are never missed.
+            let (out_tail, err_tail) = drain_or_abort_stdio(
+                stdout_guard.0.take().expect("stdout handle"),
+                stderr_guard.0.take().expect("stderr handle"),
+            )
+            .await;
+            let fatal = watchdog.take_fatal();
             let out_tail = out_tail.unwrap_or_default();
             let err_tail = err_tail.unwrap_or_default();
             if let Some(line) = fatal {
@@ -509,13 +532,21 @@ pub(crate) async fn run_danser_attempt(
         SelectStop::Exit(Err(err)) => {
             terminate_danser_group(&mut child, pgid).await;
             pgid_guard.disarm();
-            let _ = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
+            let _ = drain_or_abort_stdio(
+                stdout_guard.0.take().expect("stdout handle"),
+                stderr_guard.0.take().expect("stderr handle"),
+            )
+            .await;
             Err(Report::from(err).wrap_err("failed to run danser command"))
         }
         SelectStop::TotalTimeout => {
             terminate_danser_group(&mut child, pgid).await;
             pgid_guard.disarm();
-            let (out_tail, err_tail) = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
+            let (out_tail, err_tail) = drain_or_abort_stdio(
+                stdout_guard.0.take().expect("stdout handle"),
+                stderr_guard.0.take().expect("stderr handle"),
+            )
+            .await;
             Ok(DanserAttemptOutcome::TotalTimeout {
                 out_tail: out_tail.unwrap_or_default(),
                 err_tail: err_tail.unwrap_or_default(),
@@ -527,7 +558,11 @@ pub(crate) async fn run_danser_attempt(
         } => {
             terminate_danser_group(&mut child, pgid).await;
             pgid_guard.disarm();
-            let (out_tail, err_tail) = drain_or_abort_stdio(stdout_handle, stderr_handle).await;
+            let (out_tail, err_tail) = drain_or_abort_stdio(
+                stdout_guard.0.take().expect("stdout handle"),
+                stderr_guard.0.take().expect("stderr handle"),
+            )
+            .await;
             Ok(DanserAttemptOutcome::Stalled {
                 idle_secs,
                 saw_progress,
@@ -684,6 +719,7 @@ async fn drain_or_abort_stdio<T>(
 pub(crate) async fn cleanup_danser_intermediate(replays_dir: impl AsRef<Path>, filename: &str) {
     let replays_dir = replays_dir.as_ref();
     let _ = tokio::fs::remove_file(replays_dir.join(format!("{filename}.mp4"))).await;
+    let _ = tokio::fs::remove_file(replays_dir.join(format!("{filename}.clamp.mp4"))).await;
     let _ = tokio::fs::remove_dir_all(replays_dir.join(format!("{filename}_temp"))).await;
 }
 

@@ -105,24 +105,30 @@ pub fn render_miss_png(
         }
     }
 
-    // Collect visible neighbor objects within ±time_window_ms
+    // Collect visible neighbor objects within ±time_window_ms (including long active sliders)
     let focus_t = miss.time;
-    let max_dt = opts.time_window_ms;
+    let max_dt = if opts.time_window_ms.is_finite() {
+        opts.time_window_ms.clamp(50.0, 10_000.0)
+    } else {
+        1000.0
+    };
     let mut visible_objs: Vec<usize> = Vec::new();
     for (idx, obj) in map.objects.iter().enumerate() {
         if matches!(obj.kind, HitObjectKind::Spinner) {
             continue;
         }
-        if (obj.start_time - focus_t).abs() <= max_dt
+        let overlaps_window = obj.start_time <= focus_t + max_dt && obj.end_time >= focus_t - max_dt;
+        if overlaps_window
             && (in_bounds(Point::new(obj.x, obj.y), map.radius * 1.5)
                 || in_bounds(Point::new(obj.end_x, obj.end_y), map.radius * 1.5))
         {
             visible_objs.push(idx);
         }
     }
-    // Ensure focused object is always included
+    // Ensure focused object is always included in chronological order
     if !visible_objs.contains(&miss.object_index) && miss.object_index < map.objects.len() {
         visible_objs.push(miss.object_index);
+        visible_objs.sort_unstable();
     }
 
     let r_px = map.radius * px_per_osu;

@@ -83,7 +83,13 @@ impl Pagination {
         };
 
         ctx.paginations.own(msg).await.insert(pagination);
-        Self::spawn_timeout(Arc::clone(&ctx), rx, msg, channel);
+        Self::spawn_timeout(
+            Arc::clone(&ctx),
+            rx,
+            msg,
+            channel,
+            command.token.clone(),
+        );
 
         if let Err(err) = command.update(&ctx, &msg_builder).await {
             ctx.paginations.lock(&msg).await.remove();
@@ -113,27 +119,50 @@ impl Pagination {
         mut rx: Receiver<()>,
         msg: Id<MessageMarker>,
         channel: Id<ChannelMarker>,
+        interaction_token: String,
     ) {
         static IDLE_TIMEOUT: Duration =
             Duration::from_secs(crate::core::events::interaction::COMPONENT_IDLE_TIMEOUT_SECS);
+        static HARD_CAP: Duration =
+            Duration::from_secs(crate::core::events::interaction::COMPONENT_HARD_CAP_SECS);
 
         tokio::spawn(async move {
+            let hard_deadline = tokio::time::Instant::now() + HARD_CAP;
             loop {
-                tokio::select! {
-                    res = rx.changed() => if res.is_ok() { continue } else { return },
-                    _ = sleep(IDLE_TIMEOUT) => {
-                        let pagination_active = ctx.paginations.lock(&msg).await.remove().is_some();
-
-                        if pagination_active {
-                            let builder = MessageBuilder::new().components(Vec::new());
-
-                            if let Err(err) = (msg, channel).update(&ctx, &builder).await {
-                                warn!("failed to remove components: {err:?}");
+                let remaining = hard_deadline.saturating_duration_since(tokio::time::Instant::now());
+                let wait = remaining.min(IDLE_TIMEOUT);
+                let timed_out = if wait.is_zero() {
+                    true
+                } else {
+                    tokio::select! {
+                        res = rx.changed() => {
+                            if res.is_ok() {
+                                false
+                            } else {
+                                return;
                             }
                         }
+                        _ = sleep(wait) => true,
+                    }
+                };
+                if timed_out {
+                    let pagination_active = ctx.paginations.lock(&msg).await.remove().is_some();
 
-                        return;
-                    },
+                    if pagination_active
+                        && ctx
+                            .interaction()
+                            .update_response(&interaction_token)
+                            .components(Some(&[]))
+                            .await
+                            .is_err()
+                    {
+                        let builder = MessageBuilder::new().components(Vec::new());
+                        if let Err(err) = (msg, channel).update(&ctx, &builder).await {
+                            warn!("failed to remove components: {err:?}");
+                        }
+                    }
+
+                    return;
                 }
             }
         });

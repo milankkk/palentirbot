@@ -12,6 +12,9 @@ use crate::{
 
 use self::{add::*, list::*, remove::*};
 
+pub(super) static SKIN_MUTATION_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
 mod add;
 mod list;
 mod remove;

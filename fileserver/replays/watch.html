@@ -40,12 +40,18 @@
 {{- $acc := index $meta "accuracy" -}}
 {{- $mods := toString (or (index $meta "mods") "") -}}
 {{- $grade := toString (or (index $meta "grade") "") -}}
-{{- $scheme := "https" -}}
-{{- $host := or .Req.Host "localhost" -}}
-{{- if regexMatch "^(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$" $host -}}
-  {{- $scheme = "http" -}}
+{{- $envBase := trimSuffix "/" (env "PUBLIC_REPLAY_BASE_URL") -}}
+{{- $base := "" -}}
+{{- if and $envBase (regexMatch "^https?://[A-Za-z0-9._:\\[\\]-]+$" $envBase) -}}
+  {{- $base = $envBase -}}
+{{- else -}}
+  {{- $scheme := "https" -}}
+  {{- $host := or .Req.Host "localhost" -}}
+  {{- if regexMatch "^(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?$" $host -}}
+    {{- $scheme = "http" -}}
+  {{- end -}}
+  {{- $base = printf "%s://%s" $scheme $host -}}
 {{- end -}}
-{{- $base := printf "%s://%s" $scheme $host -}}
 {{- $rawShortId := toString (or (index $meta "short_id") "") -}}
 {{- $shortId := "" -}}
 {{- if regexMatch "^[a-z0-9]{6,16}$" $rawShortId -}}

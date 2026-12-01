@@ -17,7 +17,7 @@ use self::{
 pub(crate) use self::component::{
     clear_interaction_component_expiry, clear_pp_select, last_pp_select_activity,
     spawn_interaction_component_expiry, touch_interaction_component_expiry, wait_idle_expiry,
-    COMPONENT_IDLE_TIMEOUT_SECS,
+    COMPONENT_HARD_CAP_SECS, COMPONENT_IDLE_TIMEOUT_SECS,
 };
 
 mod autocomplete;

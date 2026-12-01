@@ -105,6 +105,7 @@ pub enum SetupPrevent {
 pub struct SetupPreventAi {
     /// Block or allow AI (omit to toggle)
     pub mode: Option<PreventAiMode>,
+    #[command(channel_types = "guild_text guild_announcement guild_forum guild_public_thread guild_private_thread")]
     /// Target channel (defaults to the current channel)
     pub channel: Option<Id<ChannelMarker>>,
 }

@@ -19,6 +19,8 @@ pub struct CachedRender {
     pub watch_url: String,
     #[serde(default)]
     pub video_url: Option<String>,
+    #[serde(default)]
+    pub thumbnail_url: Option<String>,
     pub created_at: i64,
 }
 

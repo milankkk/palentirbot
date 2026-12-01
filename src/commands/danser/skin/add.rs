@@ -59,7 +59,11 @@ pub(crate) fn sanitize_skin_dir_name(raw: &str) -> String {
         return "skin".to_owned();
     }
 
-    let clamped: String = trimmed.chars().take(80).collect();
+    let mut byte_end = trimmed.len().min(80);
+    while byte_end > 0 && !trimmed.is_char_boundary(byte_end) {
+        byte_end -= 1;
+    }
+    let clamped = &trimmed[..byte_end];
     let final_trimmed = clamped.trim_matches(|c: char| c.is_whitespace() || c == '.' || c == '_');
     if final_trimmed.is_empty() || final_trimmed == "." || final_trimmed == ".." {
         "skin".to_owned()
@@ -164,57 +168,16 @@ pub async fn add(
         }
     };
 
-    let mut builder = MessageBuilder::new().embed("Generating skin name...");
+    let mut builder = MessageBuilder::new().embed("Extracting...");
     command.update(&ctx, &builder).await?;
 
     let skins_root = BotConfig::get().paths.skins();
-    let mut skin_file = skins_root.clone();
-
-    let existing_lower: std::collections::HashSet<String> = {
-        let mut skin_list = ctx.skin_list();
-        let skins = skin_list.get()?;
-        skins
-            .iter()
-            .map(|s| s.to_string_lossy().to_ascii_lowercase())
-            .collect()
-    };
-
-    let target_name = if !existing_lower.contains(&filename.to_ascii_lowercase())
-        && !tokio::fs::try_exists(skins_root.join(&filename))
-            .await
-            .unwrap_or(false)
-    {
-        filename.clone()
-    } else {
-        let mut suffix = 1usize;
-        loop {
-            let candidate = format!("{filename}_{suffix}");
-            if !existing_lower.contains(&candidate.to_ascii_lowercase())
-                && !tokio::fs::try_exists(skins_root.join(&candidate))
-                    .await
-                    .unwrap_or(false)
-            {
-                break candidate;
-            }
-            suffix += 1;
-        }
-    };
-    skin_file.push(&target_name);
-
-    if skin_file.parent() != Some(skins_root.as_path()) {
-        let _ = command.error(&ctx, "Invalid target skin directory.").await;
-        eyre::bail!("resolved skin path {:?} escapes {:?}", skin_file, skins_root);
-    }
-
-    builder = builder.embed("Extracting...");
-    command.update(&ctx, &builder).await?;
 
     const MAX_UNCOMPRESSED_SKIN_BYTES: u64 = 512 * 1024 * 1024; // 512 MB
     const MAX_SKIN_ENTRIES: usize = 5_000;
     let staging_seq = FLATTEN_SEQ.fetch_add(1, Ordering::Relaxed);
     let staging_dir = skins_root.join(format!(".tmp_skin_{staging_seq}"));
     let staging_dir_clone = staging_dir.clone();
-    let skin_file_clone = skin_file.clone();
     let skins_root_clone = skins_root.clone();
     let extract_res = tokio::task::spawn_blocking(move || -> Result<bool, Report> {
         extract_zip_safely(
@@ -240,17 +203,6 @@ pub async fn add(
             }
             return Ok(false);
         }
-
-        if skin_file_clone.exists() {
-            let _ = fs::remove_dir_all(&staging_dir_clone);
-            eyre::bail!("target skin directory `{skin_file_clone:?}` already exists");
-        }
-
-        fs::rename(&staging_dir_clone, &skin_file_clone).with_context(|| {
-            format!(
-                "failed moving validated skin from {staging_dir_clone:?} to {skin_file_clone:?}"
-            )
-        })?;
 
         Ok(true)
     })
@@ -278,6 +230,60 @@ pub async fn add(
         }
     }
 
+    // Serialize target name allocation, atomic move into place, and skin cache refresh.
+    let _skin_guard = super::SKIN_MUTATION_LOCK.lock().await;
+    let existing_lower_res: Result<std::collections::HashSet<String>> = {
+        let mut skin_list = ctx.skin_list();
+        skin_list.get().map(|skins| {
+            skins
+                .iter()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                .collect()
+        })
+    };
+    let existing_lower = match existing_lower_res {
+        Ok(set) => set,
+        Err(err) => {
+            let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+            let _ = command.error(&ctx, GENERAL_ISSUE).await;
+            return Err(err.wrap_err("failed reading installed skin list"));
+        }
+    };
+
+    let target_name = if !existing_lower.contains(&filename.to_ascii_lowercase())
+        && !tokio::fs::try_exists(skins_root.join(&filename))
+            .await
+            .unwrap_or(false)
+    {
+        filename.clone()
+    } else {
+        let mut suffix = 1usize;
+        loop {
+            let candidate = format!("{filename}_{suffix}");
+            if !existing_lower.contains(&candidate.to_ascii_lowercase())
+                && !tokio::fs::try_exists(skins_root.join(&candidate))
+                    .await
+                    .unwrap_or(false)
+            {
+                break candidate;
+            }
+            suffix += 1;
+        }
+    };
+    let skin_file = skins_root.join(&target_name);
+    if skin_file.parent() != Some(skins_root.as_path()) {
+        let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+        let _ = command.error(&ctx, "Invalid target skin directory.").await;
+        eyre::bail!("resolved skin path {:?} escapes {:?}", skin_file, skins_root);
+    }
+    if let Err(err) = tokio::fs::rename(&staging_dir, &skin_file).await {
+        let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+        let _ = command.error(&ctx, GENERAL_ISSUE).await;
+        return Err(Report::from(err).wrap_err(format!(
+            "failed moving validated skin from {staging_dir:?} to {skin_file:?}"
+        )));
+    }
+
     // Reset the skin list cache and look up the exact sorted 1-based index
     ctx.skin_list().clear();
     let idx = {
@@ -289,6 +295,7 @@ pub async fn add(
                 .map(|i| i + 1)
         })
     };
+    drop(_skin_guard);
 
     let content = match idx {
         Some(i) => format!("Added skin `{target_name}` to list at index `{i}`"),

@@ -28,7 +28,6 @@ enum Site {
 }
 
 pub struct CustomClient {
-    client: Client,
     upload_client: Client,
     ratelimiters: [LeakyBucket; 7],
     upload: UploadData,
@@ -54,13 +53,6 @@ pub const MAX_SKIN_BYTES: usize = 150 * 1024 * 1024;
 
 impl CustomClient {
     pub fn new() -> Self {
-        let client = Client::builder()
-            .user_agent(MY_USER_AGENT)
-            .connect_timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("failed to create reqwest CustomClient");
-
         let upload_client = Client::builder()
             .user_agent(MY_USER_AGENT)
             .no_proxy()
@@ -89,11 +81,28 @@ impl CustomClient {
         ];
 
         Self {
-            client,
             upload_client,
             ratelimiters,
             upload: UploadData::from(BotConfig::get()),
         }
+    }
+
+    fn build_ssrf_pinned_client(
+        target: &crate::util::ssrf::ValidatedTarget,
+        timeout: Duration,
+    ) -> Result<Client> {
+        let mut builder = Client::builder()
+            .user_agent(MY_USER_AGENT)
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none());
+        if !target.pinned_addrs.is_empty() && target.host.parse::<std::net::IpAddr>().is_err() {
+            builder = builder.resolve_to_addrs(&target.host, &target.pinned_addrs);
+        }
+        builder
+            .build()
+            .context("failed to build SSRF-safe HTTP client")
     }
 
     async fn ratelimit(&self, site: Site) {
@@ -160,10 +169,9 @@ impl CustomClient {
                 .checked_duration_since(tokio::time::Instant::now())
                 .ok_or_else(|| eyre::eyre!("timed out requesting {redacted_url}"))?;
 
-            let response = self
-                .client
+            let client = Self::build_ssrf_pinned_client(&target, remaining)?;
+            let response = client
                 .get(target.url.clone())
-                .timeout(remaining)
                 .send()
                 .await
                 .with_context(|| format!("failed to receive GET response from {redacted_url}"))?;
@@ -227,18 +235,7 @@ impl CustomClient {
             let remaining = deadline
                 .checked_duration_since(tokio::time::Instant::now())
                 .ok_or_else(|| eyre::eyre!("timed out downloading skin from {redacted}"))?;
-            let mut client_builder = Client::builder()
-                .user_agent(MY_USER_AGENT)
-                .no_proxy()
-                .connect_timeout(Duration::from_secs(10))
-                .timeout(remaining)
-                .redirect(reqwest::redirect::Policy::none());
-            if !target.pinned_addrs.is_empty() && target.host.parse::<std::net::IpAddr>().is_err() {
-                client_builder = client_builder.resolve_to_addrs(&target.host, &target.pinned_addrs);
-            }
-            let client = client_builder
-                .build()
-                .context("failed to build SSRF-safe download client")?;
+            let client = Self::build_ssrf_pinned_client(&target, remaining)?;
 
             let response = client
                 .get(target.url.clone())
@@ -426,26 +423,27 @@ impl CustomClient {
         if !matches!(parsed.scheme(), "http" | "https") {
             return false;
         }
-        let same_as_upload = reqwest::Url::parse(self.upload.url)
-            .ok()
-            .is_some_and(|u| u.host_str() == parsed.host_str());
-        if !same_as_upload
-            && crate::util::ssrf::validate_and_resolve_url(url)
+        let same_as_upload = reqwest::Url::parse(self.upload.url).ok().is_some_and(|u| {
+            u.scheme() == parsed.scheme()
+                && u.host_str() == parsed.host_str()
+                && u.port_or_known_default() == parsed.port_or_known_default()
+        });
+        let resp = if same_as_upload {
+            self.upload_client
+                .head(parsed)
+                .timeout(Duration::from_secs(3))
+                .send()
                 .await
-                .is_err()
-        {
-            return false;
-        }
-        let Ok(resp) = self
-            .client
-            .head(parsed)
-            .timeout(Duration::from_secs(3))
-            .send()
-            .await
-        else {
-            return false;
+        } else {
+            let Ok(target) = crate::util::ssrf::validate_and_resolve_url(url).await else {
+                return false;
+            };
+            let Ok(client) = Self::build_ssrf_pinned_client(&target, Duration::from_secs(3)) else {
+                return false;
+            };
+            client.head(target.url).send().await
         };
-        resp.status().is_success()
+        resp.is_ok_and(|r| r.status().is_success())
     }
 }
 

@@ -50,9 +50,10 @@ CREDENTIALS_FILE="${TARGET_DIR}/settings/credentials.json"
 
 if [ ! -f "${SETTINGS_FILE}" ]; then
     echo "[danser-setup] Generating default Danser settings..."
+    ABS_DIR="$(cd "${TARGET_DIR}" && pwd)"
     (
-        cd "${TARGET_DIR}"
-        export LD_LIBRARY_PATH="${TARGET_DIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        cd "${ABS_DIR}"
+        export LD_LIBRARY_PATH="${ABS_DIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
         if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
             xvfb-run -a -s "-screen 0 1920x1080x24" ./danser -noupdatecheck -settings=default >/dev/null 2>&1 || true
         else
@@ -63,7 +64,6 @@ if [ ! -f "${SETTINGS_FILE}" ]; then
     if [ -f "${SETTINGS_FILE}" ]; then
         echo "[danser-setup] Configuring paths in ${SETTINGS_FILE}..."
         # Set absolute paths for Songs, Skins, Replays, and OutputDir
-        ABS_DIR="$(cd "${TARGET_DIR}" && pwd)"
         SAFE_ABS_DIR=${ABS_DIR//\\/\\\\}
         SAFE_ABS_DIR=${SAFE_ABS_DIR//&/\\&}
         SAFE_ABS_DIR=${SAFE_ABS_DIR//|/\\|}

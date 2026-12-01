@@ -202,7 +202,7 @@ pub(crate) async fn create_discord_link_url(
     Ok((url, token_hash))
 }
 
-pub(crate) async fn handle_osu_login(req: &HttpRequest) -> HttpResponse {
+pub(crate) async fn handle_osu_login(ctx: &Context, req: &HttpRequest) -> HttpResponse {
     let oauth = load_oauth_config();
     let secure = should_set_secure_cookie(req, &oauth.redirect_uri);
     let return_to = query_param(&req.query, "return_to")
@@ -214,8 +214,12 @@ pub(crate) async fn handle_osu_login(req: &HttpRequest) -> HttpResponse {
         Ok(s) => s,
         Err(err) => {
             warn!(?err, "Failed to generate OAuth state token");
-            return HttpResponse::redirect(
-                append_query_param(&return_to, "auth_error", "rng_failed"),
+            return auth_outcome_response(
+                ctx,
+                &append_query_param(&return_to, "auth_error", "rng_failed"),
+                500,
+                "Login Failed",
+                "Could not start osu! login right now. Please try again in a moment.",
                 Vec::new(),
             );
         }
@@ -327,7 +331,7 @@ pub(crate) async fn handle_discord_link_page(ctx: &Context, req: &HttpRequest) -
         None => format!("Discord ID {}", pending.discord_id),
     };
     let cancel_link = if ctx.web_enabled() {
-        "<a href=\"/config\">Cancel</a>"
+        "<a href=\"/config\" rel=\"noreferrer\">Cancel</a>"
     } else {
         ""
     };
@@ -470,21 +474,37 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
     };
 
     if let Some(err_code) = query_param(&req.query, "error") {
-        let code = if err_code == "access_denied" {
-            "cancelled"
+        let (code, title, msg) = if err_code == "access_denied" {
+            (
+                "cancelled",
+                "Login Cancelled",
+                "You cancelled osu! authorization. You can close this tab.",
+            )
         } else {
-            "oauth_denied"
+            (
+                "oauth_denied",
+                "Authorization Denied",
+                "osu! authorization did not complete. Please try again.",
+            )
         };
-        return HttpResponse::redirect(
-            append_query_param(&return_to, "auth_error", code),
+        return auth_outcome_response(
+            &ctx,
+            &append_query_param(&return_to, "auth_error", code),
+            400,
+            title,
+            msg,
             vec![clear_state, clear_link],
         );
     }
 
     let Some(expected_state) = expected_state else {
         warn!("osu! OAuth callback missing state cookie");
-        return HttpResponse::redirect(
-            append_query_param(&return_to, "auth_error", "invalid_state"),
+        return auth_outcome_response(
+            &ctx,
+            &append_query_param(&return_to, "auth_error", "invalid_state"),
+            400,
+            "Session Expired",
+            "Your OAuth session cookie expired or was missing. Please start /link again.",
             vec![clear_state, clear_link],
         );
     };
@@ -494,16 +514,24 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
         || !constant_time_eq(expected_state.as_bytes(), received_state.as_bytes())
     {
         warn!("osu! OAuth callback state mismatch");
-        return HttpResponse::redirect(
-            append_query_param(&return_to, "auth_error", "invalid_state"),
+        return auth_outcome_response(
+            &ctx,
+            &append_query_param(&return_to, "auth_error", "invalid_state"),
+            400,
+            "Invalid State",
+            "OAuth state validation failed. Please start /link again.",
             vec![clear_state, clear_link],
         );
     }
 
     let Some(code) = query_param(&req.query, "code").filter(|c| !c.is_empty() && c.len() <= 2048)
     else {
-        return HttpResponse::redirect(
-            append_query_param(&return_to, "auth_error", "missing_code"),
+        return auth_outcome_response(
+            &ctx,
+            &append_query_param(&return_to, "auth_error", "missing_code"),
+            400,
+            "Missing Authorization Code",
+            "osu! did not return an authorization code. Please try again.",
             vec![clear_state, clear_link],
         );
     };
@@ -535,8 +563,12 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
         Ok(r) => r,
         Err(err) => {
             warn!(?err, "osu! OAuth token exchange request failed");
-            return HttpResponse::redirect(
-                append_query_param(&return_to, "auth_error", "token_exchange"),
+            return auth_outcome_response(
+                &ctx,
+                &append_query_param(&return_to, "auth_error", "token_exchange"),
+                502,
+                "osu! Login Failed",
+                "Could not contact osu! to complete login. Please try again in a moment.",
                 vec![clear_state, clear_link],
             );
         }
@@ -547,8 +579,12 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
         let err_text = token_resp.text().await.unwrap_or_default();
         let preview: String = err_text.chars().take(240).collect();
         warn!(%status, body = %preview, redirect_uri = %oauth.redirect_uri, "osu! OAuth token exchange rejected");
-        return HttpResponse::redirect(
-            append_query_param(&return_to, "auth_error", "token_exchange"),
+        return auth_outcome_response(
+            &ctx,
+            &append_query_param(&return_to, "auth_error", "token_exchange"),
+            502,
+            "osu! Login Rejected",
+            "osu! rejected the OAuth token exchange. Please run /link again.",
             vec![clear_state, clear_link],
         );
     }
@@ -557,8 +593,12 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
         Ok(t) if !t.access_token.is_empty() => t,
         Ok(_) | Err(_) => {
             warn!("osu! OAuth token response missing access_token");
-            return HttpResponse::redirect(
-                append_query_param(&return_to, "auth_error", "token_exchange"),
+            return auth_outcome_response(
+                &ctx,
+                &append_query_param(&return_to, "auth_error", "token_exchange"),
+                502,
+                "osu! Login Failed",
+                "Received an invalid response from osu!. Please try again.",
                 vec![clear_state, clear_link],
             );
         }
@@ -575,15 +615,23 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
             warn!(status = %r.status(), "osu! /api/v2/me/osu returned non-success");
-            return HttpResponse::redirect(
-                append_query_param(&return_to, "auth_error", "profile_fetch"),
+            return auth_outcome_response(
+                &ctx,
+                &append_query_param(&return_to, "auth_error", "profile_fetch"),
+                502,
+                "Profile Fetch Failed",
+                "Could not fetch your osu! profile. Please try again.",
                 vec![clear_state, clear_link],
             );
         }
         Err(err) => {
             warn!(?err, "osu! /api/v2/me/osu request failed");
-            return HttpResponse::redirect(
-                append_query_param(&return_to, "auth_error", "profile_fetch"),
+            return auth_outcome_response(
+                &ctx,
+                &append_query_param(&return_to, "auth_error", "profile_fetch"),
+                502,
+                "Profile Fetch Failed",
+                "Could not fetch your osu! profile. Please try again.",
                 vec![clear_state, clear_link],
             );
         }
@@ -593,8 +641,12 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
         Ok(m) => m,
         Err(err) => {
             warn!(?err, "Failed decoding osu! /api/v2/me/osu JSON");
-            return HttpResponse::redirect(
-                append_query_param(&return_to, "auth_error", "profile_fetch"),
+            return auth_outcome_response(
+                &ctx,
+                &append_query_param(&return_to, "auth_error", "profile_fetch"),
+                502,
+                "Profile Fetch Failed",
+                "Received invalid profile data from osu!. Please try again.",
                 vec![clear_state, clear_link],
             );
         }
@@ -604,8 +656,12 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
         Ok(t) => t,
         Err(err) => {
             warn!(?err, "Failed generating session token");
-            return HttpResponse::redirect(
-                append_query_param(&return_to, "auth_error", "server_error"),
+            return auth_outcome_response(
+                &ctx,
+                &append_query_param(&return_to, "auth_error", "server_error"),
+                500,
+                "Server Error",
+                "Failed to initialize session. Please try again.",
                 vec![clear_state, clear_link],
             );
         }
@@ -620,8 +676,12 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
         .await
     {
         warn!(?err, osu_user_id = me.id, "Failed upserting web_user_profiles");
-        return HttpResponse::redirect(
-            append_query_param(&return_to, "auth_error", "db_error"),
+        return auth_outcome_response(
+            &ctx,
+            &append_query_param(&return_to, "auth_error", "db_error"),
+            500,
+            "Temporary Database Error",
+            "Could not save your profile right now. Please try again in a moment.",
             vec![clear_state, clear_link],
         );
     }
@@ -632,8 +692,12 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
         .await
     {
         warn!(?err, osu_user_id = me.id, "Failed creating web_session");
-        return HttpResponse::redirect(
-            append_query_param(&return_to, "auth_error", "db_error"),
+        return auth_outcome_response(
+            &ctx,
+            &append_query_param(&return_to, "auth_error", "db_error"),
+            500,
+            "Temporary Database Error",
+            "Could not create a session right now. Please try again in a moment.",
             vec![clear_state, clear_link],
         );
     }
@@ -855,7 +919,63 @@ pub(crate) async fn handle_logout(ctx: &Context, req: &HttpRequest) -> HttpRespo
     resp
 }
 
+fn configured_public_origin() -> Option<String> {
+    std::env::var("OSU_WEB_OAUTH_REDIRECT_URI")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(|uri| public_site_origin(&uri))
+        .or_else(|| {
+            std::env::var("PUBLIC_BASE_URL")
+                .ok()
+                .or_else(|| std::env::var("PUBLIC_REPLAY_BASE_URL").ok())
+                .map(|s| s.trim().trim_end_matches('/').to_owned())
+                .filter(|s| !s.is_empty())
+        })
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let bare = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        host.split(':').next().unwrap_or(host)
+    };
+    bare.eq_ignore_ascii_case("localhost") || bare == "127.0.0.1" || bare == "::1"
+}
+
+fn host_matches_configured_or_loopback(host: &str, configured_origin: Option<&str>) -> bool {
+    if is_loopback_host(host) {
+        return true;
+    }
+    let Some(origin) = configured_origin else {
+        return true;
+    };
+    let expected_host = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+        .unwrap_or(origin)
+        .split('/')
+        .next()
+        .unwrap_or("");
+    !expected_host.is_empty() && host.eq_ignore_ascii_case(expected_host)
+}
+
 pub(crate) fn passes_same_origin_check(req: &HttpRequest) -> bool {
+    let configured = configured_public_origin();
+    passes_same_origin_check_with_origin(req, configured.as_deref())
+}
+
+fn passes_same_origin_check_with_origin(
+    req: &HttpRequest,
+    configured_origin: Option<&str>,
+) -> bool {
+    let Some(host) = req.host.as_deref().map(str::trim).filter(|h| !h.is_empty()) else {
+        return false;
+    };
+    if !host_matches_configured_or_loopback(host, configured_origin) {
+        return false;
+    }
+
     let mut verified_same_origin = false;
 
     if let Some(sfs) = req.sec_fetch_site.as_deref() {
@@ -867,13 +987,11 @@ pub(crate) fn passes_same_origin_check(req: &HttpRequest) -> bool {
     }
 
     if let Some(origin) = req.origin.as_deref() {
-        let Some(host) = req.host.as_deref().map(str::trim).filter(|h| !h.is_empty()) else {
-            return false;
-        };
         let expected_https = req
             .forwarded_proto
             .as_deref()
-            .is_some_and(|p| p.eq_ignore_ascii_case("https"));
+            .is_some_and(|p| p.eq_ignore_ascii_case("https"))
+            || configured_origin.is_some_and(|o| o.starts_with("https://") && !is_loopback_host(host));
         let trimmed_origin = origin.trim();
         let origin_authority = if expected_https {
             trimmed_origin.strip_prefix("https://")
@@ -902,11 +1020,7 @@ pub(crate) fn passes_same_origin_check(req: &HttpRequest) -> bool {
         verified_same_origin = true;
     }
 
-    if req.via_proxy && !verified_same_origin {
-        return false;
-    }
-
-    true
+    verified_same_origin
 }
 
 fn sanitize_return_to(raw: &str) -> String {
@@ -1076,7 +1190,7 @@ pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
     }
     padded.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in padded.chunks_exact(64) {
+    for chunk in padded.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for i in 0..16 {
             w[i] = u32::from_be_bytes([
@@ -1180,12 +1294,11 @@ mod tests {
         assert!(prod_state.starts_with("__Host-osu_oauth_state=st123.%2Fconfig; Path=/; HttpOnly;"));
         assert!(prod_state.ends_with("; Secure"));
 
-        let make_req = |origin: Option<&str>, host: Option<&str>, sfs: Option<&str>, via_proxy: bool| HttpRequest {
+        let make_req = |origin: Option<&str>, host: Option<&str>, sfs: Option<&str>| HttpRequest {
             method: "POST".to_owned(),
             path: "/api/auth/logout".to_owned(),
             query: String::new(),
             client_ip: "198.51.100.10".to_owned(),
-            via_proxy,
             cookie: None,
             origin: origin.map(str::to_owned),
             host: host.map(str::to_owned),
@@ -1194,33 +1307,46 @@ mod tests {
             range: None,
             body: Vec::new(),
         };
-        assert!(passes_same_origin_check(&make_req(
+        assert!(passes_same_origin_check_with_origin(
+            &make_req(
+                Some("https://replays.example.com"),
+                Some("replays.example.com"),
+                Some("same-origin"),
+            ),
             Some("https://replays.example.com"),
-            Some("replays.example.com"),
-            Some("same-origin"),
-            true,
-        )));
+        ));
         // Sibling subdomain (`same-site`) MUST be rejected
-        assert!(!passes_same_origin_check(&make_req(
-            Some("https://other.example.com"),
-            Some("replays.example.com"),
-            Some("same-site"),
-            true,
-        )));
+        assert!(!passes_same_origin_check_with_origin(
+            &make_req(
+                Some("https://other.example.com"),
+                Some("replays.example.com"),
+                Some("same-site"),
+            ),
+            Some("https://replays.example.com"),
+        ));
         // Sandboxed iframe (`Origin: null`) MUST be rejected
-        assert!(!passes_same_origin_check(&make_req(
-            Some("null"),
-            Some("replays.example.com"),
-            None,
-            true,
-        )));
-        // Proxied POST missing both Origin and Sec-Fetch-Site MUST be rejected
-        assert!(!passes_same_origin_check(&make_req(
-            None,
-            Some("replays.example.com"),
-            None,
-            true,
-        )));
+        assert!(!passes_same_origin_check_with_origin(
+            &make_req(
+                Some("null"),
+                Some("replays.example.com"),
+                None,
+            ),
+            Some("https://replays.example.com"),
+        ));
+        // Missing both Origin and Sec-Fetch-Site MUST be rejected
+        assert!(!passes_same_origin_check_with_origin(
+            &make_req(None, Some("replays.example.com"), None),
+            Some("https://replays.example.com"),
+        ));
+        // Unrecognized Host MUST be rejected when public origin is configured
+        assert!(!passes_same_origin_check_with_origin(
+            &make_req(
+                Some("https://evil.example.com"),
+                Some("evil.example.com"),
+                Some("same-origin"),
+            ),
+            Some("https://replays.example.com"),
+        ));
 
         assert_eq!(
             query_param("code=abc%20123&state=xyz", "code"),

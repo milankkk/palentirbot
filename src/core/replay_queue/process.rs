@@ -66,6 +66,7 @@ impl ReplayQueue {
         let config = BotConfig::get();
         sweep_stale_temp_dirs(&config.paths.songs()).await;
         sweep_stale_temp_dirs(&config.paths.skins()).await;
+        sweep_stale_render_artifacts(config).await;
         let danser_path = config.paths.danser().join("danser");
         if !tokio::fs::try_exists(&danser_path).await.unwrap_or(false) {
             warn!("danser binary not found at {danser_path:?}");
@@ -445,7 +446,7 @@ async fn process_single_replay(
                     derive_mp4_probe_url(&cached.watch_url, cached.video_url.as_deref());
                 if ctx.client().check_url_exists(&probe_url).await {
                     info!(key = %key, url = %cached.watch_url, "render cache hit");
-                    Some((cached.watch_url, cached.video_url))
+                    Some((cached.watch_url, cached.video_url, cached.thumbnail_url))
                 } else {
                     ctx.replay_queue.cache.remove(key).await;
                     None
@@ -460,9 +461,19 @@ async fn process_single_replay(
         None
     };
 
+    struct RemoveFileOnDrop(Option<std::path::PathBuf>);
+    impl Drop for RemoveFileOnDrop {
+        fn drop(&mut self) {
+            if let Some(p) = self.0.take() {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    let mut rendered_mp4_guard = RemoveFileOnDrop(None);
+
     let (link, video_url, thumb_url, rendered_mp4_path, adaptive_plan, uploaded_size_bytes) =
-        if let Some((watch_url, vid_url)) = cached_hit {
-            (watch_url, vid_url, None, None, None, None)
+        if let Some((watch_url, vid_url, cached_thumb)) = cached_hit {
+            (watch_url, vid_url, cached_thumb, None, None, None)
         } else {
             let adaptive_target_mb = adaptive_discord_max_mb();
             let estimated_secs = estimate_rendered_duration_secs(
@@ -781,6 +792,7 @@ async fn process_single_replay(
                 tracing::debug!("Failed to rename MP4 file: {err:?}");
                 new_filepath = old_filepath;
             }
+            rendered_mp4_guard.0 = Some(new_filepath.clone());
             let local_size_bytes = tokio::fs::metadata(&new_filepath).await.ok().map(|m| m.len());
 
             info!("Started upload to server");
@@ -936,6 +948,7 @@ async fn process_single_replay(
                             CachedRender {
                                 watch_url: uploaded_link.clone(),
                                 video_url: uploaded_video_url.clone(),
+                                thumbnail_url: uploaded_thumb_url.clone(),
                                 created_at,
                             },
                         )
@@ -988,9 +1001,10 @@ async fn process_single_replay(
             .map(|idx| watch_url[idx..].to_owned())
             .unwrap_or_else(|| watch_url.clone());
         let thumb = thumb_url.or_else(|| {
-            watch_path
-                .strip_prefix("/watch/")
-                .map(|slug| format!("/{slug}.jpg"))
+            video_url
+                .as_deref()
+                .and_then(|v| v.strip_suffix(".mp4"))
+                .map(|prefix| format!("{prefix}.jpg"))
         });
         let mut st = w.state.write().await;
         if !st.is_terminal() {
@@ -1097,6 +1111,7 @@ async fn process_single_replay(
         }
     }
 
+    rendered_mp4_guard.0 = None;
     if let Some(new_filepath) = rendered_mp4_path {
         if let Err(err) = tokio::fs::remove_file(&new_filepath).await {
             if err.kind() != std::io::ErrorKind::NotFound {
@@ -1192,26 +1207,46 @@ pub(crate) fn clamp_utf8_bytes(s: &str, max_bytes: usize) -> &str {
     s[..end].trim_end_matches(['_', '-'])
 }
 
+async fn sweep_stale_render_artifacts(config: &BotConfig) {
+    if let Ok(mut rd) = tokio::fs::read_dir(config.paths.downloads()).await {
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            let p = entry.path();
+            if p.extension().and_then(OsStr::to_str) == Some("osr") {
+                let _ = tokio::fs::remove_file(p).await;
+            }
+        }
+    }
+    if let Ok(mut rd) = tokio::fs::read_dir(config.paths.replays()).await {
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            let p = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.ends_with(".mp4") {
+                let _ = tokio::fs::remove_file(p).await;
+            } else if name.ends_with("_temp")
+                && tokio::fs::metadata(&p).await.is_ok_and(|m| m.is_dir())
+            {
+                let _ = tokio::fs::remove_dir_all(p).await;
+            }
+        }
+    }
+    let settings_dir = config.paths.danser().join("settings");
+    if let Ok(mut rd) = tokio::fs::read_dir(&settings_dir).await {
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("web_") && name.ends_with(".json") {
+                let _ = tokio::fs::remove_file(entry.path()).await;
+            }
+        }
+    }
+}
+
 pub(crate) fn derive_mp4_probe_url(watch_url: &str, video_url: Option<&str>) -> String {
     if let Some(url) = video_url {
         let trimmed = url.trim();
         if !trimmed.is_empty() {
             return trimmed.to_owned();
-        }
-    }
-    if let Some(pos) = watch_url.rfind("/watch/") {
-        let origin = &watch_url[..pos];
-        let rest = &watch_url[pos + "/watch/".len()..];
-        let stem = rest
-            .split(['?', '#'])
-            .next()
-            .unwrap_or(rest)
-            .trim_matches('/');
-        if !stem.is_empty() {
-            if stem.ends_with(".mp4") {
-                return format!("{origin}/{stem}");
-            }
-            return format!("{origin}/{stem}.mp4");
         }
     }
     watch_url.to_owned()
@@ -1225,7 +1260,7 @@ mod tests {
     fn test_derive_mp4_probe_url() {
         assert_eq!(
             derive_mp4_probe_url("https://cdn.example.com/watch/clip123", None),
-            "https://cdn.example.com/clip123.mp4"
+            "https://cdn.example.com/watch/clip123"
         );
         assert_eq!(
             derive_mp4_probe_url(

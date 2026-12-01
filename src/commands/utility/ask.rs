@@ -288,6 +288,7 @@ async fn try_enter_ai_queue(
 }
 
 async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result<()> {
+    let resolved_data = command.data.resolved.clone();
     let Ask {
         question,
         image,
@@ -295,8 +296,7 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
         ephemeral,
         search,
     } = Ask::from_interaction(command.input_data())?;
-    let resolved_question =
-        resolve_slash_user_mentions(&question, command.data.resolved.as_ref());
+    let resolved_question = resolve_slash_user_mentions(&question, resolved_data.as_ref());
     let is_ephemeral = ephemeral.unwrap_or(false);
 
     let user = command.user()?;
@@ -315,16 +315,18 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
 
     command.defer(&ctx, is_ephemeral).await?;
 
-    // Enter the fair FIFO AI queue BEFORE downloading attachments to avoid wasting bandwidth if rejected.
-    let ticket = match try_enter_ai_queue(&ctx, user.id).await {
-        Ok(ticket) => ticket,
-        Err(content) => {
+    let interaction_deadline = tokio::time::Instant::now() + Duration::from_secs(840);
+
+    // Reject if the AI queue is already full before downloading attachments, and download
+    // attachments before taking an active execution slot so network I/O never blocks other users.
+    if let Some(ai) = ctx.ai() {
+        if let Some(len) = ai.queue().full_len() {
             command
-                .update(&ctx, &MessageBuilder::new().content(content))
+                .update(&ctx, &MessageBuilder::new().content(format_queue_full(len)))
                 .await?;
             return Ok(());
         }
-    };
+    }
 
     let images = if let Some(ref att) = image {
         collect_images_from_attachments(&ctx, std::slice::from_ref(att)).await
@@ -363,6 +365,16 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
 
     let attached_file_names: Vec<String> = text_files.iter().map(|f| f.filename.clone()).collect();
 
+    let ticket = match try_enter_ai_queue(&ctx, user.id).await {
+        Ok(ticket) => ticket,
+        Err(content) => {
+            command
+                .update(&ctx, &MessageBuilder::new().content(content))
+                .await?;
+            return Ok(());
+        }
+    };
+
     let position = ticket.position();
     if position > 0 {
         let content = format!("⏳ Waiting in AI queue (position #{position})...");
@@ -370,8 +382,11 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
         let _ = command.update(&ctx, &builder).await;
     }
 
-    // Wait until it is this request's turn (bounded well within Discord's 15-minute token lifetime)
-    let _permit = match tokio::time::timeout(Duration::from_secs(720), ticket.wait()).await {
+    // Wait until it is this request's turn, sharing a single deadline under Discord's 15-minute token limit.
+    let wait_budget = interaction_deadline
+        .saturating_duration_since(tokio::time::Instant::now())
+        .min(Duration::from_secs(720));
+    let _permit = match tokio::time::timeout(wait_budget, ticket.wait()).await {
         Ok(permit) => permit,
         Err(_) => {
             let _ = command
@@ -392,23 +407,31 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
         String::new(),
     );
 
-    let res = execute_ai_question_with_options(
-        &ctx,
-        command.guild_id,
-        command.channel_id,
-        user.id,
-        &user.name,
-        &resolved_question,
-        AiQuestionOptions {
-            raw_user_text: Some(&question),
-            images,
-            text_files,
-            search_mode: search.map(Into::into).unwrap_or(SearchMode::Auto),
-            stream_tx: Some(stream_tx),
-            ..Default::default()
-        },
+    let run_budget = interaction_deadline.saturating_duration_since(tokio::time::Instant::now());
+    let res = match tokio::time::timeout(
+        run_budget,
+        execute_ai_question_with_options(
+            &ctx,
+            command.guild_id,
+            command.channel_id,
+            user.id,
+            &user.name,
+            &resolved_question,
+            AiQuestionOptions {
+                raw_user_text: Some(&question),
+                images,
+                text_files,
+                search_mode: search.map(Into::into).unwrap_or(SearchMode::Auto),
+                stream_tx: Some(stream_tx),
+                ..Default::default()
+            },
+        ),
     )
-    .await;
+    .await
+    {
+        Ok(r) => r,
+        Err(_) => Err(eyre::eyre!("AI request timed out before Discord interaction expiry")),
+    };
 
     let _ = updater_handle.await;
 
@@ -441,23 +464,32 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
         if !attachment_pairs.is_empty() {
             builder = builder.attachments(attachment_pairs);
         }
-        let sent_msg = command.update(&ctx, &builder).await?;
-        if !is_ephemeral {
-            let prompt_text = truncate_history_message(resolved_question.trim());
-            let author_name = sanitize_llm_text(&user.name);
-            let clean_q = sanitize_llm_text(prompt_text);
-            let mut summary = String::new();
-            if !attached_file_names.is_empty() {
-                summary.push_str(&format!("[Attached file(s): {}] ", attached_file_names.join(", ")));
+        let sent_msg = match command.update(&ctx, &builder).await {
+            Ok(m) => Some(m),
+            Err(err) if !is_ephemeral => {
+                tracing::warn!(?err, "slash_ask update failed; falling back to channel message");
+                command.channel_id.create_message(&ctx, &builder).await.ok()
             }
-            summary.push_str(&clean_q);
-            if !summary.trim().is_empty() {
-                if let Some(ai) = ctx.ai() {
-                    ai.record_slash_turn(
-                        sent_msg.id,
-                        format!("{author_name}: {}", summary.trim()),
-                    )
-                    .await;
+            Err(err) => return Err(err),
+        };
+        if let Some(sent_msg) = sent_msg {
+            if !is_ephemeral {
+                let prompt_text = truncate_history_message(resolved_question.trim());
+                let author_name = sanitize_llm_text(&user.name);
+                let clean_q = sanitize_llm_text(prompt_text);
+                let mut summary = String::new();
+                if !attached_file_names.is_empty() {
+                    summary.push_str(&format!("[Attached file(s): {}] ", attached_file_names.join(", ")));
+                }
+                summary.push_str(&clean_q);
+                if !summary.trim().is_empty() {
+                    if let Some(ai) = ctx.ai() {
+                        ai.record_slash_turn(
+                            sent_msg.id,
+                            format!("{author_name}: {}", summary.trim()),
+                        )
+                        .await;
+                    }
                 }
             }
         }
@@ -511,11 +543,45 @@ pub async fn handle_prefix_ask(
         return;
     }
 
-    // Collect image and text/code attachments from both this message and any replied message
+    // Collect attachment metadata first, then enforce per-user AI queue limits BEFORE downloading bytes.
     let mut attachments: Vec<Attachment> = msg.attachments.clone();
     if let Some(replied) = msg.referenced_message.as_deref() {
         attachments.extend(replied.attachments.iter().cloned());
     }
+    let has_supported_attachment = attachments
+        .iter()
+        .any(|a| is_supported_image_attachment(a) || is_supported_text_attachment(a));
+
+    let is_reply_to_ai = msg
+        .referenced_message
+        .as_deref()
+        .map(|r| r.author.id == bot_id && is_conversational_ai_message(r))
+        .unwrap_or(false);
+
+    let has_replied_text = msg
+        .referenced_message
+        .as_deref()
+        .is_some_and(|r| !is_reply_to_ai && !format_message_text_and_embeds(r).is_empty());
+
+    if question.is_empty() && !has_supported_attachment && !has_replied_text && !is_reply_to_ai {
+        let _ = msg
+            .error(
+                &ctx,
+                format!("Please provide a question! Example: `{prefix}ask Why is the sky blue?`"),
+            )
+            .await;
+        return;
+    }
+
+    // Enter the fair FIFO AI queue BEFORE downloading large attachments to enforce per-user throttling.
+    let ticket = match try_enter_ai_queue(&ctx, msg.author.id).await {
+        Ok(ticket) => ticket,
+        Err(content) => {
+            let _ = msg.error(&ctx, content).await;
+            return;
+        }
+    };
+
     let images = collect_images_from_attachments(&ctx, &attachments).await;
     let text_files = collect_text_files_from_attachments(
         &ctx,
@@ -523,12 +589,6 @@ pub async fn handle_prefix_ask(
         max_attached_text_chars(ai.num_ctx()),
     )
     .await;
-
-    let is_reply_to_ai = msg
-        .referenced_message
-        .as_deref()
-        .map(|r| r.author.id == bot_id && is_conversational_ai_message(r))
-        .unwrap_or(false);
 
     // If the message is a reply to another message/embed (not the AI), include that as context
     if let Some(ref replied) = msg.referenced_message {
@@ -564,15 +624,6 @@ pub async fn handle_prefix_ask(
             return;
         }
     }
-
-    // Enter the fair FIFO AI queue to avoid overloading the backend
-    let ticket = match try_enter_ai_queue(&ctx, msg.author.id).await {
-        Ok(ticket) => ticket,
-        Err(content) => {
-            let _ = msg.error(&ctx, content).await;
-            return;
-        }
-    };
 
     let position = ticket.position();
     let initial_content = if position > 0 {

@@ -481,6 +481,9 @@ impl ParsedBeatmap {
             if !x.is_finite() || !y.is_finite() || !start_time.is_finite() {
                 continue;
             }
+            let x = x.clamp(-10_000.0, 10_000.0);
+            let y = y.clamp(-10_000.0, 10_000.0);
+            let start_time = start_time.clamp(-1e9, 1e9);
             let Ok(obj_type) = parts[3].trim().parse::<u32>() else {
                 continue;
             };
@@ -510,6 +513,7 @@ impl ParsedBeatmap {
                     .get(5)
                     .and_then(|s| s.trim().parse::<f64>().ok())
                     .filter(|v| v.is_finite())
+                    .map(|v| v.clamp(-1e9, 1e9))
                     .unwrap_or(start_time + 1000.0)
                     .max(start_time);
                 let (sample_set, addition_set, sample_volume) =
@@ -606,15 +610,14 @@ impl ParsedBeatmap {
                 'span_loop: for span in 0..slides {
                     let span_start = start_time + f64::from(span) * span_dur;
                     let mut d = tick_dist;
-                    while d < pixel_length - min_dist_from_end.max(10.0) {
+                    while d < pixel_length - min_dist_from_end {
                         if obj.ticks.len() >= 256 {
                             break 'span_loop;
                         }
-                        let mut u = (d / pixel_length) as f32;
-                        let tick_time = span_start + (d / pixel_length) * span_dur;
-                        if span % 2 == 1 {
-                            u = 1.0 - u;
-                        }
+                        let frac = d / pixel_length;
+                        let u = frac as f32;
+                        let time_frac = if span % 2 == 1 { 1.0 - frac } else { frac };
+                        let tick_time = span_start + time_frac * span_dur;
                         let pt = obj.slider_pos_at_progress(u);
                         obj.ticks.push(SliderTick {
                             time: tick_time,
@@ -677,10 +680,8 @@ impl ParsedBeatmap {
             obj.index = i;
         }
 
-        // Apply stacking in unflipped beatmap coordinates, THEN flip Y for HR.
-        // Because 384 - (y - s) == (384 - y) + s, this matches osu! HR stacking exactly.
-        apply_stacking(&mut objects, format_version, preempt_ms, stack_leniency, radius);
-
+        // Reflect coordinates for HR / Mirror FIRST, then apply stacking so stack offsets
+        // always point up-left (-s, -s) in post-reflection space (matching osu! and rosu-pp).
         let flip_y = is_hr
             ^ matches!(
                 lazer.mirror_axis,
@@ -717,6 +718,8 @@ impl ParsedBeatmap {
                 }
             }
         }
+
+        apply_stacking(&mut objects, format_version, preempt_ms, stack_leniency, radius);
 
         Ok(Self {
             format_version,
@@ -953,11 +956,18 @@ fn build_slider_curve(start: Point, curve_field: &str, pixel_length: f32) -> (Ve
     let curve_type = parts.next().unwrap_or("L");
     let mut control_pts = Vec::with_capacity(8);
     control_pts.push(start);
+    const MAX_SLIDER_CONTROL_PTS: usize = 2048;
     for tok in parts {
+        if control_pts.len() >= MAX_SLIDER_CONTROL_PTS {
+            break;
+        }
         if let Some((xs, ys)) = tok.split_once(':') {
             if let (Ok(px), Ok(py)) = (xs.trim().parse::<f32>(), ys.trim().parse::<f32>()) {
                 if px.is_finite() && py.is_finite() {
-                    control_pts.push(Point::new(px, py));
+                    control_pts.push(Point::new(
+                        px.clamp(-10_000.0, 10_000.0),
+                        py.clamp(-10_000.0, 10_000.0),
+                    ));
                 }
             }
         }
@@ -983,17 +993,24 @@ fn build_slider_curve(start: Point, curve_field: &str, pixel_length: f32) -> (Ve
     resample_polyline(&raw_poly, pixel_length.max(1.0))
 }
 
+const MAX_POLYLINE_POINTS: usize = 16_384;
+
 fn eval_bezier_segments(points: &[Point]) -> Vec<Point> {
     let mut out = Vec::new();
     let mut seg_start = 0usize;
     for i in 1..points.len() {
+        if out.len() >= MAX_POLYLINE_POINTS {
+            break;
+        }
         let is_red = points[i].dist_sq(points[i - 1]) < 1e-4;
         if is_red {
             append_bezier_piece(&points[seg_start..i], &mut out);
             seg_start = i;
         }
     }
-    append_bezier_piece(&points[seg_start..], &mut out);
+    if out.len() < MAX_POLYLINE_POINTS {
+        append_bezier_piece(&points[seg_start..], &mut out);
+    }
     if out.is_empty() {
         out.push(points[0]);
     }
@@ -1001,7 +1018,7 @@ fn eval_bezier_segments(points: &[Point]) -> Vec<Point> {
 }
 
 fn append_bezier_piece(ctrl: &[Point], out: &mut Vec<Point>) {
-    if ctrl.is_empty() {
+    if ctrl.is_empty() || out.len() >= MAX_POLYLINE_POINTS {
         return;
     }
     if ctrl.len() == 1 {
@@ -1085,6 +1102,9 @@ fn eval_catmull(pts: &[Point]) -> Vec<Point> {
     }
     let mut out = Vec::new();
     for i in 0..(n - 1) {
+        if out.len() >= MAX_POLYLINE_POINTS {
+            break;
+        }
         let p0 = if i == 0 { pts[0] } else { pts[i - 1] };
         let p1 = pts[i];
         let p2 = pts[i + 1];
@@ -1136,7 +1156,7 @@ fn resample_polyline(poly: &[Point], target_len: f32) -> (Vec<Point>, Vec<f32>) 
     let mut acc = 0.0f32;
     for w in poly.windows(2) {
         let seg = w[0].dist(w[1]);
-        if seg < 1e-4 {
+        if !seg.is_finite() || seg < 1e-4 {
             continue;
         }
         if acc + seg >= target_len {

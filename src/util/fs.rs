@@ -14,10 +14,15 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 fn unique_tmp_path(path: &Path) -> PathBuf {
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let name = path
+    let raw_name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("tmp");
+    let mut end = raw_name.len().min(180);
+    while end > 0 && !raw_name.is_char_boundary(end) {
+        end -= 1;
+    }
+    let name = &raw_name[..end];
     path.with_file_name(format!(".{name}.{pid}_{seq}.tmp"))
 }
 
@@ -105,15 +110,33 @@ pub fn write_bytes_atomic_sync(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Atomically copy `src` to `dst` via a unique temp file in `dst`'s directory.
 pub async fn copy_atomic(src: &Path, dst: &Path) -> Result<()> {
+    if let Some(parent) = dst.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .await
+            .with_context(|| format!("failed to create directory {parent:?}"))?;
+    }
     let tmp = unique_tmp_path(dst);
-    fs::copy(src, &tmp)
-        .await
-        .with_context(|| format!("failed to copy {src:?} to {tmp:?}"))?;
+    let res: Result<()> = async {
+        fs::copy(src, &tmp)
+            .await
+            .with_context(|| format!("failed to copy {src:?} to {tmp:?}"))?;
+        let file = fs::File::open(&tmp)
+            .await
+            .with_context(|| format!("failed to open temp copy {tmp:?} for sync"))?;
+        file.sync_all()
+            .await
+            .with_context(|| format!("failed to sync temp copy {tmp:?}"))?;
+        drop(file);
+        fs::rename(&tmp, dst)
+            .await
+            .map_err(|err| Report::from(err).wrap_err(format!("failed to replace {dst:?}")))?;
+        Ok(())
+    }
+    .await;
 
-    if let Err(err) = fs::rename(&tmp, dst).await {
+    if res.is_err() {
         let _ = fs::remove_file(&tmp).await;
-        return Err(Report::from(err).wrap_err(format!("failed to replace {dst:?}")));
     }
 
-    Ok(())
+    res
 }

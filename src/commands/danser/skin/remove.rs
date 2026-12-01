@@ -26,17 +26,26 @@ pub async fn remove(
 
     command.defer(&ctx, false).await?;
 
+    let _skin_guard = super::SKIN_MUTATION_LOCK.lock().await;
     let skin_path = BotConfig::get().paths.skins();
-    let (skin_to_remove, total_len) = {
+    let lookup_res: Result<(Option<std::ffi::OsString>, usize)> = {
         let mut skin_list = ctx.skin_list();
-        let skins = skin_list.get()?;
-        (
-            args.index
-                .checked_sub(1)
-                .and_then(|idx| skins.get(idx))
-                .cloned(),
-            skins.len(),
-        )
+        skin_list.get().map(|skins| {
+            (
+                args.index
+                    .checked_sub(1)
+                    .and_then(|idx| skins.get(idx))
+                    .cloned(),
+                skins.len(),
+            )
+        })
+    };
+    let (skin_to_remove, total_len) = match lookup_res {
+        Ok(res) => res,
+        Err(err) => {
+            let _ = command.error(&ctx, GENERAL_ISSUE).await;
+            return Err(err.wrap_err("failed reading skin list"));
+        }
     };
 
     let Some(skin) = skin_to_remove else {
@@ -54,12 +63,13 @@ pub async fn remove(
         command.error(&ctx, "Invalid skin directory path.").await?;
         return Ok(());
     }
-    if let Err(err) = fs::remove_dir_all(&target).await {
+    let remove_res = fs::remove_dir_all(&target).await;
+    ctx.skin_list().clear();
+    drop(_skin_guard);
+    if let Err(err) = remove_res {
         let _ = command.error(&ctx, GENERAL_ISSUE).await;
         return Err(err).context("failed to delete skin directory");
     }
-
-    ctx.skin_list().clear();
 
     let content = format!("Successfully deleted skin `{}`", skin.to_string_lossy());
     command

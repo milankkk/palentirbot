@@ -379,6 +379,19 @@ impl DanserSettings {
         }
         self.gameplay.results_screen_time = self.gameplay.results_screen_time.clamp(0, 15);
         self.gameplay.pp_counter.decimals = self.gameplay.pp_counter.decimals.clamp(0, 3);
+        self.gameplay.hit_error_meter.unstable_rate_decimals =
+            self.gameplay.hit_error_meter.unstable_rate_decimals.clamp(0, 3);
+        self.gameplay.aim_error_meter.unstable_rate_decimals =
+            self.gameplay.aim_error_meter.unstable_rate_decimals.clamp(0, 3);
+        clamp_finite(&mut self.gameplay.hit_error_meter.point_fade_out_time, 0.0, 30.0);
+        clamp_finite(&mut self.gameplay.aim_error_meter.point_fade_out_time, 0.0, 30.0);
+        clamp_finite(&mut self.gameplay.strain_graph.width, 10.0, 1000.0);
+        clamp_finite(&mut self.gameplay.strain_graph.height, 10.0, 1000.0);
+        self.gameplay.hit_counter.font_scale = self.gameplay.hit_counter.font_scale.clamp(1, 500);
+        clamp_finite(&mut self.playfield.bloom.blur, 0.0, 2.0);
+        clamp_finite(&mut self.playfield.bloom.power, 0.0, 2.0);
+        clamp_finite(&mut self.cursor.trail_remove_speed, 0.1, 10.0);
+        self.audio.offset = self.audio.offset.clamp(-1000, 1000);
 
         clamp_finite(&mut self.audio.general_volume, 0.0, 1.0);
         clamp_finite(&mut self.audio.music_volume, 0.0, 1.0);
@@ -447,15 +460,27 @@ impl DanserSettings {
 
     /// Merge sanitized user-uploaded settings into a server-default `DanserSettings`,
     /// preserving server-owned `general`, `recording`, and `extra` fields.
-    #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub fn merge_sanitized_user_settings(&mut self, mut uploaded: DanserSettings) {
         uploaded.sanitize_user_upload();
+        let audio_extra = std::mem::take(&mut self.audio.extra);
+        let input_extra = std::mem::take(&mut self.input.extra);
+        let gameplay_extra = std::mem::take(&mut self.gameplay.extra);
+        let cursor_extra = std::mem::take(&mut self.cursor.extra);
+        let objects_extra = std::mem::take(&mut self.objects.extra);
+        let playfield_extra = std::mem::take(&mut self.playfield.extra);
+
         self.audio = uploaded.audio;
+        self.audio.extra = audio_extra;
         self.input = uploaded.input;
+        self.input.extra = input_extra;
         self.gameplay = uploaded.gameplay;
+        self.gameplay.extra = gameplay_extra;
         self.cursor = uploaded.cursor;
+        self.cursor.extra = cursor_extra;
         self.objects = uploaded.objects;
+        self.objects.extra = objects_extra;
         self.playfield = uploaded.playfield;
+        self.playfield.extra = playfield_extra;
         self.skin.use_colors_from_skin = uploaded.skin.use_colors_from_skin;
         self.skin.use_beatmap_colors = uploaded.skin.use_beatmap_colors;
         self.skin.cursor = uploaded.skin.cursor;
@@ -478,11 +503,15 @@ impl DanserSettings {
         self.knockout.extra.clear();
         self.recording.extra.clear();
 
-        // Clear server-controlled filesystem paths & raw FFmpeg filter/option injection vectors
+        // Clear server-controlled filesystem paths & raw FFmpeg filter/option/container injection vectors
         self.general.osu_songs_dir.clear();
         self.general.osu_skins_dir.clear();
         self.general.osu_replays_dir.clear();
         self.recording.output_dir.clear();
+        self.recording.encoder.clear();
+        self.recording.audio_codec.clear();
+        self.recording.pixel_format.clear();
+        self.recording.container.clear();
         self.recording.filters.clear();
         self.recording.audio_filters.clear();
         self.recording.custom.custom_options.clear();

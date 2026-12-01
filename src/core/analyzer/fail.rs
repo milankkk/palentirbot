@@ -382,7 +382,10 @@ pub fn detect_osr_fail_for_render(osr_bytes: &[u8], osu_bytes: &[u8]) -> Option<
     }
     let cfg = LazerRulesetConfig::from_osr(&replay, osr_bytes);
     let map = ParsedBeatmap::parse_with_lazer(osu_bytes, replay.mods.bits(), &cfg).ok()?;
-    let frames = decode_replay_frames_from_osr(&replay, Some(osr_bytes));
+    let frames = decode_replay_frames_from_osr(&replay, Some(osr_bytes)).ok()?;
+    if frames.is_empty() {
+        return None;
+    }
     let (clicks, _, _, _) = extract_clicks_and_holds(&frames);
     Some(detect_replay_fail_with_config(
         &map, &replay, &frames, &clicks, &cfg,

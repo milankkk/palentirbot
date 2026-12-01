@@ -19,18 +19,24 @@ BOT_DIR="${BOT_DIR:-${SCRIPT_DIR}}"
 BOT_BIN="${BOT_BIN:-${BOT_DIR}/target/release/palentirbot}"
 PARENT_DIR="$(cd -- "${BOT_DIR}/.." && pwd)"
 if [ -z "${SERVE_DIR:-}" ]; then
-    if [ -d "${PARENT_DIR}/palentir-web/fileserver" ]; then
+    if [ -f "${PARENT_DIR}/palentir-web/fileserver/again.py" ]; then
         SERVE_DIR="${PARENT_DIR}/palentir-web/fileserver"
-    else
+        SERVE_SCRIPT="${SERVE_SCRIPT:-${SERVE_DIR}/again.py}"
+    elif [ -f "${PARENT_DIR}/fileserver/again.py" ]; then
         SERVE_DIR="${PARENT_DIR}/fileserver"
+        SERVE_SCRIPT="${SERVE_SCRIPT:-${SERVE_DIR}/again.py}"
+    else
+        SERVE_DIR="${BOT_DIR}/fileserver"
+        SERVE_SCRIPT="${SERVE_SCRIPT:-${SERVE_DIR}/upload.py}"
     fi
 fi
 SERVE_SCRIPT="${SERVE_SCRIPT:-${SERVE_DIR}/again.py}"
+SERVE_BASENAME="$(basename -- "${SERVE_SCRIPT}")"
 
 BOT_SCREEN="palentirbot"
 SERVE_SCREEN="serve"
 
-RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/palentirbot_${UID}}"
+RUNTIME_DIR="${BOT_DIR}/.run"
 mkdir -p -m 0700 "$RUNTIME_DIR"
 BOT_STOP_FLAG="${RUNTIME_DIR}/palentirbot_stop.flag"
 SERVE_STOP_FLAG="${RUNTIME_DIR}/palentir_serve_stop.flag"
@@ -47,6 +53,17 @@ has_screen() {
     local out
     out="$(screen -ls 2>/dev/null || true)"
     grep -qE "[0-9]+\.${name}[[:space:]].*\((Detached|Attached)\)" <<< "$out"
+}
+
+quit_screens() {
+    local name="$1"
+    local out sid
+    out="$(screen -ls 2>/dev/null || true)"
+    while IFS= read -r sid; do
+        [ -n "$sid" ] || continue
+        screen -S "$sid" -X quit >/dev/null 2>&1 || true
+    done < <(grep -oE "[0-9]+\.${name}" <<< "$out" || true)
+    screen -wipe >/dev/null 2>&1 || true
 }
 
 serve_healthy() {
@@ -71,7 +88,7 @@ retire_legacy_systemd_units() {
 }
 
 stop_serve() {
-    local serve_pat="^(/usr/bin/)?python3 ($(escape_ere "${SERVE_SCRIPT}")|again\\.py)$"
+    local serve_pat="^(/usr/bin/)?python3 ($(escape_ere "${SERVE_SCRIPT}")|$(escape_ere "${SERVE_BASENAME}"))$"
     touch "$SERVE_STOP_FLAG"
     pkill -u "$UID" -TERM -f "$serve_pat" 2>/dev/null || true
     for _ in $(seq 1 15); do
@@ -80,9 +97,8 @@ stop_serve() {
         fi
         sleep 0.3
     done
-    screen -S "$SERVE_SCREEN" -X quit >/dev/null 2>&1 || true
+    quit_screens "$SERVE_SCREEN"
     pkill -u "$UID" -KILL -f "$serve_pat" 2>/dev/null || true
-    rm -f "$SERVE_STOP_FLAG"
 }
 
 stop_bot() {
@@ -94,35 +110,35 @@ stop_bot() {
         fi
         sleep 0.4
     done
-    screen -S "$BOT_SCREEN" -X quit >/dev/null 2>&1 || true
+    quit_screens "$BOT_SCREEN"
     pkill -u "$UID" -KILL -x "palentirbot" 2>/dev/null || true
-    rm -f "$BOT_STOP_FLAG"
 }
 
 start_serve() {
-    rm -f "$SERVE_STOP_FLAG"
     if has_screen "$SERVE_SCREEN" && serve_healthy; then
+        rm -f "$SERVE_STOP_FLAG"
         echo "[serve] Already running on screen '${SERVE_SCREEN}' and healthy (127.0.0.1:5555)."
         return 0
     fi
 
     stop_serve
+    rm -f "$SERVE_STOP_FLAG"
     echo "[serve] Starting detached screen '${SERVE_SCREEN}'..."
     screen -dmS "$SERVE_SCREEN" /bin/bash -c '
         cd "$1" || exit 1
         export PYTHONUNBUFFERED=1
         export PATH="$4"
         while [ ! -f "$3" ]; do
-            echo "[$(date "+%F %T")] Starting again.py on 127.0.0.1:5555..."
+            echo "[$(date "+%F %T")] Starting $5 on 127.0.0.1:5555..."
             /usr/bin/python3 "$2"
             code=$?
             if [ -f "$3" ]; then
                 break
             fi
-            echo "[$(date "+%F %T")] again.py exited (code ${code}); restarting in 3s..."
+            echo "[$(date "+%F %T")] $5 exited (code ${code}); restarting in 3s..."
             sleep 3
         done
-    ' _ "$SERVE_DIR" "$SERVE_SCRIPT" "$SERVE_STOP_FLAG" "$PATH"
+    ' _ "$SERVE_DIR" "$SERVE_SCRIPT" "$SERVE_STOP_FLAG" "$PATH" "$SERVE_BASENAME"
 
     for _ in $(seq 1 20); do
         if serve_healthy; then
@@ -136,18 +152,19 @@ start_serve() {
 }
 
 start_bot() {
-    rm -f "$BOT_STOP_FLAG"
     if [ ! -x "$BOT_BIN" ]; then
         echo "[palentirbot] ERROR: Binary not found at ${BOT_BIN}. Run 'cargo build --release' first."
         return 1
     fi
 
     if has_screen "$BOT_SCREEN" && bot_healthy; then
+        rm -f "$BOT_STOP_FLAG"
         echo "[palentirbot] Already running on screen '${BOT_SCREEN}' and healthy (127.0.0.1:5556)."
         return 0
     fi
 
     stop_bot
+    rm -f "$BOT_STOP_FLAG"
     echo "[palentirbot] Starting detached screen '${BOT_SCREEN}'..."
     screen -dmS "$BOT_SCREEN" /bin/bash -c '
         cd "$1" || exit 1

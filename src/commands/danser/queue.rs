@@ -24,7 +24,7 @@ use crate::{
         builder::{EmbedBuilder, MessageBuilder},
         interaction::InteractionCommand,
         str::truncate_chars,
-        InteractionCommandExt, // re-export path, not util::interaction
+        Authored, InteractionCommandExt, // re-export path, not util::interaction
     },
 };
 
@@ -240,20 +240,42 @@ pub async fn send_queue_status(ctx: Arc<Context>, channel_id: Id<ChannelMarker>)
     Ok(())
 }
 
+enum QueueUpdateOutcome {
+    Ok,
+    TransientErr,
+    TerminalErr,
+}
+
+type QueueEmbedFingerprint = (Option<String>, Vec<(String, String)>);
+
+fn queue_embed_fingerprint(embed: &Embed) -> QueueEmbedFingerprint {
+    let fields = embed
+        .fields
+        .iter()
+        .map(|f| (f.name.clone(), f.value.clone()))
+        .collect();
+    (embed.description.clone(), fields)
+}
+
+static SLASH_QUEUE_GENERATION: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<Id<ChannelMarker>, u64>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
 async fn update_queue_embed_msg(
     ctx: &Context,
     channel_id: Id<ChannelMarker>,
     message_id: Id<MessageMarker>,
     embed: Embed,
-) -> bool {
+) -> QueueUpdateOutcome {
     match ctx
         .http
         .update_message(channel_id, message_id)
         .embeds(Some(&[embed]))
         .await
     {
-        Ok(_) => true,
-        Err(err) => !is_terminal_discord_error(&err),
+        Ok(_) => QueueUpdateOutcome::Ok,
+        Err(err) if is_terminal_discord_error(&err) => QueueUpdateOutcome::TerminalErr,
+        Err(_) => QueueUpdateOutcome::TransientErr,
     }
 }
 
@@ -265,17 +287,25 @@ fn spawn_channel_queue_updater(
 ) {
     tokio::spawn(async move {
         const MIN_EDIT_INTERVAL: Duration = Duration::from_millis(1500);
+        const MAX_CONSECUTIVE_ERRORS: u32 = 5;
         let notify = Arc::clone(&ctx.replay_queue.notify);
         let mut last_edit = tokio::time::Instant::now()
             .checked_sub(MIN_EDIT_INTERVAL)
             .unwrap_or_else(tokio::time::Instant::now);
+        let mut last_fp: Option<QueueEmbedFingerprint> = None;
+        let mut consecutive_errors = 0u32;
 
         loop {
             let _ = tokio::time::timeout(Duration::from_secs(3), notify.notified()).await;
 
+            let min_wait = if consecutive_errors == 0 {
+                MIN_EDIT_INTERVAL
+            } else {
+                Duration::from_millis(1500u64.saturating_mul(1u64 << consecutive_errors.min(4)))
+            };
             let elapsed = last_edit.elapsed();
-            if elapsed < MIN_EDIT_INTERVAL {
-                tokio::time::sleep(MIN_EDIT_INTERVAL - elapsed).await;
+            if elapsed < min_wait {
+                tokio::time::sleep(min_wait - elapsed).await;
             }
 
             if ctx.replay_queue.finish_channel_updater_if_idle(channel_id).await {
@@ -285,8 +315,22 @@ fn spawn_channel_queue_updater(
             }
 
             let embed = build_queue_embed(&ctx, channel_id).await.build();
-            if !update_queue_embed_msg(&ctx, channel_id, message_id, embed).await {
-                break;
+            let fp = queue_embed_fingerprint(&embed);
+            if last_fp.as_ref() == Some(&fp) {
+                continue;
+            }
+            match update_queue_embed_msg(&ctx, channel_id, message_id, embed).await {
+                QueueUpdateOutcome::Ok => {
+                    consecutive_errors = 0;
+                    last_fp = Some(fp);
+                }
+                QueueUpdateOutcome::TransientErr => {
+                    consecutive_errors += 1;
+                    if consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
+                        break;
+                    }
+                }
+                QueueUpdateOutcome::TerminalErr => break,
             }
             last_edit = tokio::time::Instant::now();
         }
@@ -298,17 +342,40 @@ fn spawn_slash_queue_updater(
     channel_id: Id<ChannelMarker>,
     guild_id: Option<twilight_model::id::Id<twilight_model::id::marker::GuildMarker>>,
     message_id: Id<MessageMarker>,
+    initial_fp: QueueEmbedFingerprint,
 ) {
+    let my_gen = {
+        let mut map = SLASH_QUEUE_GENERATION
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let g = map.entry(channel_id).or_insert(0);
+        *g = g.wrapping_add(1);
+        *g
+    };
+
     tokio::spawn(async move {
         const MIN_EDIT_INTERVAL: Duration = Duration::from_millis(1500);
         const MAX_WATCH_DURATION: Duration = Duration::from_secs(300);
+        const MAX_CONSECUTIVE_ERRORS: u32 = 5;
         let notify = Arc::clone(&ctx.replay_queue.notify);
         let deadline = tokio::time::Instant::now() + MAX_WATCH_DURATION;
         let mut last_edit = tokio::time::Instant::now()
             .checked_sub(MIN_EDIT_INTERVAL)
             .unwrap_or_else(tokio::time::Instant::now);
+        let mut last_fp = initial_fp;
+        let mut consecutive_errors = 0u32;
 
         loop {
+            let superseded = {
+                let map = SLASH_QUEUE_GENERATION
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                map.get(&channel_id).copied() != Some(my_gen)
+            };
+            if superseded {
+                break;
+            }
+
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
                 break;
@@ -316,31 +383,70 @@ fn spawn_slash_queue_updater(
             let wait = remaining.min(Duration::from_secs(3));
             let _ = tokio::time::timeout(wait, notify.notified()).await;
 
+            let min_wait = if consecutive_errors == 0 {
+                MIN_EDIT_INTERVAL
+            } else {
+                Duration::from_millis(1500u64.saturating_mul(1u64 << consecutive_errors.min(4)))
+            };
             let elapsed = last_edit.elapsed();
-            if elapsed < MIN_EDIT_INTERVAL {
-                let step = (MIN_EDIT_INTERVAL - elapsed)
+            if elapsed < min_wait {
+                let step = (min_wait - elapsed)
                     .min(deadline.saturating_duration_since(tokio::time::Instant::now()));
                 if !step.is_zero() {
                     tokio::time::sleep(step).await;
                 }
             }
 
-            let (embed, still_visible) =
+            let (embed_builder, still_visible) =
                 build_queue_embed_with_scope(&ctx, channel_id, guild_id).await;
-            if !update_queue_embed_msg(&ctx, channel_id, message_id, embed.build()).await
-                || !still_visible
-            {
-                break;
+            let embed = embed_builder.build();
+            let fp = queue_embed_fingerprint(&embed);
+            if last_fp == fp && still_visible {
+                continue;
+            }
+            match update_queue_embed_msg(&ctx, channel_id, message_id, embed).await {
+                QueueUpdateOutcome::Ok => {
+                    consecutive_errors = 0;
+                    last_fp = fp;
+                    if !still_visible {
+                        break;
+                    }
+                }
+                QueueUpdateOutcome::TransientErr => {
+                    consecutive_errors += 1;
+                    if consecutive_errors >= MAX_CONSECUTIVE_ERRORS || !still_visible {
+                        break;
+                    }
+                }
+                QueueUpdateOutcome::TerminalErr => break,
             }
             last_edit = tokio::time::Instant::now();
+        }
+
+        let mut map = SLASH_QUEUE_GENERATION
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if map.get(&channel_id).copied() == Some(my_gen) {
+            map.remove(&channel_id);
         }
     });
 }
 
 async fn slash_queue(ctx: Arc<Context>, command: InteractionCommand) -> Result<()> {
-    let (embed, has_visible) =
+    let caller = command.user_id()?;
+    if let Err(msg) =
+        crate::commands::danser::render_score::check_render_access(&ctx, caller, command.guild_id)
+            .await
+    {
+        command.error_callback(&ctx, msg, true).await?;
+        return Ok(());
+    }
+
+    let (embed_builder, has_visible) =
         build_queue_embed_with_scope(&ctx, command.channel_id, command.guild_id).await;
-    let builder = MessageBuilder::new().embed(embed);
+    let built_embed = embed_builder.build();
+    let initial_fp = queue_embed_fingerprint(&built_embed);
+    let builder = MessageBuilder::new().embed(built_embed);
     command.callback(&ctx, builder, false).await?;
 
     if !has_visible {
@@ -354,7 +460,7 @@ async fn slash_queue(ctx: Arc<Context>, command: InteractionCommand) -> Result<(
         .model()
         .await?;
 
-    spawn_slash_queue_updater(ctx, msg.channel_id, command.guild_id, msg.id);
+    spawn_slash_queue_updater(ctx, msg.channel_id, command.guild_id, msg.id, initial_fp);
 
     Ok(())
 }

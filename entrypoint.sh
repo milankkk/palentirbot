@@ -105,6 +105,7 @@ fi
 
 # 5. Start headless Xvfb display and hand PID-child directly to palentirbot (under tini)
 export DISPLAY=":99"
+rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
 Xvfb "${DISPLAY}" -screen 0 1920x1080x24 -nolisten tcp >/dev/null 2>&1 &
 XVFB_PID=$!
 for _ in $(seq 1 30); do
@@ -112,6 +113,10 @@ for _ in $(seq 1 30); do
     kill -0 "${XVFB_PID}" 2>/dev/null || break
     sleep 0.1
 done
+if ! kill -0 "${XVFB_PID}" 2>/dev/null; then
+    echo "[palentirbot] ERROR: Xvfb failed to start on ${DISPLAY}" >&2
+    exit 1
+fi
 
 echo "[palentirbot] Starting Discord Bot..."
 exec /app/palentirbot "$@"

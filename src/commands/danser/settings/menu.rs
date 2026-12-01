@@ -518,6 +518,7 @@ pub async fn handle_user_settings_skin(
     let _user_guard = user_lock.lock().await;
     let (user_path, mut settings) = load_or_init_user_settings(owner_uid).await?;
     rewrite_current_skin_path(&mut settings, &skin_name);
+    settings.clamp_render_quality(is_linked);
     save_user_settings(&user_path, &settings).await?;
     drop(_user_guard);
 
@@ -565,6 +566,7 @@ pub async fn handle_user_settings_toggle(
     let notice = if key == "quality" {
         if !is_linked {
             settings.apply_render_quality(crate::core::settings::RenderQuality::Hd720p60);
+            let _ = save_user_settings(&user_path, &settings).await;
             "🔒 Link your osu! account with `/link` to unlock **900p60** & **1080p60** rendering!".to_owned()
         } else {
             let next = match settings.current_render_quality() {
@@ -597,6 +599,7 @@ pub async fn handle_user_settings_toggle(
                 .await?;
             return Ok(());
         };
+        settings.clamp_render_quality(is_linked);
         save_user_settings(&user_path, &settings).await?;
         notice
     };
@@ -849,10 +852,11 @@ pub async fn handle_user_settings_modal(
         }
     };
 
+    let is_linked = is_discord_linked(&ctx, owner_uid).await;
+    settings.clamp_render_quality(is_linked);
     save_user_settings(&user_path, &settings).await?;
     drop(_user_guard);
     let user = modal.user()?.clone();
-    let is_linked = is_discord_linked(&ctx, owner_uid).await;
     let builder = build_menu_message(&ctx, &user, &settings, is_linked, tab, Some(&notice));
     modal.update_callback(&ctx, builder).await?;
     Ok(())

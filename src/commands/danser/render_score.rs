@@ -147,7 +147,10 @@ pub(crate) fn resolve_optional_skin(
     };
     match resolve_skin_name(ctx, raw) {
         Ok(Some(name)) => Ok(Some(name)),
-        Ok(None) => Err(format!("Unknown skin `{raw}`. {list_hint}")),
+        Ok(None) => {
+            let preview = crate::util::str::truncate_with_ellipsis(raw, 64, "...");
+            Err(format!("Unknown skin `{preview}`. {list_hint}"))
+        }
         Err(_) => Err("Failed to read skin list.".to_owned()),
     }
 }
@@ -1015,20 +1018,48 @@ struct ParsedEmbed {
     timestamp: Option<Timestamp>,
 }
 
+fn is_osu_web_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    matches!(parsed.scheme(), "http" | "https")
+        && parsed
+            .host_str()
+            .is_some_and(|h| matches!(h.to_ascii_lowercase().as_str(), "osu.ppy.sh" | "lazer.ppy.sh" | "old.ppy.sh"))
+}
+
+fn is_non_standard_mode_token(tok: &str) -> bool {
+    matches!(
+        tok.to_ascii_lowercase().as_str(),
+        "taiko" | "fruits" | "catch" | "ctb" | "mania"
+    )
+}
+
 fn parse_embed(embed: &Embed) -> Option<ParsedEmbed> {
     let user_url = embed.author.as_ref().and_then(|a| a.url.as_ref())?;
+    if !is_osu_web_url(user_url) {
+        return None;
+    }
     let user_clean = user_url.split(['?', '#']).next()?.trim_end_matches('/');
     let mut segs = user_clean.split('/').filter(|s| !s.is_empty());
     let mut user_id: Option<u32> = None;
+    let mut mode_after_user: Option<&str> = None;
     while let Some(seg) = segs.next() {
         if seg == "users" || seg == "u" {
             user_id = segs.next().and_then(|id| id.parse::<u32>().ok());
+            mode_after_user = segs.next();
             break;
         }
     }
     let user_id = user_id?;
+    if mode_after_user.is_some_and(is_non_standard_mode_token) {
+        return None;
+    }
 
     let beatmap_url = embed.url.as_ref()?;
+    if !is_osu_web_url(beatmap_url) {
+        return None;
+    }
     let beatmap_id = if let Some((_, after_b)) = beatmap_url.split_once("/b/") {
         let id_str = after_b.split(['?', '#', '/']).next()?;
         id_str.parse::<u32>().ok()?
@@ -1038,6 +1069,12 @@ fn parse_embed(embed: &Embed) -> Option<ParsedEmbed> {
     } else if beatmap_url.contains("/beatmapsets/") {
         let (_, fragment) = beatmap_url.split_once('#')?;
         let clean_frag = fragment.split('?').next()?.trim_end_matches('/');
+        let mut frag_parts = clean_frag.split('/');
+        if let Some(mode_tok) = frag_parts.next() {
+            if is_non_standard_mode_token(mode_tok) {
+                return None;
+            }
+        }
         clean_frag
             .split('/')
             .next_back()

@@ -208,7 +208,9 @@ impl Context {
 
         let psql =
             Database::new(&config.database_url).wrap_err("failed to create database client")?;
-        psql.run_migrations().await;
+        psql.run_migrations()
+            .await
+            .wrap_err("failed to run database migrations")?;
 
         let osu_client_id = config.tokens.osu_client_id;
         let osu_client_secret = &config.tokens.osu_client_secret;

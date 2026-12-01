@@ -94,6 +94,18 @@
 					root /etc/caddy/replays
 				}
 			}
+
+			handle {
+				header Cache-Control "no-store"
+				header X-Robots-Tag "noindex"
+				header Content-Security-Policy "default-src 'self'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+				encode zstd gzip
+				rewrite * /404.html
+				file_server {
+					root /etc/caddy/replays
+					status 404
+				}
+			}
 		}
 
 		handle {
@@ -168,6 +180,18 @@
 	handle @index_json {
 		header Cache-Control "no-cache"
 		encode zstd gzip
+		file_server
+	}
+
+	# 9b. Storyboard preview sprites (/sprites/<stem>.webp)
+	@sprite_assets {
+		path_regexp sprite ^/sprites/([A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.[A-Za-z0-9_-])*)\.webp$
+		method GET HEAD
+		file /.sprites/{re.sprite.1}.webp
+	}
+	handle @sprite_assets {
+		header Cache-Control "public, max-age=604800, immutable"
+		rewrite * /.sprites/{re.sprite.1}.webp
 		file_server
 	}
 

@@ -1,10 +1,7 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fmt::{Display, Formatter, Result as FmtResult},
-    sync::{
-        atomic::{AtomicI64, Ordering},
-        Arc, LazyLock, Mutex,
-    },
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
 
@@ -72,25 +69,42 @@ impl Display for EventLocation<'_> {
 
 const SHARD_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
-static LAST_GATEWAY_EVENT_UNIX: AtomicI64 = AtomicI64::new(0);
+static SHARD_LAST_EVENT_UNIX: LazyLock<Mutex<HashMap<u32, i64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub fn mark_gateway_alive() {
+pub fn mark_shard_alive(shard_id: u32) {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    LAST_GATEWAY_EVENT_UNIX.store(now, Ordering::Relaxed);
+    let mut map = SHARD_LAST_EVENT_UNIX
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    map.insert(shard_id, now);
 }
 
 pub fn seconds_since_gateway_event() -> i64 {
-    let last = LAST_GATEWAY_EVENT_UNIX.load(Ordering::Relaxed);
-    if last <= 0 {
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let map = SHARD_LAST_EVENT_UNIX
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let Some(&oldest) = map.values().min() else {
+        return 0;
+    };
+    if oldest <= 0 {
         return 0;
     }
-    time::OffsetDateTime::now_utc()
-        .unix_timestamp()
-        .saturating_sub(last)
+    now.saturating_sub(oldest)
 }
 
 pub fn event_loop(ctx: Arc<Context>, shards: Vec<Shard>) -> Vec<tokio::task::JoinHandle<()>> {
-    mark_gateway_alive();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    {
+        let mut map = SHARD_LAST_EVENT_UNIX
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        map.clear();
+        for shard in &shards {
+            map.insert(shard.id().number(), now);
+        }
+    }
     let mut handles = Vec::with_capacity(shards.len());
 
     for shard in shards {
@@ -110,7 +124,7 @@ async fn process_shard(ctx: Arc<Context>, mut shard: Shard) {
 
         let event = match next_ev {
             Ok(Some(Ok(event))) => {
-                mark_gateway_alive();
+                mark_shard_alive(shard_id);
                 event
             }
             Ok(Some(Err(err))) => {

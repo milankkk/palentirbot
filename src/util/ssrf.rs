@@ -71,6 +71,24 @@ fn parse_and_validate_url_target(url_str: &str) -> Result<(reqwest::Url, String,
         eyre::bail!("URL scheme must be http or https");
     }
 
+    let raw_host = parsed
+        .host_str()
+        .ok_or_else(|| eyre::eyre!("URL has no host"))?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_owned();
+    if raw_host.is_empty() {
+        eyre::bail!("URL has empty host");
+    }
+    if parsed.host_str().is_some_and(|h| h.ends_with('.')) {
+        parsed
+            .set_host(Some(&raw_host))
+            .context("failed to normalize host")?;
+    }
+
+    // Re-read the normalized host from `parsed` so shorthand IPv4 forms like `2130706433..`
+    // that `set_host` normalizes into `127.0.0.1` are always validated as IPs.
     let host = parsed
         .host_str()
         .ok_or_else(|| eyre::eyre!("URL has no host"))?
@@ -80,11 +98,6 @@ fn parse_and_validate_url_target(url_str: &str) -> Result<(reqwest::Url, String,
         .to_owned();
     if host.is_empty() {
         eyre::bail!("URL has empty host");
-    }
-    if parsed.host_str().is_some_and(|h| h.ends_with('.')) {
-        parsed
-            .set_host(Some(&host))
-            .context("failed to normalize host")?;
     }
     let host_lower = host.to_ascii_lowercase();
 
@@ -160,6 +173,8 @@ mod tests {
     async fn blocks_private_local_and_disallowed_ports() {
         for blocked in [
             "http://127.0.0.1/",
+            "http://2130706433../",
+            "http://127.1../",
             "http://10.0.0.1/secret",
             "http://169.254.169.254/latest/meta-data/",
             "http://[::1]/",

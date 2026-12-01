@@ -232,7 +232,15 @@ impl LazerRulesetConfig {
                 "MR" => {
                     let refl = settings
                         .and_then(|s| s.get("reflection"))
-                        .and_then(|v| v.as_u64())
+                        .and_then(|v| {
+                            v.as_u64().or_else(|| {
+                                v.as_str().map(|s| match s.trim().to_ascii_lowercase().as_str() {
+                                    "1" | "vertical" => 1,
+                                    "2" | "both" => 2,
+                                    _ => 0,
+                                })
+                            })
+                        })
                         .unwrap_or(0);
                     cfg.mirror_axis = Some(match refl {
                         1 => MirrorAxis::Vertical,
@@ -489,7 +497,7 @@ pub fn decode_lzma_frames(compressed: &[u8]) -> Option<Vec<ReplayFrame>> {
         if delta == -12345 {
             continue;
         }
-        cur_time += delta as f64;
+        cur_time = (cur_time + delta as f64).clamp(-1e9, 1e9);
 
         let Ok(x) = x_s.trim().parse::<f32>() else {
             continue;
@@ -500,6 +508,8 @@ pub fn decode_lzma_frames(compressed: &[u8]) -> Option<Vec<ReplayFrame>> {
         if !x.is_finite() || !y.is_finite() {
             continue;
         }
+        let x = x.clamp(-10_000.0, 10_000.0);
+        let y = y.clamp(-10_000.0, 10_000.0);
         let keys_raw = z_s
             .trim()
             .parse::<i64>()

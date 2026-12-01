@@ -8,10 +8,10 @@ RUN apt-get update && \
 
 RUN pip install --no-cache-dir "flask>=3.0,<4" "gunicorn>=22,<24" "werkzeug>=3.0,<4"
 
-RUN useradd -r -u 1000 -m appuser && mkdir -p /app/replays
+RUN useradd -r -u 1000 -m appuser && mkdir -p /app/replays /uploads
 
 COPY upload.py /app/upload.py
-RUN chown -R appuser:appuser /app
+RUN chown -R appuser:appuser /app /uploads
 
 USER appuser
 

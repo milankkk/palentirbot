@@ -220,7 +220,16 @@ async fn calc_latest_pp(
     let dotnet_path = dotnet_path.ok()?.as_str();
     let perf_calc_path = perf_calc_path.ok()?.as_str();
 
-    let is_fc = replay.count_miss == 0 && u32::from(replay.max_combo) == max_combo;
+    let has_lazer_slider_misses = is_lazer
+        && (n_large_ticks
+            .zip(replay.large_tick_hits)
+            .is_some_and(|(total, hits)| hits < total)
+            || n_sliders
+                .zip(replay.slider_end_hits)
+                .is_some_and(|(total, hits)| hits < total));
+    let is_fc = replay.count_miss == 0
+        && u32::from(replay.max_combo) == max_combo
+        && !has_lazer_slider_misses;
     let is_ss = is_fc && replay.count_100 == 0 && replay.count_50 == 0;
     let same_actual_nochoke = is_fc && (is_lazer || replay.score == 0);
     let skip_max = is_ss && same_actual_nochoke;

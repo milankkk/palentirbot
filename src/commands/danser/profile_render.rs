@@ -488,7 +488,8 @@ async fn resolve_osu_profile(
 
 fn format_osu_user_error(query: &str, err: &OsuError) -> String {
     if matches!(err, OsuError::NotFound) {
-        format!("Could not find osu! user `{query}`.")
+        let preview = crate::util::str::truncate_with_ellipsis(query, 64, "...");
+        format!("Could not find osu! user `{preview}`.")
     } else {
         tracing::warn!(?err, query, "osu! API user lookup failed");
         "Failed to contact the osu! API while looking up that profile. Please try again in a moment."
@@ -1216,9 +1217,15 @@ pub async fn slash_rrn(ctx: Arc<Context>, mut command: InteractionCommand) -> Re
 
     // 1. Replace deferred response immediately with the score info embed
     let (info_builder, has_pp_select) = rrn_info_message(info);
-    let info_msg = command.update(&ctx, &info_builder).await?;
-    if has_pp_select {
-        spawn_pp_select_expiry(Arc::clone(&ctx), info_msg.channel_id, info_msg.id, Vec::new());
+    match command.update(&ctx, &info_builder).await {
+        Ok(info_msg) => {
+            if has_pp_select {
+                spawn_pp_select_expiry(Arc::clone(&ctx), info_msg.channel_id, info_msg.id, Vec::new());
+            }
+        }
+        Err(err) => {
+            tracing::warn!(?err, "failed updating /rrn score info embed; continuing to enqueue render");
+        }
     }
 
     // 2. Post queue status card separately so completion deletes only the queue card

@@ -62,6 +62,17 @@ async fn async_main() -> Result<()> {
         .collect(Command::create)
         .into_iter()
         .filter(|cmd| ai_enabled || !matches!(cmd.name.as_str(), "ask" | "aicontext" | "aiclear"))
+        .map(|mut cmd| {
+            if !ai_enabled {
+                if cmd.name == "setup" {
+                    cmd.options
+                        .retain(|opt| !matches!(opt.name.as_str(), "aichannel" | "prevent"));
+                } else if cmd.name == "owner" {
+                    cmd.options.retain(|opt| opt.name != "ai");
+                }
+            }
+            cmd
+        })
         .collect();
     info!("Setting {} slash commands...", slash_commands.len());
 
@@ -82,25 +93,39 @@ async fn async_main() -> Result<()> {
         .await
         .context("timed out registering slash commands after 45s")??;
 
+    let http_shutdown = Arc::new(tokio::sync::Notify::new());
+    crate::core::http_server::start(Arc::clone(&ctx), Arc::clone(&http_shutdown))
+        .await
+        .context("failed to start HTTP API server")?;
+
     ReplayQueue::process(Arc::clone(&ctx));
-    crate::core::http_server::spawn(Arc::clone(&ctx));
 
     let shard_handles = event_loop(Arc::clone(&ctx), shards);
-    let mut all_shards = futures::future::join_all(shard_handles);
+    let mut remaining_shards = shard_handles;
 
-    let unexpected_exit = tokio::select! {
-        _ = &mut all_shards => {
-            error!("Event loop ended unexpectedly");
-            true
-        }
-        res = wait_for_shutdown_signal() => {
-            match res {
-                Ok(sig_name) => info!("Received {sig_name}"),
-                Err(err) => error!("error while awaiting shutdown signal: {err:?}"),
+    let unexpected_exit = if remaining_shards.is_empty() {
+        wait_for_shutdown_signal().await.ok();
+        false
+    } else {
+        let mut any_shard = futures::future::select_all(remaining_shards);
+        tokio::select! {
+            (_res, idx, rest) = &mut any_shard => {
+                error!(shard_index = idx, "Discord shard event loop ended unexpectedly");
+                remaining_shards = rest;
+                true
             }
-            false
+            res = wait_for_shutdown_signal() => {
+                match res {
+                    Ok(sig_name) => info!("Received {sig_name}"),
+                    Err(err) => error!("error while awaiting shutdown signal: {err:?}"),
+                }
+                remaining_shards = any_shard.into_inner();
+                false
+            }
         }
     };
+
+    http_shutdown.notify_waiters();
 
     if unexpected_exit {
         // Allow any in-flight GPU render to finish (up to 3 minutes) before exiting for restart.
@@ -110,12 +135,16 @@ async fn async_main() -> Result<()> {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), ctx.gpu_lock().lock()).await;
     }
 
-    if !unexpected_exit {
-        info!("Shutting down shards");
-        for sender in &ctx.shard_senders {
-            let _ = sender.close(CloseFrame::NORMAL);
-        }
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), all_shards).await;
+    info!("Shutting down shards");
+    for sender in &ctx.shard_senders {
+        let _ = sender.close(CloseFrame::NORMAL);
+    }
+    if !remaining_shards.is_empty() {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            futures::future::join_all(remaining_shards),
+        )
+        .await;
     }
 
     if unexpected_exit {

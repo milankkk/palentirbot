@@ -42,6 +42,14 @@ impl ModalBuilder {
         self
     }
 
+    pub fn required(mut self, required: bool) -> Self {
+        if let Some(last) = self.inputs.last_mut() {
+            last.required = Some(required);
+        }
+
+        self
+    }
+
     pub fn max_len(mut self, len: u16) -> Self {
         if let Some(last) = self.inputs.last_mut() {
             last.max_length = Some(len);

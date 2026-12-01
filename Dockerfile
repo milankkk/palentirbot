@@ -15,15 +15,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY Cargo.toml Cargo.lock ./
 COPY command-macros ./command-macros
 
-# Copy source code and database migrations
+# Copy source code, assets, and database migrations
 COPY src ./src
+COPY assets ./assets
 COPY migrations ./migrations
 
-# Build the release binary with cargo cache mounting
+# Build the release binary (standalone core build when sibling optional crates are absent)
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/usr/src/palentirbot/target \
-    cargo build --release --locked && \
+    if [ -d ../palentir-ai ] && [ -d ../palentir-web/backend ]; then \
+        cargo build --release --locked; \
+    else \
+        sed -i '/^palentir-ai = /d; /^palentir-web-api = /d; s/^default = .*/default = []/; s/^ai = .*/ai = []/; s/^web = .*/web = []/' Cargo.toml && \
+        cargo build --release --no-default-features; \
+    fi && \
     cp /usr/src/palentirbot/target/release/palentirbot /usr/src/palentirbot-bin
 
 # =============================================================================

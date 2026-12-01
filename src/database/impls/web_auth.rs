@@ -139,7 +139,7 @@ impl Database {
         let mut session_renewed = false;
         if allow_renew && now.saturating_sub(last_seen_at) >= WEB_SESSION_RENEW_THRESHOLD_SECS {
             let new_expires = now.saturating_add(WEB_SESSION_TTL_SECS);
-            if sqlx::query(
+            match sqlx::query(
                 "UPDATE web_sessions SET expires_at = $1, last_seen_at = $2 WHERE token_hash = $3",
             )
             .bind(new_expires)
@@ -147,10 +147,13 @@ impl Database {
             .bind(token_hash.as_slice())
             .execute(&self.pool)
             .await
-            .is_ok()
             {
-                expires_at = new_expires;
-                session_renewed = true;
+                Ok(res) if res.rows_affected() > 0 => {
+                    expires_at = new_expires;
+                    session_renewed = true;
+                }
+                Ok(_) => return Ok(None),
+                Err(_) => {}
             }
         }
 
@@ -197,14 +200,19 @@ impl Database {
         now: i64,
         expires_at: i64,
     ) -> Result<()> {
-        // Keep at most one active pending verification link per Discord user and clean expired rows.
-        let _ = sqlx::query(
-            "DELETE FROM discord_link_tokens WHERE discord_id = $1 OR expires_at <= $2",
-        )
-        .bind(discord_id as i64)
-        .bind(now)
-        .execute(&self.pool)
-        .await;
+        // Keep at most one active pending verification link per Discord user atomically.
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .wrap_err("failed to start discord link token transaction")?;
+
+        sqlx::query("DELETE FROM discord_link_tokens WHERE discord_id = $1 OR expires_at <= $2")
+            .bind(discord_id as i64)
+            .bind(now)
+            .execute(&mut *tx)
+            .await
+            .wrap_err("failed to clear prior discord link tokens")?;
 
         sqlx::query(
             "
@@ -218,9 +226,13 @@ impl Database {
         .bind(guild_id.map(|g| g as i64))
         .bind(expires_at)
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .wrap_err("failed to create discord link token")?;
+
+        tx.commit()
+            .await
+            .wrap_err("failed to commit discord link token transaction")?;
 
         Ok(())
     }

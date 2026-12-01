@@ -196,20 +196,32 @@ pub fn decode_replay_frames(replay: &Replay) -> Vec<ReplayFrame> {
 
 /// Prefer our scientific-notation-safe `.osr` LZMA decoder whenever raw `.osr` bytes are available,
 /// falling back to `osu-db`'s pre-parsed actions for synthetic unit-test `Replay` structs.
-pub fn decode_replay_frames_from_osr(replay: &Replay, osr_bytes: Option<&[u8]>) -> Vec<ReplayFrame> {
+pub fn decode_replay_frames_from_osr(
+    replay: &Replay,
+    osr_bytes: Option<&[u8]>,
+) -> std::result::Result<Vec<ReplayFrame>, String> {
     if let Some(bytes) = osr_bytes {
-        if let Some(decoded) = decode_osr_frames(bytes) {
-            if !decoded.is_empty() || replay.replay_data.as_ref().is_none_or(Vec::is_empty) {
-                return decoded;
-            }
+        let decoded = decode_osr_frames(bytes).ok_or_else(|| {
+            "Failed to decompress replay frames (corrupt or oversized LZMA stream).".to_owned()
+        })?;
+        if !decoded.is_empty() {
+            return Ok(decoded);
         }
+        if replay.replay_data.as_ref().is_some_and(|v| !v.is_empty()) {
+            return Ok(decode_replay_frames(replay));
+        }
+        return Err("Replay file contains no cursor frames.".to_owned());
     }
     if let Some(raw) = replay.raw_replay_data.as_deref().filter(|b| !b.is_empty()) {
-        if let Some(decoded) = decode_lzma_frames(raw) {
-            return decoded;
+        let decoded = decode_lzma_frames(raw).ok_or_else(|| {
+            "Failed to decompress replay frames (corrupt or oversized LZMA stream).".to_owned()
+        })?;
+        if decoded.is_empty() {
+            return Err("Replay file contains no cursor frames.".to_owned());
         }
+        return Ok(decoded);
     }
-    decode_replay_frames(replay)
+    Ok(decode_replay_frames(replay))
 }
 
 /// Convert raw osu! `.osr` key bitmask into physical pressed keys.
@@ -342,15 +354,14 @@ pub fn interpolate_cursor(frames: &[ReplayFrame], time_ms: f64) -> (Point, u8) {
     if frames.is_empty() {
         return (Point::new(256.0, 192.0), 0);
     }
-    let idx = frames.partition_point(|f| f.time < time_ms);
+    let idx = frames.partition_point(|f| f.time <= time_ms);
     if idx == 0 {
         return (Point::new(frames[0].x, frames[0].y), frames[0].keys);
     }
-    if idx >= frames.len() {
-        let last = frames[frames.len() - 1];
-        return (Point::new(last.x, last.y), last.keys);
-    }
     let f0 = frames[idx - 1];
+    if idx >= frames.len() || (f0.time - time_ms).abs() <= 1e-6 {
+        return (Point::new(f0.x, f0.y), f0.keys);
+    }
     let f1 = frames[idx];
     let span = f1.time - f0.time;
     let frac = if span > 1e-5 {
@@ -365,7 +376,7 @@ pub fn interpolate_cursor(frames: &[ReplayFrame], time_ms: f64) -> (Point, u8) {
 #[cfg(test)]
 pub fn simulate_replay(map: &ParsedBeatmap, replay: &Replay) -> SimulationOutput {
     let cfg = LazerRulesetConfig::from_replay_header(replay);
-    simulate_replay_with_config(map, replay, &cfg, None)
+    simulate_replay_with_config(map, replay, &cfg, None).expect("valid test replay")
 }
 
 pub fn simulate_replay_with_config(
@@ -373,8 +384,8 @@ pub fn simulate_replay_with_config(
     replay: &Replay,
     cfg: &LazerRulesetConfig,
     osr_bytes: Option<&[u8]>,
-) -> SimulationOutput {
-    let mut frames = decode_replay_frames_from_osr(replay, osr_bytes);
+) -> std::result::Result<SimulationOutput, String> {
+    let mut frames = decode_replay_frames_from_osr(replay, osr_bytes)?;
     let (mut clicks, mut hold_spans, mut key_counts, mut alternation_pct) =
         extract_clicks_and_holds(&frames);
 
@@ -427,10 +438,10 @@ pub fn simulate_replay_with_config(
     let mut misclick_count: u32 = 0;
     let mut notelock_count: u32 = 0;
 
-    // Track last unhit object's start/end time to simulate classic osu!stable notelock vs
+    // Track last unhit object's start/lock boundary to simulate classic osu!stable notelock vs
     // modern osu!lazer (no classic notelock; only blocks clicks before prev_obj_start_time).
     let mut prev_obj_start_time: f64 = f64::NEG_INFINITY;
-    let mut prev_obj_end_time: f64 = f64::NEG_INFINITY;
+    let mut prev_obj_lock_until: f64 = f64::NEG_INFINITY;
     let mut prev_obj_missed = false;
 
     for obj in &map.objects {
@@ -460,7 +471,7 @@ pub fn simulate_replay_with_config(
                 combo_after: combo,
             });
             prev_obj_start_time = obj.start_time;
-            prev_obj_end_time = obj.end_time;
+            prev_obj_lock_until = obj.end_time;
             prev_obj_missed = false;
             continue;
         }
@@ -493,14 +504,13 @@ pub fn simulate_replay_with_config(
                 continue;
             }
             // Stable / Classic notelock vs modern osu!lazer:
-            // - Classic notelock blocks early clicks on this object while the prior missed object
-            //   is still inside its late hit50 window (`c.time < prev_obj_end_time + hit50`).
+            // - Classic notelock blocks clicks on this object while the prior missed object's
+            //   hit window is still open (`c.time < prev_obj_lock_until`).
             // - Modern osu!lazer (`!classic_notelock`) only prevents hitting note N before the
-            //   previous unhit object's start time (`c.time < prev_obj_start_time`); once past
-            //   `prev_obj_start_time`, clicking note N hits freely with no notelock.
+            //   previous unhit object's start time (`c.time < prev_obj_start_time`).
             if prev_obj_missed {
                 let blocked_by_notelock = if cfg.classic_notelock {
-                    c.time < prev_obj_end_time + hit50 && dt < 0.0
+                    c.time < prev_obj_lock_until
                 } else {
                     c.time < prev_obj_start_time
                 };
@@ -798,7 +808,10 @@ pub fn simulate_replay_with_config(
         }
 
         prev_obj_start_time = obj.start_time;
-        prev_obj_end_time = obj.end_time;
+        prev_obj_lock_until = match obj.kind {
+            HitObjectKind::Slider => (obj.start_time + hit50).min(obj.end_time),
+            _ => obj.start_time + hit50,
+        };
     }
 
     let (ur, avg_offset, median_offset) = compute_ur_and_offsets(&hit_errors);
@@ -828,7 +841,7 @@ pub fn simulate_replay_with_config(
         sliderbreak_count: count_sliderbreak,
     };
 
-    SimulationOutput {
+    Ok(SimulationOutput {
         frames,
         clicks,
         hits,
@@ -836,7 +849,7 @@ pub fn simulate_replay_with_config(
         stats,
         diagnostics,
         fail,
-    }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

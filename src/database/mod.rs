@@ -24,67 +24,43 @@ impl Database {
         Ok(Self { pool })
     }
 
-    /// Ensure required PostgreSQL tables exist idempotently without blocking startup if DB is momentarily unreachable.
-    pub async fn run_migrations(&self) {
-        let base_sql = include_str!("../../migrations/20221130212623_base_schemas.up.sql")
-            .replace("CREATE TABLE blacklisted_", "CREATE TABLE IF NOT EXISTS blacklisted_");
-        if let Err(err) = sqlx::raw_sql(&base_sql).execute(&self.pool).await {
-            warn!(?err, "database base migration check failed");
-        }
-
-        const OSU_LINKS_SQL: &str = "
-            CREATE TABLE IF NOT EXISTS osu_links (
-                discord_id BIGINT PRIMARY KEY,
-                osu_user_id BIGINT NOT NULL,
-                osu_username TEXT NOT NULL
-            );
-
+    /// Ensure required PostgreSQL tables exist idempotently with bounded startup retries.
+    pub async fn run_migrations(&self) -> Result<()> {
+        let base_sql = include_str!("../../migrations/20221130212623_base_schemas.up.sql");
+        const EXTRA_SQL: &str = "
             DELETE FROM osu_links a
             USING osu_links b
             WHERE a.osu_user_id = b.osu_user_id
               AND a.ctid < b.ctid;
 
             CREATE UNIQUE INDEX IF NOT EXISTS idx_osu_links_osu_user_id ON osu_links (osu_user_id);
-        ";
-        if let Err(err) = sqlx::raw_sql(OSU_LINKS_SQL).execute(&self.pool).await {
-            warn!(?err, "database osu_links migration check failed");
-        }
-
-        const WEB_AUTH_SQL: &str = "
-            CREATE TABLE IF NOT EXISTS web_user_profiles (
-                osu_user_id  BIGINT PRIMARY KEY,
-                username     TEXT NOT NULL,
-                avatar_url   TEXT NOT NULL DEFAULT '',
-                country_code TEXT NOT NULL DEFAULT '',
-                theme        TEXT NOT NULL DEFAULT '',
-                updated_at   BIGINT NOT NULL
-            );
-
             ALTER TABLE web_user_profiles ADD COLUMN IF NOT EXISTS theme TEXT NOT NULL DEFAULT '';
-
-            CREATE TABLE IF NOT EXISTS web_sessions (
-                token_hash   BYTEA PRIMARY KEY,
-                osu_user_id  BIGINT NOT NULL REFERENCES web_user_profiles(osu_user_id) ON DELETE CASCADE,
-                expires_at   BIGINT NOT NULL,
-                created_at   BIGINT NOT NULL,
-                last_seen_at BIGINT NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_web_sessions_expires_at ON web_sessions (expires_at);
-
-            CREATE TABLE IF NOT EXISTS discord_link_tokens (
-                token_hash  BYTEA PRIMARY KEY,
-                discord_id  BIGINT NOT NULL,
-                channel_id  BIGINT NOT NULL,
-                guild_id    BIGINT,
-                expires_at  BIGINT NOT NULL,
-                created_at  BIGINT NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_discord_link_tokens_expires_at ON discord_link_tokens (expires_at);
+            CREATE INDEX IF NOT EXISTS idx_discord_link_tokens_discord_id ON discord_link_tokens (discord_id);
         ";
-        if let Err(err) = sqlx::raw_sql(WEB_AUTH_SQL).execute(&self.pool).await {
-            warn!(?err, "database web_auth migration check failed");
+
+        const MAX_ATTEMPTS: u8 = 5;
+        let mut last_err = None;
+        for attempt in 1..=MAX_ATTEMPTS {
+            let res = async {
+                sqlx::raw_sql(base_sql).execute(&self.pool).await?;
+                sqlx::raw_sql(EXTRA_SQL).execute(&self.pool).await?;
+                Ok::<(), sqlx::Error>(())
+            }
+            .await;
+
+            match res {
+                Ok(()) => return Ok(()),
+                Err(err) => {
+                    warn!(attempt, MAX_ATTEMPTS, ?err, "database migration attempt failed");
+                    last_err = Some(err);
+                    if attempt < MAX_ATTEMPTS {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                    }
+                }
+            }
         }
+
+        Err(eyre::Report::from(last_err.expect("at least one attempt"))
+            .wrap_err("failed to run database migrations after retries"))
     }
 }

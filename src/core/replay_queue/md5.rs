@@ -19,10 +19,10 @@ const K: [u32; 64] = [
 ];
 
 #[inline]
-fn process_block(state: &mut [u32; 4], chunk: &[u8]) {
+fn process_block(state: &mut [u32; 4], chunk: &[u8; 64]) {
     let mut m = [0_u32; 16];
-    for (i, word) in chunk.chunks_exact(4).enumerate() {
-        m[i] = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+    for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+        m[i] = u32::from_le_bytes(*word);
     }
 
     let [mut a, mut b, mut c, mut d] = *state;
@@ -51,12 +51,11 @@ fn process_block(state: &mut [u32; 4], chunk: &[u8]) {
 pub(crate) fn md5_hex(data: &[u8]) -> String {
     let mut state = [0x6745_2301_u32, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
 
-    let mut chunks = data.chunks_exact(64);
-    for chunk in &mut chunks {
+    let (chunks, rem) = data.as_chunks::<64>();
+    for chunk in chunks {
         process_block(&mut state, chunk);
     }
 
-    let rem = chunks.remainder();
     let mut tail = [0_u8; 128];
     tail[..rem.len()].copy_from_slice(rem);
     tail[rem.len()] = 0x80;
@@ -65,7 +64,7 @@ pub(crate) fn md5_hex(data: &[u8]) -> String {
     let bit_len = (data.len() as u64).wrapping_mul(8);
     tail[total_tail - 8..total_tail].copy_from_slice(&bit_len.to_le_bytes());
 
-    for block in tail[..total_tail].chunks_exact(64) {
+    for block in tail[..total_tail].as_chunks::<64>().0 {
         process_block(&mut state, block);
     }
 

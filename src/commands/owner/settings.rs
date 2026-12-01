@@ -306,9 +306,11 @@ pub async fn handle_owner_settings_prop(
     let title: String = format!("Edit {leaf}").chars().take(45).collect();
     let placeholder: String = raw_val.chars().take(100).collect();
 
+    let allow_empty = matches!(val, serde_json::Value::String(_) | serde_json::Value::Null);
     let mut modal = ModalBuilder::new("settings_value", label)
         .modal_id(modal_id)
         .placeholder(placeholder)
+        .required(!allow_empty)
         .title(title);
 
     if raw_val.len() <= 4000 {
@@ -353,7 +355,20 @@ pub async fn handle_owner_settings_modal(
         .unwrap_or_default();
 
     let _save_guard = WRITE_SETTINGS_LOCK.lock().await;
-    let (default_path, mut json) = load_default_settings().await?;
+    let (default_path, mut json) = match load_default_settings().await {
+        Ok(res) => res,
+        Err(err) => {
+            let _ = modal
+                .update_response(
+                    &ctx,
+                    &MessageBuilder::new()
+                        .content("Failed to load `default.json`.")
+                        .components(vec![]),
+                )
+                .await;
+            return Err(err);
+        }
+    };
 
     let display_path = format_pointer_display(pointer);
 
@@ -406,25 +421,25 @@ pub async fn handle_owner_settings_modal(
         }
     };
 
+    let preview_val: String = if new_value_str.chars().count() > 200 {
+        format!("{}...", new_value_str.chars().take(200).collect::<String>())
+    } else {
+        new_value_str.clone()
+    };
+
     match parsed_value {
         Ok(val) => *prop_val = val,
         Err(reason) => {
-            tracing::warn!("Invalid value '{new_value_str}' for {display_path}: {reason}");
+            tracing::warn!("Invalid value '{preview_val}' for {display_path}: {reason}");
             let builder = MessageBuilder::new()
                 .content(format!(
-                    "Invalid value `{new_value_str}` for `{display_path}` ({reason}). Nothing was saved."
+                    "Invalid value `{preview_val}` for `{display_path}` ({reason}). Nothing was saved."
                 ))
                 .components(vec![]);
             modal.update_response(&ctx, &builder).await?;
             return Ok(());
         }
     }
-
-    let preview_val: String = if new_value_str.chars().count() > 200 {
-        format!("{}...", new_value_str.chars().take(200).collect::<String>())
-    } else {
-        new_value_str.clone()
-    };
 
     if let Err(err) = DanserSettings::deserialize(&json) {
         tracing::warn!("Schema validation failed for {display_path}={preview_val}: {err}");
@@ -532,9 +547,14 @@ pub async fn handle_owner_settings_applyall(
         let Some(stem) = path.file_stem().and_then(|n| n.to_str()) else {
             continue;
         };
-        if stem.parse::<u64>().is_err() {
+        let Ok(uid_raw) = stem.parse::<u64>() else {
             continue;
-        }
+        };
+        let Some(uid) = twilight_model::id::Id::new_checked(uid_raw) else {
+            continue;
+        };
+        let user_lock = crate::commands::danser::settings::lock_user_settings(uid).await;
+        let _user_guard = user_lock.lock().await;
 
         let Ok(bytes) = tokio::fs::read(&path).await else {
             failed_count += 1;

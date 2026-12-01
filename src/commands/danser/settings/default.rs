@@ -4,14 +4,16 @@ use eyre::Result;
 use tokio::fs;
 
 use crate::{
-    core::Context,
+    core::{settings::DanserSettings, Context},
     util::{
-        builder::MessageBuilder, fs::copy_atomic, interaction::InteractionCommand, Authored,
-        InteractionCommandExt,
+        builder::MessageBuilder, interaction::InteractionCommand, Authored, InteractionCommandExt,
     },
 };
 
-use super::{default_settings_path, user_settings_path, SettingsConfirm, SettingsDefault};
+use super::{
+    default_settings_path, lock_user_settings, save_user_settings, user_settings_path,
+    SettingsConfirm, SettingsDefault,
+};
 
 pub async fn default(
     ctx: Arc<Context>,
@@ -31,21 +33,44 @@ pub async fn default(
     let author = command.user_id()?;
     let from = default_settings_path();
 
-    if !fs::try_exists(&from).await.unwrap_or(false) {
-        let _ = command
-            .error_callback(&ctx, "Could not find default settings", false)
-            .await;
+    let bytes = match fs::read(&from).await {
+        Ok(b) => b,
+        Err(_) => {
+            let _ = command
+                .error_callback(&ctx, "Could not find default settings", false)
+                .await;
 
-        bail!("No default settings found at {from:?}");
-    }
+            bail!("No default settings found at {from:?}");
+        }
+    };
+    let mut settings: DanserSettings = match serde_json::from_slice(&bytes) {
+        Ok(s) => s,
+        Err(err) => {
+            let _ = command
+                .error_callback(&ctx, "Default settings file is invalid JSON", false)
+                .await;
+            return Err(eyre::Report::from(err).wrap_err("failed to parse default.json"));
+        }
+    };
 
+    let is_linked = ctx
+        .psql()
+        .get_linked_osu_user(author)
+        .await
+        .ok()
+        .flatten()
+        .is_some();
+    settings.clamp_render_quality(is_linked);
+
+    let user_lock = lock_user_settings(author).await;
+    let _user_guard = user_lock.lock().await;
     let to = user_settings_path(author);
-    if let Err(err) = copy_atomic(&from, &to).await {
+    if let Err(err) = save_user_settings(&to, &settings).await {
         let _ = command
             .error_callback(&ctx, "Failed to set default values", false)
             .await;
 
-        return Err(err.wrap_err(format!("failed to copy default settings for {author}")));
+        return Err(err.wrap_err(format!("failed to restore default settings for {author}")));
     }
 
     let builder = MessageBuilder::new().embed("Successfully restored default settings!");

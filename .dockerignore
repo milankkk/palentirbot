@@ -8,5 +8,6 @@ scratch
 prompt.txt
 __pycache__
 .git
+.run
 .env
 .env.*

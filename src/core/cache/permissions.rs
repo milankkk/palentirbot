@@ -99,12 +99,14 @@ impl Cache {
 
         match self.channel(channel, |c| {
             is_thread = is_thread_kind(c.kind);
-            if let (Some(overwrites), Some(roles)) =
+            if is_thread {
+                c.parent_id
+            } else if let (Some(overwrites), Some(roles)) =
                 (c.permission_overwrites.as_deref(), roles.as_deref())
             {
                 Self::text_channel_permissions(&mut permissions, user, guild, overwrites, roles);
                 None
-            } else if is_thread || c.permission_overwrites.is_none() {
+            } else if c.permission_overwrites.is_none() {
                 c.parent_id
             } else {
                 None
@@ -112,19 +114,25 @@ impl Cache {
         }) {
             Ok(Some(parent_id)) => {
                 if let Some(roles) = roles.as_deref() {
-                    let _ = self.channel(parent_id, |c| {
-                        if let Some(overwrites) = c.permission_overwrites.as_deref() {
-                            Self::text_channel_permissions(
-                                &mut permissions,
-                                user,
-                                guild,
-                                overwrites,
-                                roles,
-                            );
-                        }
-                    });
+                    let parent_found = self
+                        .channel(parent_id, |c| {
+                            if let Some(overwrites) = c.permission_overwrites.as_deref() {
+                                Self::text_channel_permissions(
+                                    &mut permissions,
+                                    user,
+                                    guild,
+                                    overwrites,
+                                    roles,
+                                );
+                            }
+                        })
+                        .is_ok();
+                    if is_thread && !parent_found {
+                        return Permissions::empty();
+                    }
                 }
             }
+            Ok(None) if is_thread => return Permissions::empty(),
             Ok(None) => {}
             Err(_) => return Permissions::empty(),
         }

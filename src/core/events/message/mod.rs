@@ -125,7 +125,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
 
     let (cmd_name, args_str) = split_command_and_args(content);
 
-    if is_known_prefix_command(&cmd_name) {
+    if is_known_prefix_command(&cmd_name, ctx.ai_enabled()) {
         tracing::info!(
             user = %msg.author.name,
             guild_id = msg.guild_id.map(|g| g.get()),
@@ -420,11 +420,13 @@ fn split_command_and_args(content: &str) -> (String, &str) {
     (cmd_name, args_str)
 }
 
-fn is_known_prefix_command(cmd: &str) -> bool {
+fn is_known_prefix_command(cmd: &str, ai_enabled: bool) -> bool {
     #[cfg(feature = "ai")]
-    if matches!(cmd, "ask" | "ai" | "a" | "aicontext" | "context" | "aic") {
+    if ai_enabled && matches!(cmd, "ask" | "ai" | "a" | "aicontext" | "context" | "aic") {
         return true;
     }
+    #[cfg(not(feature = "ai"))]
+    let _ = ai_enabled;
     matches!(
         cmd,
         "ping"
@@ -456,7 +458,7 @@ fn detect_other_prefix_command(
         }
         if let Some(rest) = trimmed_start.strip_prefix(candidate) {
             let (cmd, _) = split_command_and_args(rest.trim_start());
-            if is_known_prefix_command(&cmd) {
+            if is_known_prefix_command(&cmd, true) {
                 return Some((candidate, cmd));
             }
         }

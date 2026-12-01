@@ -190,14 +190,27 @@ pub fn get_cached_session(id: &str) -> Option<Arc<CachedAnalysis>> {
     Some(Arc::clone(entry))
 }
 
+fn estimate_objects_bytes(objects: &[beatmap::HitObject]) -> usize {
+    objects.iter().fold(0usize, |acc, o| {
+        acc.saturating_add(192)
+            .saturating_add(o.curve.capacity().saturating_mul(std::mem::size_of::<beatmap::Point>()))
+            .saturating_add(o.curve_cum_len.capacity().saturating_mul(std::mem::size_of::<f32>()))
+            .saturating_add(o.ticks.capacity().saturating_mul(std::mem::size_of::<beatmap::SliderTick>()))
+            .saturating_add(o.edge_sounds.capacity())
+    })
+}
+
 fn estimate_session_bytes(entry: &CachedAnalysis) -> usize {
     let p = &entry.payload;
+    let click_sz = std::mem::size_of::<simulate::ClickEvent>();
     64 * 1024
         + p.frames.t.len().saturating_mul(24)
-        + p.objects.len().saturating_mul(192)
         + p.hits.len().saturating_mul(64)
         + p.misses.len().saturating_mul(160)
-        + entry.map.objects.len().saturating_mul(192)
+        + entry.clicks.capacity().saturating_mul(click_sz)
+        + p.clicks.capacity().saturating_mul(click_sz)
+        + estimate_objects_bytes(&p.objects)
+        + estimate_objects_bytes(&entry.map.objects)
         + entry.frames.len().saturating_mul(24)
 }
 
@@ -272,17 +285,15 @@ fn extract_osu_media_filenames(osu_bytes: &[u8]) -> (Option<String>, Option<Stri
                     }
                 }
             }
-            "Events" => {
-                if bg.is_none() {
-                    let mut parts = line.split(',');
-                    let ev_type = parts.next().map(str::trim).unwrap_or("");
-                    if ev_type == "0" || ev_type.eq_ignore_ascii_case("Background") {
-                        let _ = parts.next();
-                        if let Some(fname_raw) = parts.next() {
-                            let fname = fname_raw.trim().trim_matches('"');
-                            if !fname.is_empty() && !fname.contains("..") {
-                                bg = Some(fname.to_owned());
-                            }
+            "Events" if bg.is_none() => {
+                let mut parts = line.split(',');
+                let ev_type = parts.next().map(str::trim).unwrap_or("");
+                if ev_type == "0" || ev_type.eq_ignore_ascii_case("Background") {
+                    let _ = parts.next();
+                    if let Some(fname_raw) = parts.next() {
+                        let fname = fname_raw.trim().trim_matches('"');
+                        if !fname.is_empty() && !fname.contains("..") {
+                            bg = Some(fname.to_owned());
                         }
                     }
                 }
@@ -382,7 +393,7 @@ pub fn analyze_osr_with_beatmap(
     let map = ParsedBeatmap::parse_with_lazer(osu_bytes, mods_bits, &lazer_cfg)
         .map_err(|e| format!("Failed to parse beatmap .osu file: {e}"))?;
 
-    let sim = simulate_replay_with_config(&map, &raw_replay, &lazer_cfg, Some(&osr_bytes));
+    let sim = simulate_replay_with_config(&map, &raw_replay, &lazer_cfg, Some(&osr_bytes))?;
     let mut strains = compute_strain_timeline(osu_bytes, mods_bits, &map);
 
     let slim = ReplaySlim::from(raw_replay);

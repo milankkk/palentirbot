@@ -21,6 +21,7 @@ services:
       # Linked automatically with fileserver service
       UPLOAD_URL: http://fileserver:${UPLOAD_PORT:-5555}/upload
       PUBLIC_REPLAY_BASE_URL: ${PUBLIC_REPLAY_BASE_URL:-http://localhost:${CADDY_HTTP_PORT:-8085}}
+      WEB_RENDER_BIND: "0.0.0.0:5556"
       UPLOAD_SECRET: ${UPLOAD_SECRET:?Set UPLOAD_SECRET in .env}
       OLLAMA_URL: http://ollama:11434
       DANSER_PATH: /app/data
@@ -97,9 +98,12 @@ services:
     ports:
       # Port 8085 default prevents conflict with local services on 8080
       - "${CADDY_HTTP_PORT:-8085}:80"
+      # For automatic HTTPS with CADDY_SITE_ADDRESS set to a domain, map 80:80 and 443:443:
+      # - "443:443"
     environment:
       CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-:80}
       UPLOAD_PORT: ${UPLOAD_PORT:-5555}
+      PUBLIC_REPLAY_BASE_URL: ${PUBLIC_REPLAY_BASE_URL:-http://localhost:${CADDY_HTTP_PORT:-8085}}
     volumes:
       - uploaded_replays:/srv/replays:ro
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

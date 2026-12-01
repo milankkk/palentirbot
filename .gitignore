@@ -8,6 +8,7 @@
 .env
 .env.*
 !.env.example
+.run/
 /logs
 /data/*
 out*.txt
