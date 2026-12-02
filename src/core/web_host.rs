@@ -14,7 +14,7 @@ use palentir_web_api::{
     AnalysisMediaKind, BoxFuture, SubmitWebRenderInput, SubmitWebRenderOk, WebBackendHost,
     WebDanserSettings, WebJobSnapshot,
 };
-use rosu_v2::prelude::{GameModsLegacy, Grade};
+use rosu_v2::prelude::Grade;
 use tokio::sync::RwLock;
 
 use crate::{
@@ -100,13 +100,8 @@ impl WebBackendHost for WebHost<'_> {
             }
 
             let is_lazer = is_lazer_replay(raw_replay.version);
-            let slim = ReplaySlim::from(raw_replay);
-            let legacy_mods = GameModsLegacy::from_bits(slim.mods);
-            let mods_str = if legacy_mods.is_empty() {
-                "NM".to_owned()
-            } else {
-                legacy_mods.to_string()
-            };
+            let slim = ReplaySlim::from_replay_and_bytes(raw_replay, &osr_bytes);
+            let mods_str = slim.format_mods();
             let grade_str = match slim.grade {
                 Grade::XH => "SSH",
                 Grade::X => "SS",
@@ -177,7 +172,7 @@ impl WebBackendHost for WebHost<'_> {
             }
 
             let is_lazer = is_lazer_replay(raw_replay.version);
-            let slim = ReplaySlim::from(raw_replay);
+            let slim = ReplaySlim::from_replay_and_bytes(raw_replay, &input.osr_bytes);
             if slim.beatmap_hash.as_deref().is_none_or(str::is_empty) {
                 return Err((400, "Replay file is missing a beatmap hash.".to_owned()));
             }

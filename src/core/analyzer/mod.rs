@@ -393,7 +393,7 @@ pub fn analyze_osr_with_beatmap(
     let sim = simulate_replay_with_config(&map, &raw_replay, &lazer_cfg, Some(&osr_bytes))?;
     let mut strains = compute_strain_timeline(osu_bytes, mods_bits, &map);
 
-    let slim = ReplaySlim::from(raw_replay);
+    let slim = ReplaySlim::from_replay_and_bytes(raw_replay, &osr_bytes);
     let legacy_mods = GameModsLegacy::from_bits(mods_bits);
     let legacy_mods_str = if legacy_mods.is_empty() {
         "NM".to_owned()

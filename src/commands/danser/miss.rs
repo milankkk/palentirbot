@@ -11,7 +11,7 @@ use std::{
 use command_macros::SlashCommand;
 use eyre::Result;
 use osu_db::{Mode, Replay};
-use rosu_v2::prelude::{GameMode, GameModsLegacy, Grade};
+use rosu_v2::prelude::{GameMode, Grade};
 use twilight_interactions::command::{CommandModel, CommandOption, CreateCommand, CreateOption};
 use twilight_model::{
     channel::{
@@ -297,12 +297,12 @@ pub async fn maybe_handle_passive_osr_upload(ctx: Arc<Context>, msg: &Message) -
         return false;
     }
 
-    let slim = ReplaySlim::from(replay);
-    let mods_legacy = GameModsLegacy::from_bits(slim.mods);
-    let mods_str = if mods_legacy.is_empty() {
-        "NM".to_owned()
+    let slim = ReplaySlim::from_replay_and_bytes(replay, &bytes);
+    let mods_formatted = slim.format_mods();
+    let mods_str = if mods_formatted == "NM" {
+        mods_formatted
     } else {
-        format!("+{mods_legacy}")
+        format!("+{mods_formatted}")
     };
     let grade_str = match slim.grade {
         Grade::XH => "SSH",
@@ -591,7 +591,7 @@ pub async fn handle_prompt_button(
         let data = ReplayData::from_options(
             prompt.channel_id,
             replay_file,
-            ReplaySlim::from(replay),
+            ReplaySlim::from_replay_and_bytes(replay, &prompt.osr_bytes),
             clicker,
             is_lazer,
             RenderOptions::default(),

@@ -10,6 +10,7 @@ use super::queue::send_queue_status;
 use super::settings::resolve_skin_name;
 use crate::{
     core::{
+        analyzer::lazer::LazerModSpec,
         replay_queue::{RenderOptions, ReplaySlim},
         BotConfig, Context, ReplayData, TimePoints,
     },
@@ -571,29 +572,36 @@ pub(crate) async fn prepare_score_replay_data(
     };
 
     let mut replay = match Replay::from_bytes(&replay_bytes) {
-        Ok(replay) => ReplaySlim::from(replay),
+        Ok(replay) => ReplaySlim::from_replay_and_bytes(replay, &replay_bytes),
         Err(err) => return Err(Report::new(err).wrap_err("failed to parse replay")),
     };
     replay.grade = score_to_render.grade;
     if score_to_render.set_on_lazer {
+        if let Ok(mods_json) = serde_json::to_value(&score_to_render.mods)
+            && let Some(api_mods) = LazerModSpec::parse_json_array(&mods_json)
+        {
+            replay.apply_lazer_mods(api_mods);
+        }
         replay.accuracy_override = Some((score_to_render.accuracy * 100.0).round() / 100.0);
         if replay.score == 0 {
             replay.score = score_to_render.score;
         }
-        if score_to_render.maximum_statistics.large_tick_hit > 0
-            || score_to_render.statistics.large_tick_hit > 0
-        {
-            replay.large_tick_hits = Some(score_to_render.statistics.large_tick_hit);
-        }
-        if score_to_render.maximum_statistics.small_tick_hit > 0
-            || score_to_render.statistics.small_tick_hit > 0
-        {
-            replay.small_tick_hits = Some(score_to_render.statistics.small_tick_hit);
-        }
-        if score_to_render.maximum_statistics.slider_tail_hit > 0
-            || score_to_render.statistics.slider_tail_hit > 0
-        {
-            replay.slider_end_hits = Some(score_to_render.statistics.slider_tail_hit);
+        if !replay.has_classic_no_slider_head_accuracy() {
+            if score_to_render.maximum_statistics.large_tick_hit > 0
+                || score_to_render.statistics.large_tick_hit > 0
+            {
+                replay.large_tick_hits = Some(score_to_render.statistics.large_tick_hit);
+            }
+            if score_to_render.maximum_statistics.small_tick_hit > 0
+                || score_to_render.statistics.small_tick_hit > 0
+            {
+                replay.small_tick_hits = Some(score_to_render.statistics.small_tick_hit);
+            }
+            if score_to_render.maximum_statistics.slider_tail_hit > 0
+                || score_to_render.statistics.slider_tail_hit > 0
+            {
+                replay.slider_end_hits = Some(score_to_render.statistics.slider_tail_hit);
+            }
         }
     }
 
@@ -731,7 +739,7 @@ pub async fn prepare_attachment_replay_data(
     let data = ReplayData::from_options(
         input_channel,
         replay_file,
-        ReplaySlim::from(replay),
+        ReplaySlim::from_replay_and_bytes(replay, &bytes),
         user,
         is_lazer,
         opts,

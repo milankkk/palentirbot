@@ -4,13 +4,16 @@ use std::{
 };
 
 use osu_db::Replay;
-use rosu_v2::prelude::Grade;
+use rosu_pp::model::mods::rosu_mods::{GameMod as RosuGameMod, GameMods as RosuModsLazer, generated_mods};
+use rosu_v2::prelude::{GameModsLegacy, Grade};
 use serde::Serialize;
 use tokio::sync::{Notify, RwLock};
 use twilight_model::id::{
     marker::{ChannelMarker, MessageMarker, UserMarker},
     Id,
 };
+
+use crate::core::analyzer::lazer::{LazerModSpec, extract_lazer_score_meta};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct WebJobState {
@@ -285,9 +288,203 @@ pub struct ReplaySlim {
     pub large_tick_hits: Option<u32>,
     pub small_tick_hits: Option<u32>,
     pub slider_end_hits: Option<u32>,
+    pub lazer_mods: Option<Vec<LazerModSpec>>,
+}
+
+fn parse_lazer_grade(rank: &str) -> Option<Grade> {
+    match rank.trim().to_ascii_uppercase().as_str() {
+        "XH" | "SSH" => Some(Grade::XH),
+        "X" | "SS" => Some(Grade::X),
+        "SH" => Some(Grade::SH),
+        "S" => Some(Grade::S),
+        "A" => Some(Grade::A),
+        "B" => Some(Grade::B),
+        "C" => Some(Grade::C),
+        "D" => Some(Grade::D),
+        "F" => Some(Grade::F),
+        _ => None,
+    }
 }
 
 impl ReplaySlim {
+    /// Parse a raw `.osr` `Replay` together with its trailing lazer `ScoreInfo` footer when present.
+    pub fn from_replay_and_bytes(replay: Replay, osr_bytes: &[u8]) -> Self {
+        let game_version = replay.version;
+        let mut slim = Self::from(replay);
+        if is_lazer_replay(game_version)
+            && let Some(meta) = extract_lazer_score_meta(osr_bytes)
+        {
+            slim.apply_lazer_mods(meta.mods);
+            if let Some(rank) = meta.rank.as_deref().and_then(parse_lazer_grade) {
+                slim.grade = rank;
+            } else if slim.has_classic() {
+                slim.grade = calculate_grade_osu_std(
+                    slim.count_300,
+                    slim.count_100,
+                    slim.count_50,
+                    slim.count_miss,
+                    slim.mods | (1 << 29),
+                    game_version,
+                );
+            }
+            slim.large_tick_hits = meta.large_tick_hits;
+            slim.small_tick_hits = meta.small_tick_hits;
+            slim.slider_end_hits = meta.slider_end_hits;
+            slim.accuracy_override = meta.lazer_accuracy_pct;
+        }
+        slim
+    }
+
+    /// Replace structured lazer mods, recompute legacy bitmask, and clear slider-accuracy fields
+    /// when Classic (`CL`) disables slider head accuracy.
+    pub fn apply_lazer_mods(&mut self, mods: Vec<LazerModSpec>) {
+        self.mods = mods.iter().fold(0u32, |acc, m| acc | m.legacy_bit());
+        self.lazer_mods = Some(mods);
+        if self.has_classic_no_slider_head_accuracy() {
+            self.large_tick_hits = None;
+            self.small_tick_hits = None;
+            self.slider_end_hits = None;
+        }
+    }
+
+    pub fn has_classic(&self) -> bool {
+        self.lazer_mods
+            .as_ref()
+            .is_some_and(|mods| mods.iter().any(|m| m.acronym == "CL"))
+    }
+
+    pub fn has_classic_no_slider_head_accuracy(&self) -> bool {
+        self.lazer_mods.as_ref().is_some_and(|mods| {
+            mods.iter()
+                .any(|m| m.acronym == "CL" && m.classic_no_slider_head_accuracy != Some(false))
+        })
+    }
+
+    pub fn uses_lazer_slider_accuracy(&self, is_lazer: bool) -> bool {
+        is_lazer && !self.has_classic_no_slider_head_accuracy()
+    }
+
+    /// Effective speed multiplier, accounting for custom lazer `DT`/`NC`/`HT`/`DC` rates.
+    pub fn effective_clock_rate(&self) -> f64 {
+        if let Some(mods) = &self.lazer_mods {
+            for m in mods {
+                match m.acronym.as_str() {
+                    "DT" | "NC" => return m.speed_change.unwrap_or(1.5),
+                    "HT" | "DC" => return m.speed_change.unwrap_or(0.75),
+                    _ => {}
+                }
+            }
+            return 1.0;
+        }
+
+        if (self.mods & (64 | 512)) != 0 {
+            1.5
+        } else if (self.mods & 256) != 0 {
+            0.75
+        } else {
+            1.0
+        }
+    }
+
+    /// Format mods for filenames, embeds, and titles (`"NM"` when no mods are active).
+    pub fn format_mods(&self) -> String {
+        if let Some(mods) = &self.lazer_mods {
+            if mods.is_empty() {
+                return "NM".to_owned();
+            }
+            let formatted: String = mods.iter().map(LazerModSpec::display_token).collect();
+            if formatted.is_empty() {
+                return "NM".to_owned();
+            }
+            return formatted;
+        }
+
+        let legacy = GameModsLegacy::from_bits(self.mods);
+        if legacy.is_empty() {
+            "NM".to_owned()
+        } else {
+            legacy.to_string()
+        }
+    }
+
+    /// Convert replay mods (preserving lazer mod settings when known) into `rosu_pp::GameMods`.
+    pub fn to_rosu_mods(&self) -> rosu_pp::GameMods {
+        let Some(mods) = &self.lazer_mods else {
+            return rosu_pp::GameMods::from(self.mods);
+        };
+
+        let mut converted = Vec::with_capacity(mods.len());
+        for m in mods {
+            let entry = match m.acronym.as_str() {
+                "NF" => RosuGameMod::NoFailOsu(Default::default()),
+                "EZ" => RosuGameMod::EasyOsu(generated_mods::EasyOsu {
+                    retries: m.ez_retries.map(f64::from),
+                }),
+                "TD" => RosuGameMod::TouchDeviceOsu(Default::default()),
+                "HD" => RosuGameMod::HiddenOsu(generated_mods::HiddenOsu {
+                    only_fade_approach_circles: m.hd_only_fade_approach_circles,
+                }),
+                "HR" => RosuGameMod::HardRockOsu(Default::default()),
+                "SD" => RosuGameMod::SuddenDeathOsu(Default::default()),
+                "DT" => RosuGameMod::DoubleTimeOsu(generated_mods::DoubleTimeOsu {
+                    speed_change: m.speed_change,
+                    ..Default::default()
+                }),
+                "RX" => RosuGameMod::RelaxOsu(Default::default()),
+                "HT" => RosuGameMod::HalfTimeOsu(generated_mods::HalfTimeOsu {
+                    speed_change: m.speed_change,
+                    ..Default::default()
+                }),
+                "NC" => RosuGameMod::NightcoreOsu(generated_mods::NightcoreOsu {
+                    speed_change: m.speed_change,
+                }),
+                "FL" => RosuGameMod::FlashlightOsu(Default::default()),
+                "AT" => RosuGameMod::AutoplayOsu(Default::default()),
+                "CN" => RosuGameMod::CinemaOsu(Default::default()),
+                "SO" => RosuGameMod::SpunOutOsu(Default::default()),
+                "AP" => RosuGameMod::AutopilotOsu(Default::default()),
+                "PF" => RosuGameMod::PerfectOsu(Default::default()),
+                "TP" => RosuGameMod::TargetPracticeOsu(Default::default()),
+                "V2" | "SV2" => RosuGameMod::ScoreV2Osu(Default::default()),
+                "DC" => RosuGameMod::DaycoreOsu(generated_mods::DaycoreOsu {
+                    speed_change: m.speed_change,
+                }),
+                "CL" => RosuGameMod::ClassicOsu(generated_mods::ClassicOsu {
+                    no_slider_head_accuracy: m.classic_no_slider_head_accuracy,
+                    classic_note_lock: m.classic_note_lock,
+                    classic_health: m.classic_health,
+                    ..Default::default()
+                }),
+                "DA" => RosuGameMod::DifficultyAdjustOsu(generated_mods::DifficultyAdjustOsu {
+                    circle_size: m.da_cs,
+                    approach_rate: m.da_ar,
+                    drain_rate: m.da_hp,
+                    overall_difficulty: m.da_od,
+                    extended_limits: m.da_extended_limits,
+                }),
+                "MR" => RosuGameMod::MirrorOsu(generated_mods::MirrorOsu {
+                    reflection: match m.mirror_reflection {
+                        Some(1) => Some("1".to_owned()),
+                        Some(2) => Some("2".to_owned()),
+                        _ => None,
+                    },
+                }),
+                "TC" => RosuGameMod::TraceableOsu(Default::default()),
+                "BL" => RosuGameMod::BlindsOsu(Default::default()),
+                "ST" => RosuGameMod::StrictTrackingOsu(Default::default()),
+                "AC" => RosuGameMod::AccuracyChallengeOsu(Default::default()),
+                "RD" => RosuGameMod::RandomOsu(Default::default()),
+                "WU" => RosuGameMod::WindUpOsu(Default::default()),
+                "WD" => RosuGameMod::WindDownOsu(Default::default()),
+                "AS" => RosuGameMod::AdaptiveSpeedOsu(Default::default()),
+                _ => continue,
+            };
+            converted.push(entry);
+        }
+
+        rosu_pp::GameMods::from(converted.into_iter().collect::<RosuModsLazer>())
+    }
+
     pub fn total_hits(&self) -> u32 {
         self.count_300 as u32
             + self.count_100 as u32
@@ -373,6 +570,7 @@ impl From<Replay> for ReplaySlim {
             large_tick_hits: None,
             small_tick_hits: None,
             slider_end_hits: None,
+            lazer_mods: None,
         }
     }
 }
@@ -500,6 +698,7 @@ mod tests {
                 large_tick_hits: None,
                 small_tick_hits: None,
                 slider_end_hits: None,
+                lazer_mods: None,
             },
             Id::new(1),
             false,
@@ -531,6 +730,7 @@ mod tests {
             large_tick_hits: None,
             small_tick_hits: None,
             slider_end_hits: None,
+            lazer_mods: None,
         };
         assert_eq!(slim.total_hits(), 0);
         assert_eq!(slim.accuracy(), 0.0);
@@ -561,5 +761,103 @@ mod tests {
             calculate_grade_osu_std(93, 5, 2, 0, 0, 20240101),
             Grade::A
         );
+    }
+
+    fn build_test_lazer_osr(version: u32, legacy_mods: u32, footer_json: &str) -> Vec<u8> {
+        use xz2::stream::{LzmaOptions, Stream};
+        use xz2::write::XzEncoder;
+
+        let mut buf = Vec::new();
+        buf.push(0u8);
+        buf.extend_from_slice(&version.to_le_bytes());
+        buf.extend_from_slice(&[0x0b, 8]);
+        buf.extend_from_slice(b"deadbeef");
+        buf.extend_from_slice(&[0x0b, 6]);
+        buf.extend_from_slice(b"Tester");
+        buf.extend_from_slice(&[0x0b, 8]);
+        buf.extend_from_slice(b"cafebabe");
+        buf.extend_from_slice(&100u16.to_le_bytes());
+        buf.extend_from_slice(&10u16.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf.extend_from_slice(&500_000u32.to_le_bytes());
+        buf.extend_from_slice(&110u16.to_le_bytes());
+        buf.push(1u8);
+        buf.extend_from_slice(&legacy_mods.to_le_bytes());
+        buf.push(0x00);
+        buf.extend_from_slice(&638_000_000_000_000_000i64.to_le_bytes());
+        const EMPTY_LZMA: &[u8] = &[
+            93, 0, 0, 128, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 24, 31, 31, 4, 89, 8, 63,
+            255, 255, 255, 124, 0, 0, 0,
+        ];
+        buf.extend_from_slice(&(EMPTY_LZMA.len() as u32).to_le_bytes());
+        buf.extend_from_slice(EMPTY_LZMA);
+        buf.extend_from_slice(&123456u64.to_le_bytes());
+
+        let opts = LzmaOptions::new_preset(1).unwrap();
+        let stream = Stream::new_lzma_encoder(&opts).unwrap();
+        let mut enc = XzEncoder::new_stream(Vec::new(), stream);
+        std::io::Write::write_all(&mut enc, footer_json.as_bytes()).unwrap();
+        let comp = enc.finish().unwrap();
+        buf.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&comp);
+        buf
+    }
+
+    #[test]
+    fn test_replay_slim_from_lazer_footer_classic_custom_dt_and_fail() {
+        let json = r#"{
+            "rank": "F",
+            "mods": [
+                {"acronym": "HD"},
+                {"acronym": "DT", "settings": {"speed_change": 1.1}},
+                {"acronym": "CL"}
+            ],
+            "statistics": {"great": 90, "ok": 5, "miss": 2, "slider_tail_hit": 10},
+            "maximum_statistics": {"great": 200, "slider_tail_hit": 50}
+        }"#;
+        let bytes = build_test_lazer_osr(30_000_019, 72, json);
+        let raw = Replay::from_bytes(&bytes).unwrap();
+        let slim = ReplaySlim::from_replay_and_bytes(raw, &bytes);
+
+        assert_eq!(slim.grade, Grade::F);
+        assert_eq!(slim.format_mods(), "HDDT(1.10x)CL");
+        assert!((slim.effective_clock_rate() - 1.1).abs() < 1e-6);
+        assert!(slim.has_classic_no_slider_head_accuracy());
+        assert!(!slim.uses_lazer_slider_accuracy(true));
+        // Classic defaults no_slider_head_accuracy = true -> slider stats & override suppressed
+        assert_eq!(slim.slider_end_hits, None);
+        assert_eq!(slim.accuracy_override, None);
+
+        let rosu_mods = slim.to_rosu_mods();
+        assert!(matches!(rosu_mods, rosu_pp::GameMods::Lazer(_)));
+        if let rosu_pp::GameMods::Lazer(ref lazer) = rosu_mods {
+            assert_eq!(lazer.len(), 3);
+        }
+    }
+
+    #[test]
+    fn test_replay_slim_from_lazer_footer_slider_accuracy_and_nm() {
+        let json = r#"{
+            "rank": "S",
+            "mods": [],
+            "statistics": {"great": 100, "ok": 10, "meh": 0, "miss": 0, "slider_tail_hit": 40, "large_tick_hit": 20},
+            "maximum_statistics": {"great": 110, "slider_tail_hit": 50, "large_tick_hit": 20}
+        }"#;
+        let bytes = build_test_lazer_osr(30_000_019, 0, json);
+        let raw = Replay::from_bytes(&bytes).unwrap();
+        let slim = ReplaySlim::from_replay_and_bytes(raw, &bytes);
+
+        assert_eq!(slim.grade, Grade::S);
+        assert_eq!(slim.format_mods(), "NM");
+        assert!((slim.effective_clock_rate() - 1.0).abs() < 1e-6);
+        assert!(!slim.has_classic_no_slider_head_accuracy());
+        assert!(slim.uses_lazer_slider_accuracy(true));
+        assert_eq!(slim.slider_end_hits, Some(40));
+        assert_eq!(slim.large_tick_hits, Some(20));
+        // (100*300 + 10*100 + 40*150 + 20*30) / (110*300 + 50*150 + 20*30) = 37600 / 41100 = 91.48%
+        assert!((slim.accuracy() - 91.48).abs() < 0.01);
     }
 }

@@ -26,6 +26,295 @@ const MOD_AP: u32 = 1 << 13;
 const MOD_CN: u32 = 1 << 22;
 const MOD_SCORE_V2: u32 = 1 << 29;
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct LazerModSpec {
+    pub acronym: String,
+    pub speed_change: Option<f64>,
+    pub da_cs: Option<f64>,
+    pub da_ar: Option<f64>,
+    pub da_od: Option<f64>,
+    pub da_hp: Option<f64>,
+    pub da_extended_limits: Option<bool>,
+    pub classic_no_slider_head_accuracy: Option<bool>,
+    pub classic_note_lock: Option<bool>,
+    pub classic_health: Option<bool>,
+    pub ez_retries: Option<u32>,
+    pub mirror_reflection: Option<u8>,
+    pub hd_only_fade_approach_circles: Option<bool>,
+}
+
+impl LazerModSpec {
+    fn from_entry(acronym: &str, settings: Option<&serde_json::Map<String, serde_json::Value>>) -> Option<Self> {
+        let ac = acronym.trim().to_ascii_uppercase();
+        if ac.is_empty() {
+            return None;
+        }
+        let mut spec = Self {
+            acronym: ac.clone(),
+            speed_change: None,
+            da_cs: None,
+            da_ar: None,
+            da_od: None,
+            da_hp: None,
+            da_extended_limits: None,
+            classic_no_slider_head_accuracy: None,
+            classic_note_lock: None,
+            classic_health: None,
+            ez_retries: None,
+            mirror_reflection: None,
+            hd_only_fade_approach_circles: None,
+        };
+
+        let Some(s) = settings else {
+            return Some(spec);
+        };
+
+        match ac.as_str() {
+            "DT" | "NC" | "HT" | "DC" => {
+                spec.speed_change = s
+                    .get("speed_change")
+                    .and_then(|v| v.as_f64())
+                    .filter(|v| v.is_finite() && *v > 0.1 && *v <= 4.0);
+            }
+            "DA" => {
+                spec.da_cs = s.get("circle_size").and_then(|v| v.as_f64()).filter(|v| v.is_finite());
+                spec.da_ar = s.get("approach_rate").and_then(|v| v.as_f64()).filter(|v| v.is_finite());
+                spec.da_od = s
+                    .get("overall_difficulty")
+                    .and_then(|v| v.as_f64())
+                    .filter(|v| v.is_finite());
+                spec.da_hp = s.get("drain_rate").and_then(|v| v.as_f64()).filter(|v| v.is_finite());
+                spec.da_extended_limits = s.get("extended_limits").and_then(|v| v.as_bool());
+            }
+            "CL" => {
+                spec.classic_no_slider_head_accuracy =
+                    s.get("no_slider_head_accuracy").and_then(|v| v.as_bool());
+                spec.classic_note_lock = s.get("classic_note_lock").and_then(|v| v.as_bool());
+                spec.classic_health = s.get("classic_health").and_then(|v| v.as_bool());
+            }
+            "EZ" => {
+                spec.ez_retries = s
+                    .get("retries")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v.min(100) as u32);
+            }
+            "MR" => {
+                spec.mirror_reflection = s
+                    .get("reflection")
+                    .and_then(|v| {
+                        v.as_u64().map(|n| n.min(2) as u8).or_else(|| {
+                            v.as_str().map(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+                                "1" | "vertical" => 1,
+                                "2" | "both" => 2,
+                                _ => 0,
+                            })
+                        })
+                    });
+            }
+            "HD" => {
+                spec.hd_only_fade_approach_circles =
+                    s.get("only_fade_approach_circles").and_then(|v| v.as_bool());
+            }
+            _ => {}
+        }
+
+        Some(spec)
+    }
+
+    pub fn parse_json_array(value: &serde_json::Value) -> Option<Vec<Self>> {
+        let entries: Vec<LazerModEntry> = serde_json::from_value(value.clone()).ok()?;
+        Some(
+            entries
+                .into_iter()
+                .filter_map(|e| {
+                    let obj = e.settings.as_ref().and_then(|v| v.as_object());
+                    Self::from_entry(&e.acronym, obj)
+                })
+                .collect(),
+        )
+    }
+
+    pub fn display_token(&self) -> String {
+        match self.acronym.as_str() {
+            "DT" | "NC" => {
+                if let Some(rate) = self.speed_change
+                    && (rate - 1.5).abs() > 0.005
+                {
+                    return format!("{}({rate:.2}x)", self.acronym);
+                }
+            }
+            "HT" | "DC" => {
+                if let Some(rate) = self.speed_change
+                    && (rate - 0.75).abs() > 0.005
+                {
+                    return format!("{}({rate:.2}x)", self.acronym);
+                }
+            }
+            _ => {}
+        }
+        self.acronym.clone()
+    }
+
+    pub fn legacy_bit(&self) -> u32 {
+        match self.acronym.as_str() {
+            "NF" => 1 << 0,
+            "EZ" => 1 << 1,
+            "TD" => 1 << 2,
+            "HD" => 1 << 3,
+            "HR" => 1 << 4,
+            "SD" => 1 << 5,
+            "DT" => 1 << 6,
+            "RX" => 1 << 7,
+            "HT" => 1 << 8,
+            "NC" => (1 << 9) | (1 << 6),
+            "FL" => 1 << 10,
+            "AT" => 1 << 11,
+            "SO" => 1 << 12,
+            "AP" => 1 << 13,
+            "PF" => (1 << 14) | (1 << 5),
+            "TP" => 1 << 23,
+            "V2" | "SV2" => 1 << 29,
+            _ => 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LazerScoreMeta {
+    pub rank: Option<String>,
+    pub mods: Vec<LazerModSpec>,
+    pub legacy_mod_bits: u32,
+    pub large_tick_hits: Option<u32>,
+    pub small_tick_hits: Option<u32>,
+    pub slider_end_hits: Option<u32>,
+    pub max_great_objects: Option<usize>,
+    pub judged_objects: Option<usize>,
+    pub lazer_accuracy_pct: Option<f32>,
+}
+
+fn resolve_tick_hits(
+    hit: Option<u32>,
+    miss: Option<u32>,
+    max_hit: Option<u32>,
+    is_fail: bool,
+) -> Option<u32> {
+    let max_val = max_hit.unwrap_or(0);
+    if hit.is_some() || miss.is_some() || (!is_fail && max_val > 0) {
+        Some(hit.unwrap_or_else(|| miss.map_or(0, |missed| max_val.saturating_sub(missed))))
+    } else {
+        None
+    }
+}
+
+/// Extract authoritative lazer `ScoreInfo` metadata (rank, mods + settings, slider stats, accuracy)
+/// from raw `.osr` bytes.
+pub fn extract_lazer_score_meta(osr_bytes: &[u8]) -> Option<LazerScoreMeta> {
+    let info = parse_lazer_score_info(osr_bytes)?;
+    let rank = info
+        .rank
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_uppercase);
+    let is_fail = rank.as_deref() == Some("F");
+
+    let mods: Vec<LazerModSpec> = info
+        .mods
+        .iter()
+        .filter_map(|m| {
+            let obj = m.settings.as_ref().and_then(|v| v.as_object());
+            LazerModSpec::from_entry(&m.acronym, obj)
+        })
+        .collect();
+    let legacy_mod_bits = mods.iter().fold(0u32, |acc, m| acc | m.legacy_bit());
+    let has_classic_no_slider_head_acc = mods
+        .iter()
+        .any(|m| m.acronym == "CL" && m.classic_no_slider_head_accuracy != Some(false));
+
+    let stats = info.statistics.as_ref();
+    let max_stats = info.maximum_statistics.as_ref();
+    let max_great_objects = max_stats.and_then(|m| m.great).filter(|&g| g > 0);
+    let judged_objects = stats
+        .map(|s| {
+            s.great
+                .unwrap_or(0)
+                .saturating_add(s.ok.unwrap_or(0))
+                .saturating_add(s.meh.unwrap_or(0))
+                .saturating_add(s.miss.unwrap_or(0))
+        })
+        .filter(|&sum| sum > 0);
+
+    let (large_tick_hits, small_tick_hits, slider_end_hits, lazer_accuracy_pct) =
+        if has_classic_no_slider_head_acc {
+            (None, None, None, None)
+        } else {
+            let max_lt = max_stats.and_then(|m| m.large_tick_hit);
+            let max_st = max_stats.and_then(|m| m.small_tick_hit);
+            let max_sl = max_stats.and_then(|m| m.slider_tail_hit);
+
+            let large_tick_hits = resolve_tick_hits(
+                stats.and_then(|s| s.large_tick_hit),
+                stats.and_then(|s| s.large_tick_miss),
+                max_lt,
+                is_fail,
+            );
+            let small_tick_hits = resolve_tick_hits(
+                stats.and_then(|s| s.small_tick_hit),
+                stats.and_then(|s| s.small_tick_miss),
+                max_st,
+                is_fail,
+            );
+            let slider_end_hits = resolve_tick_hits(
+                stats.and_then(|s| s.slider_tail_hit),
+                stats.and_then(|s| s.slider_tail_miss),
+                max_sl,
+                is_fail,
+            );
+
+            let max_lt_val = max_lt.unwrap_or(0);
+            let max_st_val = max_st.unwrap_or(0);
+            let max_sl_val = max_sl.unwrap_or(0);
+            let lazer_accuracy_pct = if !is_fail
+                && let (Some(s), Some(max_great), Some(judged)) =
+                    (stats, max_great_objects, judged_objects)
+                && max_great == judged
+                && (max_sl_val > 0 || max_lt_val > 0 || max_st_val > 0)
+            {
+                let num = (s.great.unwrap_or(0) as u64) * 300
+                    + (s.ok.unwrap_or(0) as u64) * 100
+                    + (s.meh.unwrap_or(0) as u64) * 50
+                    + u64::from(slider_end_hits.unwrap_or(0)) * 150
+                    + u64::from(large_tick_hits.unwrap_or(0)) * 30
+                    + u64::from(small_tick_hits.unwrap_or(0)) * 10;
+                let den = (max_great as u64) * 300
+                    + u64::from(max_sl_val) * 150
+                    + u64::from(max_lt_val) * 30
+                    + u64::from(max_st_val) * 10;
+                if den > 0 {
+                    Some(((10_000.0 * (num as f64) / (den as f64)).round() / 100.0) as f32)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            (large_tick_hits, small_tick_hits, slider_end_hits, lazer_accuracy_pct)
+        };
+
+    Some(LazerScoreMeta {
+        rank,
+        mods,
+        legacy_mod_bits,
+        large_tick_hits,
+        small_tick_hits,
+        slider_end_hits,
+        max_great_objects,
+        judged_objects,
+        lazer_accuracy_pct,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MirrorAxis {
     Horizontal,
@@ -125,7 +414,7 @@ impl LazerRulesetConfig {
         if !cfg.is_lazer {
             return cfg;
         }
-        let Some(info) = parse_lazer_score_info(osr_bytes) else {
+        let Some(meta) = extract_lazer_score_meta(osr_bytes) else {
             return cfg;
         };
 
@@ -135,124 +424,54 @@ impl LazerRulesetConfig {
         cfg.no_slider_head_accuracy = false;
         cfg.classic_health = false;
 
-        if let Some(rank) = info.rank {
-            let trimmed = rank.trim();
-            if !trimmed.is_empty() {
-                cfg.lazer_rank = Some(trimmed.to_ascii_uppercase());
-            }
-        }
+        cfg.lazer_rank = meta.rank;
+        cfg.max_great_objects = meta.max_great_objects;
+        cfg.judged_objects = meta.judged_objects;
 
-        if let Some(max_stats) = info.maximum_statistics
-            && let Some(g) = max_stats.great
-                && g > 0 {
-                    cfg.max_great_objects = Some(g);
-                }
-
-        if let Some(stats) = info.statistics {
-            let sum = stats
-                .great
-                .unwrap_or(0)
-                .saturating_add(stats.ok.unwrap_or(0))
-                .saturating_add(stats.meh.unwrap_or(0))
-                .saturating_add(stats.miss.unwrap_or(0));
-            if sum > 0 {
-                cfg.judged_objects = Some(sum);
-            }
-        }
-
-        for m in info.mods {
-            let ac = m.acronym.trim().to_ascii_uppercase();
-            if ac.is_empty() {
-                continue;
-            }
-            let mut display_ac = ac.clone();
-            let settings = m.settings.as_ref().and_then(|v| v.as_object());
-
-            match ac.as_str() {
+        for m in meta.mods {
+            match m.acronym.as_str() {
                 "CL" => {
                     cfg.has_classic_mod = true;
-                    cfg.classic_notelock = settings
-                        .and_then(|s| s.get("classic_note_lock"))
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(true);
-                    cfg.no_slider_head_accuracy = settings
-                        .and_then(|s| s.get("no_slider_head_accuracy"))
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(true);
-                    cfg.classic_health = settings
-                        .and_then(|s| s.get("classic_health"))
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(true);
+                    cfg.classic_notelock = m.classic_note_lock.unwrap_or(true);
+                    cfg.no_slider_head_accuracy = m.classic_no_slider_head_accuracy.unwrap_or(true);
+                    cfg.classic_health = m.classic_health.unwrap_or(true);
                 }
                 "DT" | "NC" => {
-                    let rate = settings
-                        .and_then(|s| s.get("speed_change"))
-                        .and_then(|v| v.as_f64())
-                        .filter(|v| v.is_finite() && *v > 0.1 && *v <= 4.0)
-                        .unwrap_or(1.5);
-                    cfg.custom_speed_rate = Some(rate);
-                    if (rate - 1.5).abs() > 0.005 {
-                        display_ac = format!("{ac}({rate:.2}x)");
-                    }
+                    cfg.custom_speed_rate = Some(m.speed_change.unwrap_or(1.5));
                 }
                 "HT" | "DC" => {
-                    let rate = settings
-                        .and_then(|s| s.get("speed_change"))
-                        .and_then(|v| v.as_f64())
-                        .filter(|v| v.is_finite() && *v > 0.1 && *v <= 4.0)
-                        .unwrap_or(0.75);
-                    cfg.custom_speed_rate = Some(rate);
-                    if (rate - 0.75).abs() > 0.005 {
-                        display_ac = format!("{ac}({rate:.2}x)");
-                    }
+                    cfg.custom_speed_rate = Some(m.speed_change.unwrap_or(0.75));
                 }
                 "DA" => {
-                    if let Some(s) = settings {
-                        cfg.da_cs = s.get("circle_size").and_then(|v| v.as_f64()).filter(|v| v.is_finite());
-                        cfg.da_ar = s.get("approach_rate").and_then(|v| v.as_f64()).filter(|v| v.is_finite());
-                        cfg.da_od = s
-                            .get("overall_difficulty")
-                            .and_then(|v| v.as_f64())
-                            .filter(|v| v.is_finite());
-                        cfg.da_hp = s.get("drain_rate").and_then(|v| v.as_f64()).filter(|v| v.is_finite());
-                    }
+                    cfg.da_cs = m.da_cs;
+                    cfg.da_ar = m.da_ar;
+                    cfg.da_od = m.da_od;
+                    cfg.da_hp = m.da_hp;
                 }
                 "NF" => cfg.has_no_fail = true,
                 "EZ" => {
                     cfg.has_easy = true;
-                    cfg.easy_retries = settings
-                        .and_then(|s| s.get("retries"))
-                        .and_then(|v| v.as_u64())
-                        .map(|v| v.min(100) as u32)
-                        .unwrap_or(2);
+                    cfg.easy_retries = m.ez_retries.unwrap_or(2);
                 }
                 "RX" | "AP" | "AT" | "CN" => cfg.has_auto_or_relax = true,
                 "MR" => {
-                    let refl = settings
-                        .and_then(|s| s.get("reflection"))
-                        .and_then(|v| {
-                            v.as_u64().or_else(|| {
-                                v.as_str().map(|s| match s.trim().to_ascii_lowercase().as_str() {
-                                    "1" | "vertical" => 1,
-                                    "2" | "both" => 2,
-                                    _ => 0,
-                                })
-                            })
-                        })
-                        .unwrap_or(0);
-                    cfg.mirror_axis = Some(match refl {
-                        1 => MirrorAxis::Vertical,
-                        2 => MirrorAxis::Both,
-                        _ => MirrorAxis::Horizontal,
-                    });
+                    cfg.mirror_reflection_axis(m.mirror_reflection.unwrap_or(0));
                 }
                 _ => {}
             }
 
-            cfg.mod_acronyms.push(display_ac);
+            cfg.mod_acronyms.push(m.display_token());
         }
 
         cfg
+    }
+
+    fn mirror_reflection_axis(&mut self, refl: u8) {
+        self.mirror_axis = Some(match refl {
+            1 => MirrorAxis::Vertical,
+            2 => MirrorAxis::Both,
+            _ => MirrorAxis::Horizontal,
+        });
     }
 
     /// Format mods string preferring authoritative lazer acronyms when available.
@@ -303,6 +522,18 @@ struct LazerStats {
     meh: Option<usize>,
     #[serde(default)]
     miss: Option<usize>,
+    #[serde(default)]
+    large_tick_hit: Option<u32>,
+    #[serde(default)]
+    large_tick_miss: Option<u32>,
+    #[serde(default)]
+    small_tick_hit: Option<u32>,
+    #[serde(default)]
+    small_tick_miss: Option<u32>,
+    #[serde(default)]
+    slider_tail_hit: Option<u32>,
+    #[serde(default)]
+    slider_tail_miss: Option<u32>,
 }
 
 fn skip_uleb128(data: &[u8], pos: &mut usize) -> Option<usize> {

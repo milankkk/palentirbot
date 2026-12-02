@@ -6,7 +6,7 @@ use std::{
 };
 
 use eyre::{Context as _, Report, Result};
-use rosu_v2::prelude::{GameModsLegacy, Grade};
+use rosu_v2::prelude::Grade;
 use twilight_model::{
     channel::message::MessageFlags,
     id::{
@@ -479,7 +479,7 @@ async fn process_single_replay(
             let estimated_secs = estimate_rendered_duration_secs(
                 title_result.map_first_obj_ms,
                 title_result.map_last_obj_ms,
-                replay.mods,
+                replay.effective_clock_rate(),
                 effective_time_points.start,
                 effective_time_points.end,
                 effective_skip_intro,
@@ -764,12 +764,7 @@ async fn process_single_replay(
             let stars_str = format!("{:.2}", title_result.stars);
             let player_str = replay.player_name.as_deref().unwrap_or("Unknown");
             let acc_str = format!("{:.2}", replay.accuracy());
-            let legacy_mods = GameModsLegacy::from_bits(replay.mods);
-            let mods_str = if legacy_mods.is_empty() {
-                "NM".to_owned()
-            } else {
-                legacy_mods.to_string()
-            };
+            let mods_str = replay.format_mods();
             let hash_prefix: String = replay_hash.chars().take(8).collect();
             let safe_hash_prefix = sanitize_output_segment(&hash_prefix);
             let sanitized_player = sanitize_output_segment(player_str);

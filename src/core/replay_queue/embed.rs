@@ -56,7 +56,7 @@ pub(crate) fn build_replay_info_embed(
     let rank_value = emojis.grade_emoji(replay.grade);
 
     let max_possible_combo = title_result.max_possible_combo;
-    let is_perfect_fc = u32::from(replay.max_combo) == max_possible_combo && replay.count_miss == 0;
+    let is_perfect_fc = title_result.is_fc;
     let replay_datetime = replay
         .timestamp
         .and_then(|ts| time::OffsetDateTime::from_unix_timestamp(ts).ok());

@@ -47,7 +47,7 @@ pub(crate) fn pp_select_timeout_secs() -> u64 {
 pub(crate) fn estimate_rendered_duration_secs(
     first_obj_ms: f64,
     last_obj_ms: f64,
-    mods: u32,
+    clock_rate: f64,
     start_sec: u32,
     end_sec: u32,
     skip_intro: bool,
@@ -73,14 +73,12 @@ pub(crate) fn estimate_rendered_duration_secs(
     if raw_secs <= 0.0 {
         return 0.0;
     }
-    let clock_rate = if (mods & (64 | 512)) != 0 {
-        1.5
-    } else if (mods & 256) != 0 {
-        0.75
+    let effective_rate = if clock_rate.is_finite() && clock_rate > 0.0 {
+        clock_rate
     } else {
         1.0
     };
-    (raw_secs / clock_rate) + 12.0
+    (raw_secs / effective_rate) + 12.0
 }
 
 fn scale_down_even(bw: i32, bh: i32, max_w: i32, max_h: i32) -> (i32, i32) {
@@ -487,19 +485,22 @@ mod tests {
 
     #[test]
     fn test_estimate_rendered_duration_secs() {
-        let nm = estimate_rendered_duration_secs(2000.0, 180_000.0, 0, 0, 0, false);
+        let nm = estimate_rendered_duration_secs(2000.0, 180_000.0, 1.0, 0, 0, false);
         assert!((nm - 192.0).abs() < 0.01);
 
-        let dt = estimate_rendered_duration_secs(2000.0, 180_000.0, 64, 0, 0, false);
+        let dt = estimate_rendered_duration_secs(2000.0, 180_000.0, 1.5, 0, 0, false);
         assert!((dt - 132.0).abs() < 0.01);
 
-        let ht = estimate_rendered_duration_secs(2000.0, 180_000.0, 256, 0, 0, false);
+        let dt_custom = estimate_rendered_duration_secs(2000.0, 180_000.0, 1.1, 0, 0, false);
+        assert!((dt_custom - ((180.0 / 1.1) + 12.0)).abs() < 0.01);
+
+        let ht = estimate_rendered_duration_secs(2000.0, 180_000.0, 0.75, 0, 0, false);
         assert!((ht - 252.0).abs() < 0.01);
 
-        let trim = estimate_rendered_duration_secs(2000.0, 300_000.0, 0, 60, 120, false);
+        let trim = estimate_rendered_duration_secs(2000.0, 300_000.0, 1.0, 60, 120, false);
         assert!((trim - 72.0).abs() < 0.01);
 
-        let skip = estimate_rendered_duration_secs(20_000.0, 180_000.0, 0, 0, 0, true);
+        let skip = estimate_rendered_duration_secs(20_000.0, 180_000.0, 1.0, 0, 0, true);
         assert!((skip - 174.0).abs() < 0.01);
     }
 

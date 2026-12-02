@@ -5,7 +5,6 @@ use std::{
 
 use eyre::{Context as _, Result};
 use rosu_pp::Beatmap;
-use rosu_v2::prelude::GameModsLegacy;
 use tokio::{
     sync::{OnceCell, Semaphore},
     time::Duration,
@@ -13,11 +12,14 @@ use tokio::{
 
 static DOTNET_SIM_SEM: Semaphore = Semaphore::const_new(3);
 
+use crate::core::analyzer::lazer::LazerModSpec;
+
 use super::{adaptive::show_pp_select_menu, data::ReplaySlim, PpTriple};
 
 pub(crate) struct TitleResult {
     pub title: String,
     pub stars: f64,
+    pub is_fc: bool,
     pub pp_v4: PpTriple,
     pub pp_latest: Option<PpTriple>,
     pub pp_2025: Option<PpTriple>,
@@ -27,6 +29,15 @@ pub(crate) struct TitleResult {
     pub max_possible_combo: u32,
     pub map_first_obj_ms: f64,
     pub map_last_obj_ms: f64,
+}
+
+#[derive(Copy, Clone)]
+struct LatestSimResult {
+    pp: f64,
+    stars: Option<f64>,
+    aim_pp: Option<f64>,
+    speed_pp: Option<f64>,
+    acc_pp: Option<f64>,
 }
 
 #[derive(Copy, Clone)]
@@ -48,6 +59,115 @@ const LEGACY_MOD_FLAGS: &[(u32, &str)] = &[
     (4096, "so"),
 ];
 
+fn perf_calc_mod_arg(acronym: &str) -> Option<&'static str> {
+    match acronym {
+        "NF" => Some("nf"),
+        "EZ" => Some("ez"),
+        "TD" => Some("td"),
+        "HD" => Some("hd"),
+        "HR" => Some("hr"),
+        "SD" => Some("sd"),
+        "DT" => Some("dt"),
+        "RX" => Some("rx"),
+        "HT" => Some("ht"),
+        "NC" => Some("nc"),
+        "FL" => Some("fl"),
+        "SO" => Some("so"),
+        "AP" => Some("ap"),
+        "PF" => Some("pf"),
+        "TP" => Some("tp"),
+        "V2" | "SV2" => Some("sv2"),
+        "DC" => Some("dc"),
+        "CL" => Some("cl"),
+        "DA" => Some("da"),
+        "MR" => Some("mr"),
+        "TC" => Some("tc"),
+        "BL" => Some("bl"),
+        "ST" => Some("st"),
+        "AC" => Some("ac"),
+        "RD" => Some("rd"),
+        "WU" => Some("wu"),
+        "WD" => Some("wd"),
+        "AS" => Some("as"),
+        _ => None,
+    }
+}
+
+fn append_lazer_mod_args(cmd: &mut tokio::process::Command, mods: &[LazerModSpec]) {
+    for m in mods {
+        let Some(flag) = perf_calc_mod_arg(&m.acronym) else {
+            continue;
+        };
+        cmd.args(["-m", flag]);
+        match m.acronym.as_str() {
+            "DT" | "NC" | "HT" | "DC" => {
+                if let Some(rate) = m.speed_change {
+                    cmd.args(["-o", &format!("{}_speed_change={rate}", m.acronym)]);
+                }
+            }
+            "DA" => {
+                if let Some(cs) = m.da_cs {
+                    cmd.args(["-o", &format!("DA_circle_size={cs}")]);
+                }
+                if let Some(ar) = m.da_ar {
+                    cmd.args(["-o", &format!("DA_approach_rate={ar}")]);
+                }
+                if let Some(od) = m.da_od {
+                    cmd.args(["-o", &format!("DA_overall_difficulty={od}")]);
+                }
+                if let Some(hp) = m.da_hp {
+                    cmd.args(["-o", &format!("DA_drain_rate={hp}")]);
+                }
+                if let Some(true) = m.da_extended_limits {
+                    cmd.args(["-o", "DA_extended_limits=True"]);
+                }
+            }
+            "CL" => {
+                if let Some(v) = m.classic_no_slider_head_accuracy {
+                    cmd.args(["-o", &format!("CL_no_slider_head_accuracy={v}")]);
+                }
+                if let Some(v) = m.classic_note_lock {
+                    cmd.args(["-o", &format!("CL_classic_note_lock={v}")]);
+                }
+                if let Some(v) = m.classic_health {
+                    cmd.args(["-o", &format!("CL_classic_health={v}")]);
+                }
+            }
+            "MR" => {
+                if let Some(r) = m.mirror_reflection {
+                    cmd.args(["-o", &format!("MR_reflection={r}")]);
+                }
+            }
+            "EZ" => {
+                if let Some(r) = m.ez_retries {
+                    cmd.args(["-o", &format!("EZ_retries={r}")]);
+                }
+            }
+            "HD" => {
+                if let Some(v) = m.hd_only_fade_approach_circles {
+                    cmd.args(["-o", &format!("HD_only_fade_approach_circles={v}")]);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn has_lazer_slider_misses(
+    replay: &ReplaySlim,
+    is_lazer: bool,
+    n_large_ticks: Option<u32>,
+    n_sliders: Option<u32>,
+) -> bool {
+    replay.uses_lazer_slider_accuracy(is_lazer)
+        && (n_large_ticks
+            .zip(replay.large_tick_hits)
+            .is_some_and(|(total, hits)| hits < total)
+            || n_sliders
+                .zip(replay.slider_end_hits)
+                .is_some_and(|(total, hits)| hits < total))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn calc_single_latest_pp(
     dotnet_path: &str,
@@ -59,15 +179,22 @@ async fn calc_single_latest_pp(
     n_sliders: Option<u32>,
     mode: SimulateMode,
     is_lazer: bool,
-) -> Option<(f64, Option<f64>, Option<f64>, Option<f64>)> {
+) -> Option<LatestSimResult> {
     let Ok(_dotnet_permit) = DOTNET_SIM_SEM.acquire().await else {
         return None;
     };
     let mut cmd = tokio::process::Command::new(dotnet_path);
     cmd.env("DOTNET_ROLL_FORWARD", "Major");
+    if std::env::var_os("DOTNET_ROOT").is_none()
+        && let Some(parent) = Path::new(dotnet_path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        cmd.env("DOTNET_ROOT", parent);
+    }
     cmd.arg(perf_calc_path);
     cmd.arg("simulate").arg("osu").arg("-j");
 
+    let use_lazer_slider_acc = replay.uses_lazer_slider_accuracy(is_lazer);
     match mode {
         SimulateMode::Max => {}
         SimulateMode::NoChoke => {
@@ -81,7 +208,7 @@ async fn calc_single_latest_pp(
             cmd.args(["--goods", &replay.count_100.to_string()]);
             cmd.args(["--mehs", &replay.count_50.to_string()]);
             cmd.args(["--misses", &replay.count_miss.to_string()]);
-            if is_lazer {
+            if use_lazer_slider_acc {
                 if let (Some(total_lt), Some(hits_lt)) = (n_large_ticks, replay.large_tick_hits) {
                     let lt_misses = total_lt.saturating_sub(hits_lt);
                     cmd.args(["--large-tick-misses", &lt_misses.to_string()]);
@@ -90,30 +217,34 @@ async fn calc_single_latest_pp(
                     let tail_misses = total_sl.saturating_sub(hits_sl);
                     cmd.args(["--slider-tail-misses", &tail_misses.to_string()]);
                 }
-            } else if replay.score > 0 {
+            } else if !is_lazer && replay.score > 0 {
                 cmd.args(["-l", &replay.score.to_string()]);
             }
         }
     }
 
-    let m = replay.mods;
-    for &(bit, acronym) in LEGACY_MOD_FLAGS {
-        if (m & bit) != 0 {
-            cmd.args(["-m", acronym]);
+    if let Some(lazer_mods) = &replay.lazer_mods {
+        append_lazer_mod_args(&mut cmd, lazer_mods);
+    } else {
+        let m = replay.mods;
+        for &(bit, acronym) in LEGACY_MOD_FLAGS {
+            if (m & bit) != 0 {
+                cmd.args(["-m", acronym]);
+            }
         }
-    }
-    if (m & 16384) != 0 {
-        cmd.args(["-m", "pf"]);
-    } else if (m & 32) != 0 {
-        cmd.args(["-m", "sd"]);
-    }
-    if (m & 512) != 0 {
-        cmd.args(["-m", "nc"]);
-    } else if (m & 64) != 0 {
-        cmd.args(["-m", "dt"]);
-    }
-    if !is_lazer {
-        cmd.args(["-m", "cl"]);
+        if (m & 16384) != 0 {
+            cmd.args(["-m", "pf"]);
+        } else if (m & 32) != 0 {
+            cmd.args(["-m", "sd"]);
+        }
+        if (m & 512) != 0 {
+            cmd.args(["-m", "nc"]);
+        } else if (m & 64) != 0 {
+            cmd.args(["-m", "dt"]);
+        }
+        if !is_lazer {
+            cmd.args(["-m", "cl"]);
+        }
     }
 
     cmd.kill_on_drop(true);
@@ -123,12 +254,23 @@ async fn calc_single_latest_pp(
         Ok(Ok(output)) if output.status.success() => {
             if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&output.stdout) {
                 if let Some(attrs) = json.get("performance_attributes")
-                    && let Some(pp) = attrs.get("pp").and_then(|pp| pp.as_f64()) {
-                        let aim = attrs.get("aim").and_then(|v| v.as_f64());
-                        let speed = attrs.get("speed").and_then(|v| v.as_f64());
-                        let acc = attrs.get("accuracy").and_then(|v| v.as_f64());
-                        return Some((pp, aim, speed, acc));
-                    }
+                    && let Some(pp) = attrs.get("pp").and_then(|pp| pp.as_f64())
+                {
+                    let stars = json
+                        .get("difficulty_attributes")
+                        .and_then(|d| d.get("star_rating"))
+                        .and_then(|v| v.as_f64());
+                    let aim_pp = attrs.get("aim").and_then(|v| v.as_f64());
+                    let speed_pp = attrs.get("speed").and_then(|v| v.as_f64());
+                    let acc_pp = attrs.get("accuracy").and_then(|v| v.as_f64());
+                    return Some(LatestSimResult {
+                        pp,
+                        stars,
+                        aim_pp,
+                        speed_pp,
+                        acc_pp,
+                    });
+                }
                 tracing::warn!("Failed to parse PP from JSON: {:?}", json);
             } else {
                 tracing::warn!(
@@ -206,7 +348,7 @@ async fn calc_latest_pp(
     n_large_ticks: Option<u32>,
     n_sliders: Option<u32>,
     is_lazer: bool,
-) -> Option<PpTriple> {
+) -> Option<(PpTriple, Option<f64>)> {
     static DOTNET_PATH: OnceCell<String> = OnceCell::const_new();
     static PERF_CALC_PATH: OnceCell<String> = OnceCell::const_new();
 
@@ -217,16 +359,10 @@ async fn calc_latest_pp(
     let dotnet_path = dotnet_path.ok()?.as_str();
     let perf_calc_path = perf_calc_path.ok()?.as_str();
 
-    let has_lazer_slider_misses = is_lazer
-        && (n_large_ticks
-            .zip(replay.large_tick_hits)
-            .is_some_and(|(total, hits)| hits < total)
-            || n_sliders
-                .zip(replay.slider_end_hits)
-                .is_some_and(|(total, hits)| hits < total));
+    let slider_misses = has_lazer_slider_misses(replay, is_lazer, n_large_ticks, n_sliders);
     let is_fc = replay.count_miss == 0
         && u32::from(replay.max_combo) == max_combo
-        && !has_lazer_slider_misses;
+        && !slider_misses;
     let is_ss = is_fc && replay.count_100 == 0 && replay.count_50 == 0;
     let same_actual_nochoke = is_fc && (is_lazer || replay.score == 0);
     let skip_max = is_ss && same_actual_nochoke;
@@ -268,23 +404,26 @@ async fn calc_latest_pp(
     );
 
     let actual = actual_res?;
-    let max_pp = if skip_max { actual.0 } else { max_res?.0 };
+    let max_pp = if skip_max { actual.pp } else { max_res?.pp };
     let nochoke_pp = if same_actual_nochoke {
-        actual.0
+        actual.pp
     } else if is_ss {
         max_pp
     } else {
-        nochoke_res?.0
+        nochoke_res?.pp
     };
 
-    Some(PpTriple {
-        pp: actual.0,
-        nochoke_pp,
-        max_pp,
-        aim_pp: actual.1,
-        speed_pp: actual.2,
-        acc_pp: actual.3,
-    })
+    Some((
+        PpTriple {
+            pp: actual.pp,
+            nochoke_pp,
+            max_pp,
+            aim_pp: actual.aim_pp,
+            speed_pp: actual.speed_pp,
+            acc_pp: actual.acc_pp,
+        },
+        actual.stars,
+    ))
 }
 
 macro_rules! calc_historical_pp {
@@ -339,7 +478,8 @@ pub(crate) async fn create_title(
 ) -> Result<TitleResult> {
     let osu_bytes_v4 = Arc::clone(&osu_bytes);
     let map_path_v4 = map_path.clone();
-    let mods_val = replay.mods;
+    let rosu_mods = replay.to_rosu_mods();
+    let legacy_mods_val = replay.mods;
     let count_300 = replay.count_300 as u32;
     let count_100 = replay.count_100 as u32;
     let count_50 = replay.count_50 as u32;
@@ -350,13 +490,14 @@ pub(crate) async fn create_title(
     let large_tick_hits = replay.large_tick_hits;
     let small_tick_hits = replay.small_tick_hits;
     let slider_end_hits = replay.slider_end_hits;
+    let use_lazer_slider_acc = replay.uses_lazer_slider_accuracy(is_lazer);
 
     let total_hits = replay.total_hits();
     let is_grade_f = replay.grade == rosu_v2::prelude::Grade::F;
 
     let (
         pp_v4,
-        stars,
+        rosu_stars,
         max_possible_combo,
         map_first_obj_ms,
         map_last_obj_ms,
@@ -383,11 +524,11 @@ pub(crate) async fn create_title(
                 .fold(0.0_f64, f64::max);
 
             let diff_attrs = rosu_pp::Difficulty::new()
-                .mods(mods_val)
+                .mods(rosu_mods.clone())
                 .lazer(is_lazer)
                 .calculate(&map);
 
-            let stars = diff_attrs.stars();
+            let rosu_stars = diff_attrs.stars();
             let max_possible_combo = diff_attrs.max_combo();
             let (n_large_ticks, n_sliders) = match &diff_attrs {
                 rosu_pp::any::DifficultyAttributes::Osu(osu) => {
@@ -400,7 +541,7 @@ pub(crate) async fn create_title(
 
             let actual_diff_attrs = if is_partial_fail {
                 rosu_pp::Difficulty::new()
-                    .mods(mods_val)
+                    .mods(rosu_mods.clone())
                     .lazer(is_lazer)
                     .passed_objects(total_hits)
                     .calculate(&map)
@@ -409,7 +550,7 @@ pub(crate) async fn create_title(
             };
 
             let mut perf = rosu_pp::Performance::new(actual_diff_attrs)
-                .mods(mods_val)
+                .mods(rosu_mods.clone())
                 .n300(count_300)
                 .n100(count_100)
                 .n50(count_50)
@@ -420,7 +561,7 @@ pub(crate) async fn create_title(
                 perf = perf.passed_objects(total_hits);
             }
 
-            if is_lazer {
+            if use_lazer_slider_acc {
                 if let Some(v) = large_tick_hits {
                     perf = perf.large_tick_hits(v);
                 }
@@ -430,7 +571,7 @@ pub(crate) async fn create_title(
                 if let Some(v) = slider_end_hits {
                     perf = perf.slider_end_hits(v);
                 }
-            } else if score_val > 0 {
+            } else if !is_lazer && score_val > 0 {
                 perf = perf.legacy_total_score(score_val);
             }
             let actual_attrs = perf.calculate();
@@ -443,13 +584,13 @@ pub(crate) async fn create_title(
             };
 
             let max_pp = rosu_pp::Performance::new(diff_attrs.clone())
-                .mods(mods_val)
+                .mods(rosu_mods.clone())
                 .lazer(is_lazer)
                 .calculate()
                 .pp();
 
             let nochoke_pp = rosu_pp::Performance::new(diff_attrs)
-                .mods(mods_val)
+                .mods(rosu_mods)
                 .n300(total_300_nochoke)
                 .n100(count_100)
                 .n50(count_50)
@@ -468,7 +609,7 @@ pub(crate) async fn create_title(
                     speed_pp,
                     acc_pp,
                 },
-                crate::util::numbers::round_2_decimals(stars),
+                rosu_stars,
                 max_possible_combo,
                 map_first_obj_ms,
                 map_last_obj_ms,
@@ -481,7 +622,7 @@ pub(crate) async fn create_title(
         .context("rosu_pp calculation task panicked")??;
 
     let latest_fut = async {
-        if include_historical_pp && !is_partial_fail {
+        if !is_partial_fail {
             calc_latest_pp(
                 &map_path,
                 replay,
@@ -502,7 +643,7 @@ pub(crate) async fn create_title(
                 let pp_2025 = calc_historical_pp!(
                     rosu_pp_2025,
                     &osu_bytes,
-                    mods_val,
+                    legacy_mods_val,
                     count_300,
                     count_100,
                     count_50,
@@ -514,7 +655,7 @@ pub(crate) async fn create_title(
                 let pp_2024 = calc_historical_pp!(
                     rosu_pp_2024,
                     &osu_bytes,
-                    mods_val,
+                    legacy_mods_val,
                     count_300,
                     count_100,
                     count_50,
@@ -527,12 +668,12 @@ pub(crate) async fn create_title(
                     .ok()
                     .map(|map_2022| {
                         let max_attrs = rosu_pp_2022::AnyPP::new(&map_2022)
-                            .mods(mods_val)
+                            .mods(legacy_mods_val)
                             .calculate();
                         let max_pp = max_attrs.pp();
                         let actual_attrs = rosu_pp_2022::AnyPP::new(&map_2022)
                             .attributes(max_attrs)
-                            .mods(mods_val)
+                            .mods(legacy_mods_val)
                             .n300(count_300 as usize)
                             .n100(count_100 as usize)
                             .n50(count_50 as usize)
@@ -542,7 +683,7 @@ pub(crate) async fn create_title(
                         let pp = actual_attrs.pp();
                         let nochoke_pp = rosu_pp_2022::AnyPP::new(&map_2022)
                             .attributes(actual_attrs)
-                            .mods(mods_val)
+                            .mods(legacy_mods_val)
                             .n300(total_300_nochoke as usize)
                             .n100(count_100 as usize)
                             .n50(count_50 as usize)
@@ -555,7 +696,7 @@ pub(crate) async fn create_title(
                 let pp_2021 = calc_historical_pp!(
                     rosu_pp_2021,
                     &osu_bytes,
-                    mods_val,
+                    legacy_mods_val,
                     count_300,
                     count_100,
                     count_50,
@@ -573,16 +714,25 @@ pub(crate) async fn create_title(
         }
     };
 
-    let (pp_latest, hist_res) = tokio::join!(latest_fut, hist_fut);
+    let (latest_res, hist_res) = tokio::join!(latest_fut, hist_fut);
+    let (pp_latest, latest_stars) = match latest_res {
+        Some((triple, stars_opt)) => (Some(triple), stars_opt),
+        None => (None, None),
+    };
     let (pp_2025, pp_2024, pp_2022, pp_2021) = hist_res?;
+
+    let stars = crate::util::numbers::round_2_decimals(latest_stars.unwrap_or(rosu_stars));
+    let is_fc = count_miss == 0
+        && max_combo == max_possible_combo
+        && !has_lazer_slider_misses(replay, is_lazer, n_large_ticks, n_sliders);
 
     let player = replay.player_name.as_deref().unwrap_or("Unknown player");
     let acc = replay.accuracy();
-    let legacy = GameModsLegacy::from_bits(replay.mods);
-    let mods = if legacy.is_empty() {
+    let mods_display = replay.format_mods();
+    let mods = if mods_display == "NM" {
         String::new()
     } else {
-        format!(" +{legacy}")
+        format!(" +{mods_display}")
     };
     let active_pp = pp_latest.unwrap_or(pp_v4).pp;
     let pp_suffix = if active_pp.is_finite() && active_pp > 0.0 {
@@ -594,6 +744,7 @@ pub(crate) async fn create_title(
     Ok(TitleResult {
         title: format!("[{stars}⭐] {player} | {map_title}{mods} ({acc}%){pp_suffix}"),
         stars,
+        is_fc,
         pp_v4,
         pp_latest,
         pp_2025,
@@ -604,4 +755,109 @@ pub(crate) async fn create_title(
         map_first_obj_ms,
         map_last_obj_ms,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rosu_v2::prelude::Grade;
+
+    fn sample_replay_slim(mods: u32, lazer_mods: Option<Vec<LazerModSpec>>) -> ReplaySlim {
+        ReplaySlim {
+            beatmap_hash: None,
+            count_300: 100,
+            count_100: 0,
+            count_50: 0,
+            count_miss: 0,
+            max_combo: 150,
+            mods,
+            player_name: Some("Tester".to_owned()),
+            replay_hash: None,
+            score: 0,
+            timestamp: None,
+            grade: Grade::S,
+            accuracy_override: None,
+            large_tick_hits: Some(10),
+            small_tick_hits: Some(5),
+            slider_end_hits: Some(20),
+            lazer_mods,
+        }
+    }
+
+    #[test]
+    fn test_has_lazer_slider_misses_respects_classic() {
+        let non_classic = sample_replay_slim(0, Some(vec![]));
+        assert!(has_lazer_slider_misses(&non_classic, true, Some(10), Some(25)));
+        assert!(!has_lazer_slider_misses(&non_classic, false, Some(10), Some(25)));
+
+        let classic_default = sample_replay_slim(
+            0,
+            Some(vec![LazerModSpec {
+                acronym: "CL".to_owned(),
+                speed_change: None,
+                da_cs: None,
+                da_ar: None,
+                da_od: None,
+                da_hp: None,
+                da_extended_limits: None,
+                classic_no_slider_head_accuracy: None,
+                classic_note_lock: None,
+                classic_health: None,
+                ez_retries: None,
+                mirror_reflection: None,
+                hd_only_fade_approach_circles: None,
+            }]),
+        );
+        assert!(!has_lazer_slider_misses(&classic_default, true, Some(10), Some(25)));
+
+        let classic_lazer_slider_acc = sample_replay_slim(
+            0,
+            Some(vec![LazerModSpec {
+                acronym: "CL".to_owned(),
+                speed_change: None,
+                da_cs: None,
+                da_ar: None,
+                da_od: None,
+                da_hp: None,
+                da_extended_limits: None,
+                classic_no_slider_head_accuracy: Some(false),
+                classic_note_lock: None,
+                classic_health: None,
+                ez_retries: None,
+                mirror_reflection: None,
+                hd_only_fade_approach_circles: None,
+            }]),
+        );
+        assert!(has_lazer_slider_misses(&classic_lazer_slider_acc, true, Some(10), Some(25)));
+    }
+
+    #[test]
+    fn test_append_lazer_mod_args_custom_settings() {
+        let specs = LazerModSpec::parse_json_array(&serde_json::json!([
+            {"acronym": "HD"},
+            {"acronym": "DT", "settings": {"speed_change": 1.1}},
+            {"acronym": "CL"},
+            {"acronym": "DA", "settings": {"circle_size": 5.5, "extended_limits": true}},
+            {"acronym": "SV2"},
+            {"acronym": "UNKNOWN"}
+        ]))
+        .unwrap();
+        let mut cmd = tokio::process::Command::new("echo");
+        append_lazer_mod_args(&mut cmd, &specs);
+        let args: Vec<String> = cmd
+            .as_std()
+            .get_args()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "-m", "hd",
+                "-m", "dt", "-o", "DT_speed_change=1.1",
+                "-m", "cl",
+                "-m", "da", "-o", "DA_circle_size=5.5", "-o", "DA_extended_limits=True",
+                "-m", "sv2",
+            ]
+        );
+    }
 }
