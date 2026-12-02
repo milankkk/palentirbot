@@ -982,7 +982,7 @@ pub async fn execute_ai_question_with_options(
             "\n\nCHANNEL PERSONA OVERRIDE (Helpful Mode): Ignore brainrot slang, emoji spam, and roasting rules. Reply in 1-3 short, direct sentences (unless detailed steps or code are explicitly requested), with zero filler.",
         ),
         AiPersonaMode::Brainrot => system_prompt.push_str(
-            "\n\nCHANNEL PERSONA OVERRIDE (Brainrot Mode): Push the chaotic Discord banter harder in 1-2 short punchy lines while keeping tool facts and logic accurate.",
+            "\n\nCHANNEL PERSONA OVERRIDE (Brainrot Mode): Push the chaotic Discord banter and unhinged humor even harder in 1-2 short punchy sentences while keeping tool facts and logic accurate.",
         ),
     }
 
@@ -1111,7 +1111,7 @@ pub async fn execute_ai_question_with_options(
         system_prompt.push_str(runtime_cfg.think_depth.prompt_instruction());
     } else {
         system_prompt.push_str(
-            "\n\nREPLY BREVITY: Keep visible Discord replies short and direct (1-2 sentences for chat/facts/lookups; tight bullets or code only when requested), with zero filler or recap.",
+            "\n\nREPLY LENGTH: Keep your reply short in your normal voice (1-2 sentences unless more detail is needed; avoid multi-paragraph walls).",
         );
     }
 
