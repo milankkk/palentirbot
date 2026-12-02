@@ -980,10 +980,10 @@ pub async fn execute_ai_question_with_options(
     match persona_mode {
         AiPersonaMode::Default => {}
         AiPersonaMode::Helpful => system_prompt.push_str(
-            "\n\nCHANNEL PERSONA OVERRIDE (Helpful Mode): Ignore brainrot slang, emoji spam, and roasting rules. Respond clearly, concisely, and directly like a knowledgeable Discord assistant.",
+            "\n\nCHANNEL PERSONA OVERRIDE (Helpful Mode): Ignore brainrot slang, emoji spam, and roasting rules. Reply in 1-3 short, direct sentences (unless detailed steps or code are explicitly requested), with zero filler.",
         ),
         AiPersonaMode::Brainrot => system_prompt.push_str(
-            "\n\nCHANNEL PERSONA OVERRIDE (Brainrot Mode): Push the chaotic Discord banter and unhinged humor even harder while still keeping tool facts and logic accurate.",
+            "\n\nCHANNEL PERSONA OVERRIDE (Brainrot Mode): Push the chaotic Discord banter harder in 1-2 short punchy lines while keeping tool facts and logic accurate.",
         ),
     }
 
