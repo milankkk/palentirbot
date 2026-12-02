@@ -4,19 +4,19 @@ use eyre::{ContextCompat, Result};
 use twilight_interactions::command::ApplicationCommandData;
 use twilight_model::{
     application::command::{CommandOption, CommandOptionType},
-    id::{marker::UserMarker, Id},
+    id::{Id, marker::UserMarker},
 };
 
 use crate::{
     core::{
-        commands::slash::{Command, Commands},
         BotConfig, Context,
+        commands::slash::{Command, Commands},
     },
     util::{
+        Authored, ComponentExt,
         builder::{EmbedBuilder, MessageBuilder},
         constants::NOT_OWNER,
         interaction::InteractionComponent,
-        Authored, ComponentExt,
     },
 };
 
@@ -71,9 +71,11 @@ pub async fn handle_help_basecommand(ctx: &Context, component: InteractionCompon
     let ApplicationCommandData {
         name,
         description,
-        options,
+        mut options,
         ..
     } = (cmd.create)();
+
+    filter_command_options(&name, &mut options, ctx.ai_enabled());
 
     let description = super::command_help(&name).map_or(description, str::to_owned);
     send_help_view(
@@ -106,14 +108,25 @@ pub async fn handle_help_subcommand(
         .first()
         .with_context(|| format!("missing subcommand for `{title}`"))?;
 
-    let (help, options, authority) = resolve_subcommand(&mut title, selected)?;
+    let (help, options, authority) = resolve_subcommand(&mut title, selected, ctx.ai_enabled())?;
     let user_id = component.user_id()?;
     send_help_view(ctx, &component, user_id, title, help, options, authority).await
+}
+
+fn filter_command_options(base_name: &str, options: &mut Vec<CommandOption>, ai_enabled: bool) {
+    if !ai_enabled {
+        if base_name == "setup" {
+            options.retain(|opt| !matches!(opt.name.as_str(), "aichannel" | "prevent"));
+        } else if base_name == "owner" {
+            options.retain(|opt| opt.name != "ai");
+        }
+    }
 }
 
 pub(super) fn resolve_subcommand(
     title: &mut String,
     selected: &str,
+    ai_enabled: bool,
 ) -> Result<(String, Vec<CommandOption>, bool)> {
     let mut names = title.split(' ');
     let base = names.next().context("missing embed title")?;
@@ -128,6 +141,7 @@ pub(super) fn resolve_subcommand(
 
     let authority = command.flags.authority();
     let mut options = (command.create)().options;
+    filter_command_options(base, &mut options, ai_enabled);
     let mut found = None;
 
     for segment in names.chain(std::iter::once(selected)) {
@@ -147,8 +161,7 @@ pub(super) fn resolve_subcommand(
 
     let (leaf_name, description) = found.context("unknown command")?;
     let _ = write!(title, " {leaf_name}");
-    let help = super::command_help(title.as_str())
-        .map_or(description, str::to_owned);
+    let help = super::command_help(title.as_str()).map_or(description, str::to_owned);
 
     Ok((help, options, authority))
 }

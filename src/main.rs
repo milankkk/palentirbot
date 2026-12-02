@@ -20,8 +20,9 @@ use tokio::{runtime::Builder as RuntimeBuilder, signal};
 use twilight_gateway::CloseFrame;
 
 use crate::core::{
+    BotConfig, Context, ReplayQueue,
     commands::slash::{Command, Commands},
-    event_loop, logging, BotConfig, Context, ReplayQueue,
+    event_loop, logging,
 };
 
 fn main() {
@@ -32,9 +33,10 @@ fn main() {
     let _log_worker_guard = logging::init();
 
     if let Err(err) = dotenv_res
-        && !matches!(err, dotenvy::Error::Io(ref io_err) if io_err.kind() == std::io::ErrorKind::NotFound) {
-            warn!("Failed to parse .env file: {err:?}");
-        }
+        && !matches!(err, dotenvy::Error::Io(ref io_err) if io_err.kind() == std::io::ErrorKind::NotFound)
+    {
+        warn!("Failed to parse .env file: {err:?}");
+    }
 
     let runtime = RuntimeBuilder::new_multi_thread()
         .enable_all()
@@ -102,7 +104,8 @@ async fn async_main() -> Result<()> {
 
     ReplayQueue::process(Arc::clone(&ctx));
 
-    let shard_handles = event_loop(Arc::clone(&ctx), shards);
+    let shutting_down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shard_handles = event_loop(Arc::clone(&ctx), shards, Arc::clone(&shutting_down));
     let mut remaining_shards = shard_handles;
 
     let unexpected_exit = if remaining_shards.is_empty() {
@@ -131,13 +134,16 @@ async fn async_main() -> Result<()> {
 
     if unexpected_exit {
         // Allow any in-flight GPU render to finish (up to 3 minutes) before exiting for restart.
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(180), ctx.gpu_lock().lock()).await;
+        let _ =
+            tokio::time::timeout(std::time::Duration::from_secs(180), ctx.gpu_lock().lock()).await;
     } else if ctx.replay_queue.cancel_front_on_shutdown().await {
         info!("Cancelling active render for clean shutdown...");
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), ctx.gpu_lock().lock()).await;
+        let _ =
+            tokio::time::timeout(std::time::Duration::from_secs(5), ctx.gpu_lock().lock()).await;
     }
 
     info!("Shutting down shards");
+    shutting_down.store(true, std::sync::atomic::Ordering::Release);
     for sender in &ctx.shard_senders {
         let _ = sender.close(CloseFrame::NORMAL);
     }
@@ -159,9 +165,9 @@ async fn async_main() -> Result<()> {
 async fn wait_for_shutdown_signal() -> Result<&'static str> {
     #[cfg(unix)]
     {
-        use tokio::signal::unix::{signal, SignalKind};
-        let mut sigterm = signal(SignalKind::terminate())
-            .context("failed to register SIGTERM handler")?;
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut sigterm =
+            signal(SignalKind::terminate()).context("failed to register SIGTERM handler")?;
 
         tokio::select! {
             res = signal::ctrl_c() => {

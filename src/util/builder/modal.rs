@@ -1,21 +1,21 @@
 use twilight_model::{
-    channel::message::component::{ActionRow, Component, TextInput, TextInputStyle},
+    channel::message::component::{Component, Label, TextInput, TextInputStyle},
     http::interaction::InteractionResponseData,
 };
 
 pub struct ModalBuilder {
     custom_id: Option<String>,
-    inputs: Vec<TextInput>,
+    inputs: Vec<(String, TextInput)>,
     title: Option<String>,
 }
 
-#[allow(deprecated)]
 impl ModalBuilder {
-    fn text_input(custom_id: String, label: String) -> TextInput {
+    #[allow(deprecated)]
+    fn text_input(custom_id: String) -> TextInput {
         TextInput {
             custom_id,
             id: None,
-            label: Some(label),
+            label: None,
             max_length: None,
             min_length: None,
             placeholder: None,
@@ -28,20 +28,20 @@ impl ModalBuilder {
     pub fn new(component_id: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             custom_id: None,
-            inputs: vec![Self::text_input(component_id.into(), label.into())],
+            inputs: vec![(label.into(), Self::text_input(component_id.into()))],
             title: None,
         }
     }
 
     pub fn add_input(mut self, component_id: impl Into<String>, label: impl Into<String>) -> Self {
         self.inputs
-            .push(Self::text_input(component_id.into(), label.into()));
+            .push((label.into(), Self::text_input(component_id.into())));
 
         self
     }
 
     pub fn required(mut self, required: bool) -> Self {
-        if let Some(last) = self.inputs.last_mut() {
+        if let Some((_, last)) = self.inputs.last_mut() {
             last.required = Some(required);
         }
 
@@ -49,7 +49,7 @@ impl ModalBuilder {
     }
 
     pub fn max_len(mut self, len: u16) -> Self {
-        if let Some(last) = self.inputs.last_mut() {
+        if let Some((_, last)) = self.inputs.last_mut() {
             last.max_length = Some(len);
         }
 
@@ -57,7 +57,7 @@ impl ModalBuilder {
     }
 
     pub fn min_len(mut self, len: u16) -> Self {
-        if let Some(last) = self.inputs.last_mut() {
+        if let Some((_, last)) = self.inputs.last_mut() {
             last.min_length = Some(len);
         }
 
@@ -71,7 +71,7 @@ impl ModalBuilder {
     }
 
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
-        if let Some(last) = self.inputs.last_mut() {
+        if let Some((_, last)) = self.inputs.last_mut() {
             last.placeholder = Some(placeholder.into());
         }
 
@@ -86,7 +86,7 @@ impl ModalBuilder {
 
     /// Use this as default input. Renders the placeholder useless.
     pub fn value(mut self, value: impl Into<String>) -> Self {
-        if let Some(last) = self.inputs.last_mut() {
+        if let Some((_, last)) = self.inputs.last_mut() {
             last.value = Some(value.into());
         }
 
@@ -100,10 +100,12 @@ impl ModalBuilder {
         let rows = self
             .inputs
             .into_iter()
-            .map(|input| {
-                Component::ActionRow(ActionRow {
-                    components: vec![Component::TextInput(input)],
+            .map(|(label, input)| {
+                Component::Label(Label {
+                    component: Box::new(Component::TextInput(input)),
+                    description: None,
                     id: None,
+                    label,
                 })
             })
             .collect();

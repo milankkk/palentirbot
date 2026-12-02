@@ -14,34 +14,34 @@ use tokio::time::{Duration, Instant};
 use twilight_interactions::command::{CommandModel, CreateCommand};
 use twilight_model::{
     channel::{
-        message::{component::ButtonStyle, embed::EmbedAuthor, Component},
         Message,
+        message::{Component, component::ButtonStyle, embed::EmbedAuthor},
     },
     id::{
-        marker::{ChannelMarker, GuildMarker, MessageMarker, UserMarker},
         Id,
+        marker::{ChannelMarker, GuildMarker, MessageMarker, UserMarker},
     },
 };
 
 use super::render_score::{
-    check_render_access, check_user_queue_limit, enqueue_replay_in_channel,
-    prepare_score_replay_data, ScorePrepareOutcome,
+    ScorePrepareOutcome, check_render_access, check_user_queue_limit, enqueue_replay_in_channel,
+    prepare_score_replay_data,
 };
 use crate::{
     core::{
-        replay_queue::{
-            process::{analyze_replay_for_info, spawn_pp_select_expiry, ReplayInfoEmbed},
-            RenderOptions,
-        },
         BotConfig, Context,
+        replay_queue::{
+            RenderOptions,
+            process::{ReplayInfoEmbed, analyze_replay_for_info, spawn_pp_select_expiry},
+        },
     },
     database::BlacklistHit,
     util::{
-        builder::{action_row, button, button_disabled, link_button, EmbedBuilder, MessageBuilder},
+        Authored, ChannelExt, ComponentExt, InteractionCommandExt, MessageExt,
+        builder::{EmbedBuilder, MessageBuilder, action_row, button, button_disabled, link_button},
         constants::RED,
         interaction::{InteractionCommand, InteractionComponent},
         str::{percent_decode_utf8, truncate_with_ellipsis},
-        Authored, ChannelExt, ComponentExt, InteractionCommandExt, MessageExt,
     },
 };
 
@@ -198,13 +198,18 @@ pub(crate) fn parse_osu_profile_ref(raw: &str) -> Option<OsuProfileTarget> {
     }
 
     // Discord mention: <@12345678901234567> or <@!12345678901234567>
-    if let Some(inner) = unquoted.strip_prefix("<@").and_then(|s| s.strip_suffix('>')) {
+    if let Some(inner) = unquoted
+        .strip_prefix("<@")
+        .and_then(|s| s.strip_suffix('>'))
+    {
         let digits = inner.strip_prefix('!').unwrap_or(inner);
-        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+        if !digits.is_empty()
+            && digits.bytes().all(|b| b.is_ascii_digit())
             && let Ok(id) = digits.parse::<u64>()
-                && id > 0 {
-                    return Some(OsuProfileTarget::DiscordUser(Id::new(id)));
-                }
+            && id > 0
+        {
+            return Some(OsuProfileTarget::DiscordUser(Id::new(id)));
+        }
     }
 
     // osu! profile URL: https://osu.ppy.sh/users/12345(/osu) or /u/12345 or lazer.ppy.sh/users/...
@@ -220,27 +225,30 @@ pub(crate) fn parse_osu_profile_ref(raw: &str) -> Option<OsuProfileTarget> {
             let path_only = path_part.split(['?', '#']).next().unwrap_or(path_part);
             let mut segs = path_only.split('/').filter(|s| !s.is_empty());
             if let (Some(kind), Some(user_seg)) = (segs.next(), segs.next())
-                && (kind.eq_ignore_ascii_case("users") || kind.eq_ignore_ascii_case("u")) {
-                    let decoded = percent_decode_utf8(user_seg);
-                    let decoded = decoded.trim();
-                    if !decoded.is_empty() {
-                        if decoded.bytes().all(|b| b.is_ascii_digit())
-                            && let Ok(uid) = decoded.parse::<u32>()
-                                && uid > 0 {
-                                    return Some(OsuProfileTarget::OsuId(uid));
-                                }
-                        return Some(OsuProfileTarget::OsuUsername(decoded.to_owned()));
+                && (kind.eq_ignore_ascii_case("users") || kind.eq_ignore_ascii_case("u"))
+            {
+                let decoded = percent_decode_utf8(user_seg);
+                let decoded = decoded.trim();
+                if !decoded.is_empty() {
+                    if decoded.bytes().all(|b| b.is_ascii_digit())
+                        && let Ok(uid) = decoded.parse::<u32>()
+                        && uid > 0
+                    {
+                        return Some(OsuProfileTarget::OsuId(uid));
                     }
+                    return Some(OsuProfileTarget::OsuUsername(decoded.to_owned()));
                 }
+            }
         }
     }
 
     // Pure numeric osu! ID (will still fall back to username lookup on 404)
     if unquoted.bytes().all(|b| b.is_ascii_digit())
         && let Ok(uid) = unquoted.parse::<u32>()
-            && uid > 0 {
-                return Some(OsuProfileTarget::OsuId(uid));
-            }
+        && uid > 0
+    {
+        return Some(OsuProfileTarget::OsuId(uid));
+    }
 
     Some(OsuProfileTarget::OsuUsername(unquoted.to_owned()))
 }
@@ -268,6 +276,21 @@ fn sanitize_md_link_label(s: &str) -> String {
 fn format_mods_display(mods: &GameMods) -> String {
     if mods.is_empty() {
         return "NM".to_owned();
+    }
+    if let Ok(json) = serde_json::to_value(mods)
+        && let Some(specs) = crate::core::analyzer::lazer::LazerModSpec::parse_json_array(&json)
+        && !specs.is_empty()
+    {
+        let has_custom_display = specs.iter().any(|s| s.display_token() != s.acronym);
+        if has_custom_display || mods.checked_bits().is_none() {
+            let rendered: String = specs
+                .iter()
+                .map(crate::core::analyzer::lazer::LazerModSpec::display_token)
+                .collect();
+            if !rendered.is_empty() {
+                return format!("+{rendered}");
+            }
+        }
     }
     if let Some(bits) = mods.checked_bits() {
         let legacy = rosu_v2::prelude::GameModsLegacy::from_bits(bits);
@@ -342,10 +365,7 @@ fn merge_and_filter_top_scores(
     }
 
     // Preserve osu! top-play ordering strictly highest-PP first.
-    all.sort_by(|a, b| {
-        b.pp.unwrap_or(0.0)
-            .total_cmp(&a.pp.unwrap_or(0.0))
-    });
+    all.sort_by(|a, b| b.pp.unwrap_or(0.0).total_cmp(&a.pp.unwrap_or(0.0)));
 
     let checked_count = all.len();
     let renderable = all
@@ -378,7 +398,10 @@ fn filter_recent_scores(recent: Vec<Score>) -> (usize, Vec<RenderableEntry>) {
 
 // ── osu! API helpers with automatic OAuth refresh ─────────────────────────────
 
-async fn fetch_osu_user(ctx: &Context, user_id: UserId) -> std::result::Result<UserExtended, OsuError> {
+async fn fetch_osu_user(
+    ctx: &Context,
+    user_id: UserId,
+) -> std::result::Result<UserExtended, OsuError> {
     crate::osu_call!(ctx, |osu| osu.user(user_id.clone()).mode(GameMode::Osu))
 }
 
@@ -461,10 +484,14 @@ async fn resolve_osu_profile(
 
     match target {
         OsuProfileTarget::DiscordUser(discord_id) => {
-            let linked = ctx.psql().get_linked_osu_user(discord_id).await.map_err(|err| {
-                tracing::warn!(?err, "failed to look up mentioned user's osu! profile");
-                "Failed to look up that user's linked osu! profile.".to_owned()
-            })?;
+            let linked = ctx
+                .psql()
+                .get_linked_osu_user(discord_id)
+                .await
+                .map_err(|err| {
+                    tracing::warn!(?err, "failed to look up mentioned user's osu! profile");
+                    "Failed to look up that user's linked osu! profile.".to_owned()
+                })?;
             let Some((uid, _)) = linked else {
                 return Err(
                     "That Discord user hasn't linked an osu! profile yet. Ask them to verify with `/link`, or pass their osu! username directly."
@@ -656,7 +683,8 @@ fn register_session_and_spawn_expiry(
                 < Duration::from_secs(SESSION_HARD_CAP_SECS + 120)
         });
         let owner_id = session.owner_id;
-        while map.values().filter(|s| s.owner_id == owner_id).count() >= MAX_PROFILE_SESSIONS_PER_USER
+        while map.values().filter(|s| s.owner_id == owner_id).count()
+            >= MAX_PROFILE_SESSIONS_PER_USER
         {
             if let Some(oldest_key) = map
                 .iter()
@@ -731,7 +759,11 @@ async fn build_profile_list_session(
             let scores = fetch_recent_scores(ctx, osu_user.user_id, false, 100)
                 .await
                 .map_err(|err| {
-                    tracing::warn!(?err, osu_id = osu_user.user_id, "failed to fetch recent scores");
+                    tracing::warn!(
+                        ?err,
+                        osu_id = osu_user.user_id,
+                        "failed to fetch recent scores"
+                    );
                     "Failed to fetch recent scores from the osu! API. Please try again in a moment."
                         .to_owned()
                 })?;
@@ -756,7 +788,11 @@ async fn build_profile_list_session(
                 fetch_top_scores_page(ctx, osu_user.user_id, 100),
             );
             let page1 = page1_res.map_err(|err| {
-                tracing::warn!(?err, osu_id = osu_user.user_id, "failed to fetch top 1-100 scores");
+                tracing::warn!(
+                    ?err,
+                    osu_id = osu_user.user_id,
+                    "failed to fetch top 1-100 scores"
+                );
                 "Failed to fetch top scores from the osu! API. Please try again in a moment."
                     .to_owned()
             })?;
@@ -826,7 +862,11 @@ async fn prepare_rrn_play(
     let recent = fetch_recent_scores(ctx, osu_user.user_id, true, 1)
         .await
         .map_err(|err| {
-            tracing::warn!(?err, osu_id = osu_user.user_id, "failed to fetch latest recent score");
+            tracing::warn!(
+                ?err,
+                osu_id = osu_user.user_id,
+                "failed to fetch latest recent score"
+            );
             "Failed to fetch recent plays from the osu! API. Please try again in a moment."
                 .to_owned()
         })?;
@@ -856,16 +896,15 @@ async fn prepare_rrn_play(
         ..Default::default()
     };
 
-    let mut replay_data = match prepare_score_replay_data(ctx, latest, channel_id, caller_id, opts)
-        .await
-    {
-        Ok(ScorePrepareOutcome::Ready(data)) => *data,
-        Ok(ScorePrepareOutcome::Unavailable(reason)) => return Err(reason.to_owned()),
-        Err(err) => {
-            tracing::warn!(?err, "failed to prepare .osr replay for rrn");
-            return Err("Failed to download or parse the replay file.".to_owned());
-        }
-    };
+    let mut replay_data =
+        match prepare_score_replay_data(ctx, latest, channel_id, caller_id, opts).await {
+            Ok(ScorePrepareOutcome::Ready(data)) => *data,
+            Ok(ScorePrepareOutcome::Unavailable(reason)) => return Err(reason.to_owned()),
+            Err(err) => {
+                tracing::warn!(?err, "failed to prepare .osr replay for rrn");
+                return Err("Failed to download or parse the replay file.".to_owned());
+            }
+        };
 
     let info = match analyze_replay_for_info(ctx, &replay_data.replay, replay_data.is_lazer).await {
         Ok(info) => info,
@@ -915,14 +954,13 @@ async fn prepare_oauth_link_message(
         .ok()
         .flatten();
 
-    let (verify_url, token_hash) = crate::core::web_auth::create_discord_link_url(
-        ctx, caller_id, channel_id, guild_id,
-    )
-    .await
-    .map_err(|err| {
-        tracing::error!(?err, "failed to create Discord OAuth link token");
-        "Failed to generate a verification link. Please try again in a moment.".to_owned()
-    })?;
+    let (verify_url, token_hash) =
+        crate::core::web_auth::create_discord_link_url(ctx, caller_id, channel_id, guild_id)
+            .await
+            .map_err(|err| {
+                tracing::error!(?err, "failed to create Discord OAuth link token");
+                "Failed to generate a verification link. Please try again in a moment.".to_owned()
+            })?;
 
     let mut desc = String::new();
     if had_typed_arg {
@@ -1016,22 +1054,16 @@ async fn handle_prefix_list(
     let _ = ctx.http.create_typing_trigger(msg.channel_id).await;
     let raw_arg = (!args_str.trim().is_empty()).then_some(args_str);
 
-    let session = match build_profile_list_session(
-        &ctx,
-        msg.author.id,
-        msg.guild_id,
-        raw_arg,
-        prefix,
-        kind,
-    )
-    .await
-    {
-        Ok(session) => session,
-        Err(err_msg) => {
-            let _ = msg.error(&ctx, err_msg).await;
-            return;
-        }
-    };
+    let session =
+        match build_profile_list_session(&ctx, msg.author.id, msg.guild_id, raw_arg, prefix, kind)
+            .await
+        {
+            Ok(session) => session,
+            Err(err_msg) => {
+                let _ = msg.error(&ctx, err_msg).await;
+                return;
+            }
+        };
 
     let builder = build_session_message(&session);
     match msg.channel_id.create_message(&ctx, &builder).await {
@@ -1077,9 +1109,10 @@ pub async fn handle_prefix_rrn(ctx: Arc<Context>, msg: &Message, args_str: &str,
     // 1. Immediately return score info embed (with auto-expiring PP rework menu)
     let (info_builder, has_pp_select) = rrn_info_message(info);
     if let Ok(info_msg) = msg.channel_id.create_message(&ctx, &info_builder).await
-        && has_pp_select {
-            spawn_pp_select_expiry(Arc::clone(&ctx), msg.channel_id, info_msg.id, Vec::new());
-        }
+        && has_pp_select
+    {
+        spawn_pp_select_expiry(Arc::clone(&ctx), msg.channel_id, info_msg.id, Vec::new());
+    }
 
     // 2. Enqueue render (process_single_replay skips duplicate info embed and sends only replay video)
     enqueue_replay_in_channel(ctx, msg.channel_id, replay_data, None).await;
@@ -1212,11 +1245,19 @@ pub async fn slash_rrn(ctx: Arc<Context>, mut command: InteractionCommand) -> Re
     match command.update(&ctx, &info_builder).await {
         Ok(info_msg) => {
             if has_pp_select {
-                spawn_pp_select_expiry(Arc::clone(&ctx), info_msg.channel_id, info_msg.id, Vec::new());
+                spawn_pp_select_expiry(
+                    Arc::clone(&ctx),
+                    info_msg.channel_id,
+                    info_msg.id,
+                    Vec::new(),
+                );
             }
         }
         Err(err) => {
-            tracing::warn!(?err, "failed updating /rrn score info embed; continuing to enqueue render");
+            tracing::warn!(
+                ?err,
+                "failed updating /rrn score info embed; continuing to enqueue render"
+            );
         }
     }
 
@@ -1302,7 +1343,10 @@ async fn authorize_profile_component<T>(
         }
         Lookup::Expired => {
             component
-                .ephemeral_text(ctx, "This play list has expired. Please run the command again.")
+                .ephemeral_text(
+                    ctx,
+                    "This play list has expired. Please run the command again.",
+                )
                 .await?;
             Ok(None)
         }
@@ -1349,7 +1393,9 @@ pub async fn handle_profile_render_button(
         .nth(2)
         .and_then(|s| s.parse::<usize>().ok())
     else {
-        return component.ephemeral_text(&ctx, "Invalid render button.").await;
+        return component
+            .ephemeral_text(&ctx, "Invalid render button.")
+            .await;
     };
 
     let Some(entry) = authorize_profile_component(
@@ -1447,7 +1493,13 @@ mod tests {
     use rosu_v2::prelude::Grade;
     use time::OffsetDateTime;
 
-    fn dummy_score(id: u64, mode: GameMode, passed: bool, has_replay: bool, pp: Option<f32>) -> Score {
+    fn dummy_score(
+        id: u64,
+        mode: GameMode,
+        passed: bool,
+        has_replay: bool,
+        pp: Option<f32>,
+    ) -> Score {
         Score {
             set_on_lazer: false,
             classic_score: 0,
@@ -1528,31 +1580,63 @@ mod tests {
 
     #[test]
     fn filters_only_renderable_std_passes() {
-        assert!(is_score_renderable(&dummy_score(1, GameMode::Osu, true, true, Some(500.0))));
-        assert!(!is_score_renderable(&dummy_score(2, GameMode::Osu, false, true, Some(500.0))));
-        assert!(!is_score_renderable(&dummy_score(3, GameMode::Osu, true, false, Some(500.0))));
-        assert!(!is_score_renderable(&dummy_score(4, GameMode::Taiko, true, true, Some(500.0))));
-        assert!(!is_score_renderable(&dummy_score(5, GameMode::Mania, true, true, Some(500.0))));
+        assert!(is_score_renderable(&dummy_score(
+            1,
+            GameMode::Osu,
+            true,
+            true,
+            Some(500.0)
+        )));
+        assert!(!is_score_renderable(&dummy_score(
+            2,
+            GameMode::Osu,
+            false,
+            true,
+            Some(500.0)
+        )));
+        assert!(!is_score_renderable(&dummy_score(
+            3,
+            GameMode::Osu,
+            true,
+            false,
+            Some(500.0)
+        )));
+        assert!(!is_score_renderable(&dummy_score(
+            4,
+            GameMode::Taiko,
+            true,
+            true,
+            Some(500.0)
+        )));
+        assert!(!is_score_renderable(&dummy_score(
+            5,
+            GameMode::Mania,
+            true,
+            true,
+            Some(500.0)
+        )));
     }
 
     #[test]
     fn top_merge_preserves_true_rank_and_sorts_descending_pp() {
         let p1 = vec![
-            dummy_score(10, GameMode::Osu, true, true, Some(900.0)),  // #1 (renderable)
+            dummy_score(10, GameMode::Osu, true, true, Some(900.0)), // #1 (renderable)
             dummy_score(11, GameMode::Osu, true, false, Some(850.0)), // #2 (no replay)
-            dummy_score(12, GameMode::Osu, true, true, Some(800.0)),  // #3 (renderable)
+            dummy_score(12, GameMode::Osu, true, true, Some(800.0)), // #3 (renderable)
         ];
         // Include a duplicate id=12 and a higher-PP play out of order to verify dedup & sorting
         let p2 = vec![
-            dummy_score(12, GameMode::Osu, true, true, Some(800.0)),  // dup
-            dummy_score(13, GameMode::Osu, true, true, Some(875.0)),  // actually #2!
-            dummy_score(14, GameMode::Osu, true, true, Some(700.0)),  // #5 (renderable)
+            dummy_score(12, GameMode::Osu, true, true, Some(800.0)), // dup
+            dummy_score(13, GameMode::Osu, true, true, Some(875.0)), // actually #2!
+            dummy_score(14, GameMode::Osu, true, true, Some(700.0)), // #5 (renderable)
         ];
 
         let (checked, entries) = merge_and_filter_top_scores(p1, p2);
         assert_eq!(checked, 5);
-        let ranks_and_ids: Vec<(usize, u64)> =
-            entries.iter().map(|e| (e.display_index, e.score.id)).collect();
+        let ranks_and_ids: Vec<(usize, u64)> = entries
+            .iter()
+            .map(|e| (e.display_index, e.score.id))
+            .collect();
         // Sorted PP: 900 (#1, ok), 875 (#2, ok), 850 (#3, no replay), 800 (#4, ok), 700 (#5, ok)
         assert_eq!(ranks_and_ids, vec![(1, 10), (2, 13), (4, 12), (5, 14)]);
     }

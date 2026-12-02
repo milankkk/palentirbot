@@ -3,14 +3,12 @@
 # with built-in auto-restart-on-crash loops and HTTP/Discord-gateway health checks.
 #
 # Usage:
-#   ./bot.sh              # Start any crashed/stopped screen session (safe if already running)
-#   ./bot.sh start        # Same as default: ensure both screens are running & healthy
-#   ./bot.sh restart      # Cleanly restart both serve & palentirbot on detached screens
-#   ./bot.sh restart bot  # Restart only palentirbot
-#   ./bot.sh restart serve# Restart only the replay fileserver (again.py)
-#   ./bot.sh stop         # Cleanly stop both detached screens
-#   ./bot.sh status       # Show screen sessions, PIDs, and live health/queue status
-#   ./bot.sh watchdog     # Non-interactive health check (used by cron every 2 minutes)
+#   ./bot.sh                    # Start any crashed/stopped session (safe if already running)
+#   ./bot.sh start [target]     # Ensure sessions/containers are running & healthy
+#   ./bot.sh restart [target]   # Cleanly restart target (all|bot|serve|searxng)
+#   ./bot.sh stop [target]      # Cleanly stop target (all|bot|serve|searxng)
+#   ./bot.sh status             # Show screen sessions, PIDs, and live health/queue status
+#   ./bot.sh watchdog           # Non-interactive health check (used by cron every 2 minutes)
 
 set -uo pipefail
 
@@ -36,6 +34,24 @@ SERVE_BASENAME="$(basename -- "${SERVE_SCRIPT}")"
 BOT_SCREEN="palentirbot"
 SERVE_SCREEN="serve"
 SEARXNG_CONTAINER="palentirbot-searxng"
+
+read_dotenv_var() {
+    local key="$1"
+    local env_file="${BOT_DIR}/.env"
+    [ -r "$env_file" ] || return 1
+    local line val
+    line="$(grep -E "^[[:space:]]*${key}[[:space:]]*=" "$env_file" 2>/dev/null | tail -n 1 || true)"
+    [ -n "$line" ] || return 1
+    val="${line#*=}"
+    # Trim surrounding whitespace and optional matching quotes
+    val="$(printf '%s' "$val" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/')"
+    printf '%s' "$val"
+}
+
+SEARXNG_PORT_ENV="${SEARXNG_PORT:-$(read_dotenv_var SEARXNG_PORT || true)}"
+SEARXNG_URL_ENV="${SEARXNG_URL:-$(read_dotenv_var SEARXNG_URL || true)}"
+SEARXNG_URL_RESOLVED="${SEARXNG_URL_ENV:-http://127.0.0.1:${SEARXNG_PORT_ENV:-8888}}"
+SEARXNG_URL_RESOLVED="${SEARXNG_URL_RESOLVED%/}"
 
 RUNTIME_DIR="${BOT_DIR}/.run"
 mkdir -p -m 0700 "$RUNTIME_DIR"
@@ -75,24 +91,80 @@ bot_healthy() {
     curl -fsS --max-time 4 "http://127.0.0.1:5556/api/web-render/health" >/dev/null 2>&1
 }
 
+searxng_container_engine() {
+    if command -v podman >/dev/null 2>&1 && podman container exists "$SEARXNG_CONTAINER" >/dev/null 2>&1; then
+        echo "podman"
+        return 0
+    fi
+    if command -v docker >/dev/null 2>&1 && docker container inspect "$SEARXNG_CONTAINER" >/dev/null 2>&1; then
+        echo "docker"
+        return 0
+    fi
+    return 1
+}
+
 searxng_healthy() {
-    curl -fsS --max-time 3 "http://127.0.0.1:8888/healthz" >/dev/null 2>&1
+    curl -fsS --max-time 3 "${SEARXNG_URL_RESOLVED}/healthz" >/dev/null 2>&1
+}
+
+wait_searxng_healthy() {
+    for _ in $(seq 1 20); do
+        if searxng_healthy; then
+            echo "[searxng] Ready (${SEARXNG_URL_RESOLVED})"
+            return 0
+        fi
+        sleep 0.5
+    done
+    return 1
+}
+
+start_searxng() {
+    if searxng_healthy; then
+        echo "[searxng] Already running and healthy (${SEARXNG_URL_RESOLVED})."
+        return 0
+    fi
+    local eng
+    if ! eng="$(searxng_container_engine)"; then
+        echo "[searxng] WARNING: Container '${SEARXNG_CONTAINER}' not found (checked podman/docker)."
+        return 1
+    fi
+    echo "[searxng] Starting container '${SEARXNG_CONTAINER}' via ${eng}..."
+    "$eng" start "$SEARXNG_CONTAINER" 9>&- >/dev/null 2>&1 || true
+    if wait_searxng_healthy; then
+        return 0
+    fi
+    echo "[searxng] WARNING: Started '${SEARXNG_CONTAINER}', but ${SEARXNG_URL_RESOLVED}/healthz did not respond yet."
+    return 1
+}
+
+restart_searxng() {
+    local eng
+    if ! eng="$(searxng_container_engine)"; then
+        echo "[searxng] ERROR: Container '${SEARXNG_CONTAINER}' not found (checked podman/docker)."
+        return 1
+    fi
+    echo "[searxng] Restarting container '${SEARXNG_CONTAINER}' via ${eng}..."
+    "$eng" restart "$SEARXNG_CONTAINER" 9>&- >/dev/null 2>&1 || true
+    if wait_searxng_healthy; then
+        return 0
+    fi
+    echo "[searxng] WARNING: Restarted '${SEARXNG_CONTAINER}', but ${SEARXNG_URL_RESOLVED}/healthz did not respond yet."
+    return 1
+}
+
+stop_searxng() {
+    local eng
+    if eng="$(searxng_container_engine)"; then
+        "$eng" stop "$SEARXNG_CONTAINER" 9>&- >/dev/null 2>&1 || true
+    fi
 }
 
 ensure_searxng() {
     if searxng_healthy; then
         return 0
     fi
-    if command -v podman >/dev/null 2>&1 && podman container exists "$SEARXNG_CONTAINER" >/dev/null 2>&1; then
-        echo "[searxng] Starting container '${SEARXNG_CONTAINER}'..."
-        podman start "$SEARXNG_CONTAINER" >/dev/null 2>&1 || true
-        for _ in $(seq 1 15); do
-            if searxng_healthy; then
-                echo "[searxng] Ready (127.0.0.1:8888)"
-                return 0
-            fi
-            sleep 0.5
-        done
+    if searxng_container_engine >/dev/null 2>&1; then
+        start_searxng || true
     fi
     return 0
 }
@@ -161,7 +233,7 @@ start_serve() {
             echo "[$(date "+%F %T")] $5 exited (code ${code}); restarting in 3s..."
             sleep 3
         done
-    ' _ "$SERVE_DIR" "$SERVE_SCRIPT" "$SERVE_STOP_FLAG" "$PATH" "$SERVE_BASENAME"
+    ' _ "$SERVE_DIR" "$SERVE_SCRIPT" "$SERVE_STOP_FLAG" "$PATH" "$SERVE_BASENAME" 9>&-
 
     for _ in $(seq 1 20); do
         if serve_healthy; then
@@ -202,7 +274,7 @@ start_bot() {
             echo "[$(date "+%F %T")] palentirbot exited (code ${code}); restarting in 5s..."
             sleep 5
         done
-    ' _ "$BOT_DIR" "$BOT_BIN" "$BOT_STOP_FLAG" "$PATH"
+    ' _ "$BOT_DIR" "$BOT_BIN" "$BOT_STOP_FLAG" "$PATH" 9>&-
 
     for _ in $(seq 1 30); do
         if bot_healthy; then
@@ -226,7 +298,7 @@ show_status() {
     echo -n "  palentirbot (127.0.0.1:5556): "
     curl -fsS --max-time 3 "http://127.0.0.1:5556/api/web-render/health" 2>/dev/null || echo "DOWN"
     echo ""
-    echo -n "  searxng     (127.0.0.1:8888): "
+    echo -n "  searxng     (${SEARXNG_URL_RESOLVED}): "
     if searxng_healthy; then
         echo '{"ok":true}'
     else
@@ -240,7 +312,10 @@ show_status() {
 }
 
 run_watchdog() {
-    ensure_searxng >/dev/null 2>&1 || true
+    if ! searxng_healthy && searxng_container_engine >/dev/null 2>&1; then
+        logger -t palentir-watchdog "searxng unhealthy (${SEARXNG_URL_RESOLVED}); recovering via bot.sh"
+        ensure_searxng >/dev/null 2>&1 || true
+    fi
 
     # Retry 3x before restarting in case of a momentary spike
     local ok_serve=0
@@ -292,6 +367,7 @@ case "$ACTION" in
         case "$TARGET" in
             serve) start_serve ;;
             bot|palentirbot) ensure_searxng; start_bot ;;
+            searxng) start_searxng ;;
             *) ensure_searxng; start_serve; start_bot ;;
         esac
         ;;
@@ -300,6 +376,7 @@ case "$ACTION" in
         case "$TARGET" in
             serve) stop_serve; start_serve ;;
             bot|palentirbot) ensure_searxng; stop_bot; start_bot ;;
+            searxng) restart_searxng ;;
             *) ensure_searxng; stop_bot; stop_serve; start_serve; start_bot ;;
         esac
         ;;
@@ -308,6 +385,7 @@ case "$ACTION" in
         case "$TARGET" in
             serve) stop_serve; echo "[serve] Stopped." ;;
             bot|palentirbot) stop_bot; echo "[palentirbot] Stopped." ;;
+            searxng) stop_searxng; echo "[searxng] Stopped." ;;
             *) stop_bot; stop_serve; echo "Stopped both '${BOT_SCREEN}' and '${SERVE_SCREEN}' screens." ;;
         esac
         ;;
@@ -315,7 +393,7 @@ case "$ACTION" in
         run_watchdog
         ;;
     *)
-        echo "Usage: $0 {start|restart|stop|status|watchdog} [all|bot|serve]"
+        echo "Usage: $0 {start|restart|stop|status|watchdog} [all|bot|serve|searxng]"
         exit 1
         ;;
 esac

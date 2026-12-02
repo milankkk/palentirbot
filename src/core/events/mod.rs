@@ -1,7 +1,10 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::{Display, Formatter, Result as FmtResult},
-    sync::{Arc, LazyLock, Mutex},
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -12,10 +15,10 @@ use twilight_model::{
         payload::outgoing::UpdatePresence,
         presence::{ActivityType, MinimalActivity, Status},
     },
-    id::{marker::GuildMarker, Id},
+    id::{Id, marker::GuildMarker},
 };
 
-use crate::util::{hasher::IntBuildHasher, Authored};
+use crate::util::{Authored, hasher::IntBuildHasher};
 
 use self::{interaction::handle_interaction, message::handle_message};
 
@@ -94,7 +97,11 @@ pub fn seconds_since_gateway_event() -> i64 {
     now.saturating_sub(oldest)
 }
 
-pub fn event_loop(ctx: Arc<Context>, shards: Vec<Shard>) -> Vec<tokio::task::JoinHandle<()>> {
+pub fn event_loop(
+    ctx: Arc<Context>,
+    shards: Vec<Shard>,
+    shutting_down: Arc<AtomicBool>,
+) -> Vec<tokio::task::JoinHandle<()>> {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     {
         let mut map = SHARD_LAST_EVENT_UNIX
@@ -109,16 +116,21 @@ pub fn event_loop(ctx: Arc<Context>, shards: Vec<Shard>) -> Vec<tokio::task::Joi
 
     for shard in shards {
         let ctx = Arc::clone(&ctx);
-        handles.push(tokio::spawn(process_shard(ctx, shard)));
+        let shutting_down = Arc::clone(&shutting_down);
+        handles.push(tokio::spawn(process_shard(ctx, shard, shutting_down)));
     }
 
     handles
 }
 
-async fn process_shard(ctx: Arc<Context>, mut shard: Shard) {
+async fn process_shard(ctx: Arc<Context>, mut shard: Shard, shutting_down: Arc<AtomicBool>) {
     let shard_id = shard.id().number();
 
     loop {
+        if shutting_down.load(Ordering::Acquire) {
+            break;
+        }
+
         let next_ev =
             tokio::time::timeout(SHARD_IDLE_TIMEOUT, shard.next_event(EventTypeFlags::all())).await;
 
@@ -128,11 +140,16 @@ async fn process_shard(ctx: Arc<Context>, mut shard: Shard) {
                 event
             }
             Ok(Some(Err(err))) => {
+                if shutting_down.load(Ordering::Acquire) {
+                    break;
+                }
                 warn!("Error on shard {shard_id}: {err:?}");
                 continue;
             }
             Ok(None) => {
-                warn!("Shard {shard_id} event stream ended");
+                if !shutting_down.load(Ordering::Acquire) {
+                    warn!("Shard {shard_id} event stream ended");
+                }
                 break;
             }
             Err(_) => {
@@ -143,6 +160,13 @@ async fn process_shard(ctx: Arc<Context>, mut shard: Shard) {
                 break;
             }
         };
+
+        if shutting_down.load(Ordering::Acquire)
+            && matches!(event, twilight_gateway::Event::GatewayClose(_))
+        {
+            info!("Shard {shard_id} closed cleanly");
+            break;
+        }
 
         ctx.cache.update(&event);
 
@@ -156,8 +180,8 @@ async fn process_shard(ctx: Arc<Context>, mut shard: Shard) {
                 tokio::spawn(async move { handle_message(ctx, msg.message).await });
             }
             other => {
-                if let Err(err) = handle_sync_event(&ctx, other, shard_id)
-                    .context("error while handling event")
+                if let Err(err) =
+                    handle_sync_event(&ctx, other, shard_id).context("error while handling event")
                 {
                     error!("{err:?}");
                 }
@@ -182,9 +206,7 @@ fn update_presence_guilds(
     mutate: impl FnOnce(&mut HashSet<Id<GuildMarker>, IntBuildHasher>),
 ) -> Result<()> {
     let count = {
-        let mut tracker = PRESENCE_TRACKER
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut tracker = PRESENCE_TRACKER.lock().unwrap_or_else(|p| p.into_inner());
         mutate(&mut tracker.guilds);
         let count = tracker.guilds.len();
         if !force && tracker.last_sent_count == Some(count) {
@@ -217,11 +239,7 @@ fn update_presence_guilds(
     Ok(())
 }
 
-fn handle_sync_event(
-    ctx: &Context,
-    event: twilight_gateway::Event,
-    shard_id: u32,
-) -> Result<()> {
+fn handle_sync_event(ctx: &Context, event: twilight_gateway::Event, shard_id: u32) -> Result<()> {
     use twilight_gateway::Event;
 
     match event {

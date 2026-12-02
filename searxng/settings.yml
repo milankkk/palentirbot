@@ -2,8 +2,13 @@
 # Secret key is injected via the SEARXNG_SECRET environment variable at runtime.
 use_default_settings: true
 
+general:
+  # Required by Wikimedia/OSM engines in SearXNG >= 2026 to set an identifiable User-Agent.
+  contact_url: "mailto:admin@palentirbot.local"
+
 search:
   safe_search: 0
+  default_lang: "en"
   formats:
     - html
     - json
@@ -12,3 +17,26 @@ server:
   limiter: false
   image_proxy: false
   public_instance: false
+
+engines:
+  # Disable consistently blocked / broken upstream engines to eliminate 2-3s timeout drag.
+  - name: duckduckgo
+    disabled: true
+  - name: duckduckgo images
+    disabled: true
+  - name: google cse
+    disabled: true
+  - name: google cse images
+    disabled: true
+  - name: pinterest
+    disabled: true
+  # Explicitly enable reliable web & reference engines.
+  - name: brave
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: yahoo
+    disabled: false
+  - name: wikipedia
+    disabled: false
+    display_type: ["infobox", "list"]

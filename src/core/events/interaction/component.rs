@@ -5,26 +5,26 @@ use std::{
 };
 
 use eyre::Context as _;
-use tokio::time::{sleep_until, Duration, Instant};
+use tokio::time::{Duration, Instant, sleep_until};
 use twilight_model::{
     channel::message::component::Component,
-    id::{marker::MessageMarker, Id},
+    id::{Id, marker::MessageMarker},
 };
 
 use crate::{
     commands::help::{handle_help_basecommand, handle_help_subcommand},
     core::{
+        Context,
         commands::checks::check_authority_with_perms,
         replay_queue::{
-            process::{format_pp_field, pp_version_label},
             CancelResult,
+            process::{format_pp_field, pp_version_label},
         },
-        Context,
     },
     pagination::components::*,
     util::{
-        builder::MessageBuilder, hasher::IntBuildHasher, interaction::InteractionComponent,
-        Authored, ComponentExt,
+        Authored, ComponentExt, builder::MessageBuilder, hasher::IntBuildHasher,
+        interaction::InteractionComponent,
     },
 };
 
@@ -40,7 +40,9 @@ impl ActivityMap {
         Self(OnceLock::new())
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Id<MessageMarker>, Instant, IntBuildHasher>> {
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<Id<MessageMarker>, Instant, IntBuildHasher>> {
         self.0
             .get_or_init(|| Mutex::new(HashMap::with_hasher(IntBuildHasher)))
             .lock()
@@ -191,19 +193,51 @@ pub async fn handle_component(ctx: Arc<Context>, component: InteractionComponent
         s if s == "owner_settings_section" || s.starts_with("owner_settings_section_") => {
             crate::commands::owner::settings::handle_owner_settings_section(ctx, component).await
         }
-        _ if name.starts_with("owner_settings_prop_") => crate::commands::owner::settings::handle_owner_settings_prop(ctx, component).await,
-        _ if name.starts_with("oset_applyall_") => crate::commands::owner::settings::handle_owner_settings_applyall(ctx, component).await,
-        "oset_skipall" => crate::commands::owner::settings::handle_owner_settings_skipall(ctx, component).await,
-        _ if name.starts_with("uset_open:") => crate::commands::danser::settings::menu::handle_user_settings_open(ctx, component).await,
-        _ if name.starts_with("uset_tab:") => crate::commands::danser::settings::menu::handle_user_settings_tab(ctx, component).await,
-        _ if name.starts_with("uset_skin:") => crate::commands::danser::settings::menu::handle_user_settings_skin(ctx, component).await,
-        _ if name.starts_with("uset_tog:") => crate::commands::danser::settings::menu::handle_user_settings_toggle(ctx, component).await,
-        _ if name.starts_with("uset_modal:") => crate::commands::danser::settings::menu::handle_user_settings_open_modal(ctx, component).await,
-        _ if name.starts_with("uset_preset:") => crate::commands::danser::settings::menu::handle_user_settings_preset(ctx, component).await,
-        _ if name.starts_with("uset_reset:") => crate::commands::danser::settings::menu::handle_user_settings_reset(ctx, component).await,
-        _ if name.starts_with("uset_done:") => crate::commands::danser::settings::menu::handle_user_settings_done(ctx, component).await,
-        _ if name.starts_with("pr_pg:") => crate::commands::danser::profile_render::handle_profile_page_button(ctx, component).await,
-        _ if name.starts_with("pr_ren:") => crate::commands::danser::profile_render::handle_profile_render_button(ctx, component).await,
+        _ if name.starts_with("owner_settings_prop_") => {
+            crate::commands::owner::settings::handle_owner_settings_prop(ctx, component).await
+        }
+        _ if name.starts_with("oset_applyall_") => {
+            crate::commands::owner::settings::handle_owner_settings_applyall(ctx, component).await
+        }
+        "oset_skipall" => {
+            crate::commands::owner::settings::handle_owner_settings_skipall(ctx, component).await
+        }
+        _ if name.starts_with("uset_open:") => {
+            crate::commands::danser::settings::menu::handle_user_settings_open(ctx, component).await
+        }
+        _ if name.starts_with("uset_tab:") => {
+            crate::commands::danser::settings::menu::handle_user_settings_tab(ctx, component).await
+        }
+        _ if name.starts_with("uset_skin:") => {
+            crate::commands::danser::settings::menu::handle_user_settings_skin(ctx, component).await
+        }
+        _ if name.starts_with("uset_tog:") => {
+            crate::commands::danser::settings::menu::handle_user_settings_toggle(ctx, component)
+                .await
+        }
+        _ if name.starts_with("uset_modal:") => {
+            crate::commands::danser::settings::menu::handle_user_settings_open_modal(ctx, component)
+                .await
+        }
+        _ if name.starts_with("uset_preset:") => {
+            crate::commands::danser::settings::menu::handle_user_settings_preset(ctx, component)
+                .await
+        }
+        _ if name.starts_with("uset_reset:") => {
+            crate::commands::danser::settings::menu::handle_user_settings_reset(ctx, component)
+                .await
+        }
+        _ if name.starts_with("uset_done:") => {
+            crate::commands::danser::settings::menu::handle_user_settings_done(ctx, component).await
+        }
+        _ if name.starts_with("pr_pg:") => {
+            crate::commands::danser::profile_render::handle_profile_page_button(ctx, component)
+                .await
+        }
+        _ if name.starts_with("pr_ren:") => {
+            crate::commands::danser::profile_render::handle_profile_render_button(ctx, component)
+                .await
+        }
         _ if name.starts_with("anl_miss:")
             || name.starts_with("anl_render:")
             || name.starts_with("anl_dismiss:") =>
@@ -249,7 +283,8 @@ async fn handle_pp_version_select(
     let pp = parts[2];
     let max_pp = parts[3];
     let nochoke_pp = parts[4];
-    let breakdown_tuple = (parts.len() >= 8).then(|| (parts[5], parts[6], parts[7]));
+    let breakdown_tuple =
+        (parts.len() >= 8).then(|| (parts[5], parts[6], parts[7], parts.get(8).copied()));
 
     let Some(mut embed) = mem::take(&mut component.message.embeds).into_iter().next() else {
         return Ok(());
@@ -277,7 +312,12 @@ async fn handle_pp_version_select(
             "PP Breakdown" => {
                 field.value = breakdown_tuple.map_or_else(
                     || "*Not exposed for this rework (see rosu-pp v4)*".to_owned(),
-                    |(aim, speed, acc)| format!("Aim: `{aim}` | Speed: `{speed}` | Acc: `{acc}`"),
+                    |(aim, speed, acc, reading)| match reading {
+                        Some(r) => format!(
+                            "Aim: `{aim}` | Speed: `{speed}` | Acc: `{acc}` | Reading: `{r}`"
+                        ),
+                        None => format!("Aim: `{aim}` | Speed: `{speed}` | Acc: `{acc}`"),
+                    },
                 );
             }
             _ => {}
@@ -289,11 +329,12 @@ async fn handle_pp_version_select(
         if let Component::ActionRow(action_row) = row {
             for comp in &mut action_row.components {
                 if let Component::SelectMenu(sm) = comp
-                    && let Some(opts) = &mut sm.options {
-                        for option in opts {
-                            option.default = option.value == *value;
-                        }
+                    && let Some(opts) = &mut sm.options
+                {
+                    for option in opts {
+                        option.default = option.value == *value;
                     }
+                }
             }
         }
     }

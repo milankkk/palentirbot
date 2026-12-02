@@ -7,32 +7,32 @@ use twilight_model::{
         embed::{Embed, EmbedField},
     },
     id::{
-        marker::{ChannelMarker, MessageMarker},
         Id,
+        marker::{ChannelMarker, MessageMarker},
     },
 };
 
 use crate::{
     core::{
+        BotConfig, Context,
         analyzer::{
             fail::{FailInfo, FailKind},
             render_png::format_timestamp_ms,
         },
-        BotConfig, Context,
     },
     util::{
-        builder::{text_select_row, EmbedBuilder, MessageBuilder},
-        str::truncate_with_ellipsis,
         MessageExt,
+        builder::{EmbedBuilder, MessageBuilder, text_select_row},
+        str::truncate_with_ellipsis,
     },
 };
 
 use super::{
-    adaptive::{pp_select_timeout_secs, show_pp_select_menu, AdaptiveRenderPlan},
-    data::ReplaySlim,
-    mapset::{resolve_and_ensure_beatmap, BeatmapResolveError, ResolvedBeatmap},
-    pp::{create_title, TitleResult},
     PpTriple,
+    adaptive::{AdaptiveRenderPlan, pp_select_timeout_secs, show_pp_select_menu},
+    data::ReplaySlim,
+    mapset::{BeatmapResolveError, ResolvedBeatmap, resolve_and_ensure_beatmap},
+    pp::{TitleResult, create_title},
 };
 
 pub(crate) struct ReplayInfoEmbed {
@@ -84,6 +84,10 @@ pub(crate) fn build_replay_info_embed(
             format!("{aim:.1}"),
             format!("{speed:.1}"),
             format!("{acc_val:.1}"),
+            active_pp
+                .reading_pp
+                .filter(|&r| r >= 0.05)
+                .map(|r| format!("{r:.1}")),
         )),
         _ => None,
     };
@@ -94,7 +98,7 @@ pub(crate) fn build_replay_info_embed(
         is_perfect_fc,
         breakdown_strs
             .as_ref()
-            .map(|(a, s, c)| (a.as_str(), s.as_str(), c.as_str())),
+            .map(|(a, s, c, r)| (a.as_str(), s.as_str(), c.as_str(), r.as_deref())),
         None,
     );
     let embed_fields = vec![EmbedField {
@@ -150,9 +154,17 @@ pub(crate) fn build_replay_info_embed(
             return;
         }
         if let (Some(aim), Some(speed), Some(acc_val)) = (t.aim_pp, t.speed_pp, t.acc_pp) {
-            let ext = format!("{value}|{aim:.1}|{speed:.1}|{acc_val:.1}");
+            let ext = match t.reading_pp.filter(|&r| r >= 0.05) {
+                Some(reading) => format!("{value}|{aim:.1}|{speed:.1}|{acc_val:.1}|{reading:.1}"),
+                None => format!("{value}|{aim:.1}|{speed:.1}|{acc_val:.1}"),
+            };
             if ext.len() <= 100 {
                 value = ext;
+            } else {
+                let base_ext = format!("{value}|{aim:.1}|{speed:.1}|{acc_val:.1}");
+                if base_ext.len() <= 100 {
+                    value = base_ext;
+                }
             }
         }
         options.push(SelectMenuOption {
@@ -284,7 +296,13 @@ pub(crate) async fn analyze_replay_for_info(
         "There was an error while analyzing the replay file.".to_owned()
     })?;
 
-    Ok(build_replay_info_embed(replay, map_id, &title_result, None, None))
+    Ok(build_replay_info_embed(
+        replay,
+        map_id,
+        &title_result,
+        None,
+        None,
+    ))
 }
 
 pub(crate) fn pp_version_label(id: &str) -> Option<&'static str> {
@@ -303,7 +321,7 @@ pub(crate) fn format_pp_field(
     max_pp: &str,
     nochoke_pp: &str,
     is_perfect_fc: bool,
-    breakdown: Option<(&str, &str, &str)>,
+    breakdown: Option<(&str, &str, &str, Option<&str>)>,
     version_tag: Option<&str>,
 ) -> String {
     let base = if is_perfect_fc {
@@ -312,7 +330,10 @@ pub(crate) fn format_pp_field(
         format!("**{pp}pp** (FC: **{nochoke_pp}pp**) / {max_pp}pp")
     };
     let mut out = match breakdown {
-        Some((aim, speed, acc)) => {
+        Some((aim, speed, acc, Some(reading))) => {
+            format!("{base}\nAim `{aim}` • Speed `{speed}` • Acc `{acc}` • Reading `{reading}`")
+        }
+        Some((aim, speed, acc, None)) => {
             format!("{base}\nAim `{aim}` • Speed `{speed}` • Acc `{acc}`")
         }
         None => base,
@@ -335,10 +356,21 @@ mod tests {
                 "600.00",
                 "512.34",
                 true,
-                Some(("250.1", "210.2", "52.0")),
+                Some(("250.1", "210.2", "52.0", None)),
                 None
             ),
             "**512.34pp** / 600.00pp\nAim `250.1` • Speed `210.2` • Acc `52.0`"
+        );
+        assert_eq!(
+            format_pp_field(
+                "512.34",
+                "600.00",
+                "512.34",
+                true,
+                Some(("250.1", "210.2", "52.0", Some("14.3"))),
+                None
+            ),
+            "**512.34pp** / 600.00pp\nAim `250.1` • Speed `210.2` • Acc `52.0` • Reading `14.3`"
         );
         assert_eq!(
             format_pp_field(

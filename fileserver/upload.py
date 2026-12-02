@@ -96,14 +96,16 @@ _MAINT_THREAD_START_LOCK = threading.Lock()
 
 KNOWN_MOD_TOKENS = {
     "NM", "NF", "EZ", "TD", "HD", "HR", "SD", "DT", "RX", "HT",
-    "NC", "FL", "AT", "SO", "AP", "PF", "V2", "CL", "MR", "FI",
-    "DC", "BL", "ST", "AC", "TP", "DA", "RD", "WU", "WD", "TC",
+    "NC", "FL", "AT", "SO", "AP", "PF", "V2", "SV2", "CL", "MR", "FI",
+    "DC", "BL", "ST", "AC", "TP", "DA", "RD", "WU", "WD", "TC", "AS",
+    "GR", "DF",
 }
 
 RE_TITLE_STARS = re.compile(r"^\[\s*(\d+(?:\.\d+)?)\s*(?:⭐|★|\*)\s*\]\s*")
 RE_TITLE_PP = re.compile(r"(?:\s*[•|·-]\s*|\s+)(\d+(?:\.\d+)?)\s*pp\s*$", re.I)
 RE_TITLE_ACC = re.compile(r"\s*\((\d+(?:\.\d+)?)%\)\s*$")
-RE_TITLE_MODS = re.compile(r"\s+\+([A-Z0-9]{2,16})\s*$")
+RE_TITLE_MODS = re.compile(r"\s+\+([A-Z0-9().x]{2,48})\s*$")
+RE_MOD_RATE_TOKEN = re.compile(r"^(?:SV2|[A-Z0-9]{2})(?:\(\d+(?:\.\d{1,2})?x\)|_\d+_\d{1,2}x)?")
 RE_BEATMAP_ID = re.compile(r"osu\.ppy\.sh/(?:b|beatmaps)/(\d+)")
 RE_MAPSET_ID = re.compile(r"osu\.ppy\.sh/(?:s|beatmapsets)/(\d+)")
 RE_SAFE_STEM = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -607,10 +609,22 @@ def generate_discord_stub(thumb_path, stub_path, stem):
 
 
 def _is_valid_mod_string(mod_str):
-    if not mod_str or len(mod_str) % 2 != 0:
+    if not mod_str:
         return False
-    tokens = [mod_str[i : i + 2] for i in range(0, len(mod_str), 2)]
-    return all(tok in KNOWN_MOD_TOKENS for tok in tokens)
+    pos = 0
+    n = len(mod_str)
+    while pos < n:
+        m = RE_MOD_RATE_TOKEN.match(mod_str[pos:])
+        if not m:
+            return False
+        tok = m.group(0)
+        base = tok[:3] if tok.startswith("SV2") else tok[:2]
+        if base not in KNOWN_MOD_TOKENS:
+            return False
+        if len(tok) > len(base) and base not in ("DT", "NC", "HT", "DC"):
+            return False
+        pos += len(tok)
+    return True
 
 
 def parse_title_fallback(title, stem, beatmap_url=""):
@@ -664,7 +678,7 @@ def parse_title_fallback(title, stem, beatmap_url=""):
     # Fallback to stem format: {stars}-{player}-{map}-{mods}-{acc}_{hash}_{ts}
     if stars is None or player is None or accuracy is None:
         m_stem = re.match(
-            r"^(\d+_\d+)-([^-]+)-(.+)-([A-Z0-9]{2,16})-(\d+_\d+)_[0-9a-f]{4,}_(\d+)$",
+            r"^(\d+_\d+)-([^-]+)-(.+)-([A-Z0-9_x]{2,48})-(\d+_\d+)_[0-9a-f]{4,}_(\d+)$",
             stem or "",
         )
         if m_stem:

@@ -14,7 +14,7 @@ static DOTNET_SIM_SEM: Semaphore = Semaphore::const_new(3);
 
 use crate::core::analyzer::lazer::LazerModSpec;
 
-use super::{adaptive::show_pp_select_menu, data::ReplaySlim, PpTriple};
+use super::{PpTriple, adaptive::show_pp_select_menu, data::ReplaySlim};
 
 pub(crate) struct TitleResult {
     pub title: String,
@@ -35,9 +35,11 @@ pub(crate) struct TitleResult {
 struct LatestSimResult {
     pp: f64,
     stars: Option<f64>,
+    max_combo: Option<u32>,
     aim_pp: Option<f64>,
     speed_pp: Option<f64>,
     acc_pp: Option<f64>,
+    reading_pp: Option<f64>,
 }
 
 #[derive(Copy, Clone)]
@@ -57,6 +59,9 @@ const LEGACY_MOD_FLAGS: &[(u32, &str)] = &[
     (256, "ht"),
     (1024, "fl"),
     (4096, "so"),
+    (8192, "ap"),
+    (1 << 23, "tp"),
+    (1 << 29, "sv2"),
 ];
 
 fn perf_calc_mod_arg(acronym: &str) -> Option<&'static str> {
@@ -148,6 +153,19 @@ fn append_lazer_mod_args(cmd: &mut tokio::process::Command, mods: &[LazerModSpec
                     cmd.args(["-o", &format!("HD_only_fade_approach_circles={v}")]);
                 }
             }
+            "RD" => {
+                if let Some(seed) = m.rd_seed {
+                    cmd.args(["-o", &format!("RD_seed={seed}")]);
+                }
+                if let Some(sharpness) = m.rd_angle_sharpness {
+                    cmd.args(["-o", &format!("RD_angle_sharpness={sharpness}")]);
+                }
+            }
+            "TP" => {
+                if let Some(seed) = m.tp_seed {
+                    cmd.args(["-o", &format!("TP_seed={seed}")]);
+                }
+            }
             _ => {}
         }
     }
@@ -160,9 +178,10 @@ fn has_lazer_slider_misses(
     n_sliders: Option<u32>,
 ) -> bool {
     replay.uses_lazer_slider_accuracy(is_lazer)
-        && (n_large_ticks
-            .zip(replay.large_tick_hits)
-            .is_some_and(|(total, hits)| hits < total)
+        && (replay.large_tick_misses.is_some_and(|m| m > 0)
+            || n_large_ticks
+                .zip(replay.large_tick_hits)
+                .is_some_and(|(total, hits)| hits < total)
             || n_sliders
                 .zip(replay.slider_end_hits)
                 .is_some_and(|(total, hits)| hits < total))
@@ -174,7 +193,6 @@ async fn calc_single_latest_pp(
     perf_calc_path: &str,
     map_path: &Path,
     replay: &ReplaySlim,
-    max_combo: u32,
     n_large_ticks: Option<u32>,
     n_sliders: Option<u32>,
     mode: SimulateMode,
@@ -185,20 +203,24 @@ async fn calc_single_latest_pp(
     };
     let mut cmd = tokio::process::Command::new(dotnet_path);
     cmd.env("DOTNET_ROLL_FORWARD", "Major");
-    if std::env::var_os("DOTNET_ROOT").is_none()
-        && let Some(parent) = Path::new(dotnet_path).parent()
-        && !parent.as_os_str().is_empty()
-    {
-        cmd.env("DOTNET_ROOT", parent);
+    if std::env::var_os("DOTNET_ROOT").is_none() {
+        let resolved =
+            std::fs::canonicalize(dotnet_path).unwrap_or_else(|_| PathBuf::from(dotnet_path));
+        if let Some(parent) = resolved.parent()
+            && parent.join("host").join("fxr").is_dir()
+        {
+            cmd.env("DOTNET_ROOT", parent);
+        }
     }
     cmd.arg(perf_calc_path);
     cmd.arg("simulate").arg("osu").arg("-j");
 
     let use_lazer_slider_acc = replay.uses_lazer_slider_accuracy(is_lazer);
+    let is_stable_score_v2 = !is_lazer && (replay.mods & (1 << 29)) != 0;
     match mode {
         SimulateMode::Max => {}
         SimulateMode::NoChoke => {
-            cmd.args(["--combo", &max_combo.to_string()]);
+            // Omit --combo so OsuSimulateCommand defaults to osu!lazer's own GetMaxCombo().
             cmd.args(["--goods", &replay.count_100.to_string()]);
             cmd.args(["--mehs", &replay.count_50.to_string()]);
             cmd.args(["--misses", "0"]);
@@ -209,15 +231,24 @@ async fn calc_single_latest_pp(
             cmd.args(["--mehs", &replay.count_50.to_string()]);
             cmd.args(["--misses", &replay.count_miss.to_string()]);
             if use_lazer_slider_acc {
-                if let (Some(total_lt), Some(hits_lt)) = (n_large_ticks, replay.large_tick_hits) {
-                    let lt_misses = total_lt.saturating_sub(hits_lt);
+                let lt_misses = match (
+                    n_large_ticks,
+                    replay.large_tick_misses,
+                    replay.large_tick_hits,
+                ) {
+                    (Some(total_lt), Some(explicit), _) => Some(explicit.min(total_lt)),
+                    (Some(total_lt), None, Some(hits_lt)) => Some(total_lt.saturating_sub(hits_lt)),
+                    (None, Some(explicit), _) => Some(explicit),
+                    _ => None,
+                };
+                if let Some(lt_misses) = lt_misses {
                     cmd.args(["--large-tick-misses", &lt_misses.to_string()]);
                 }
                 if let (Some(total_sl), Some(hits_sl)) = (n_sliders, replay.slider_end_hits) {
                     let tail_misses = total_sl.saturating_sub(hits_sl);
                     cmd.args(["--slider-tail-misses", &tail_misses.to_string()]);
                 }
-            } else if !is_lazer && replay.score > 0 {
+            } else if !is_lazer && !is_stable_score_v2 && replay.score > 0 {
                 cmd.args(["-l", &replay.score.to_string()]);
             }
         }
@@ -242,7 +273,7 @@ async fn calc_single_latest_pp(
         } else if (m & 64) != 0 {
             cmd.args(["-m", "dt"]);
         }
-        if !is_lazer {
+        if !is_lazer && !is_stable_score_v2 {
             cmd.args(["-m", "cl"]);
         }
     }
@@ -256,19 +287,27 @@ async fn calc_single_latest_pp(
                 if let Some(attrs) = json.get("performance_attributes")
                     && let Some(pp) = attrs.get("pp").and_then(|pp| pp.as_f64())
                 {
-                    let stars = json
-                        .get("difficulty_attributes")
+                    let diff = json.get("difficulty_attributes");
+                    let stars = diff
                         .and_then(|d| d.get("star_rating"))
                         .and_then(|v| v.as_f64());
+                    let max_combo = diff
+                        .and_then(|d| d.get("max_combo"))
+                        .and_then(|v| v.as_u64())
+                        .and_then(|v| u32::try_from(v).ok())
+                        .filter(|&mc| mc > 0);
                     let aim_pp = attrs.get("aim").and_then(|v| v.as_f64());
                     let speed_pp = attrs.get("speed").and_then(|v| v.as_f64());
                     let acc_pp = attrs.get("accuracy").and_then(|v| v.as_f64());
+                    let reading_pp = attrs.get("reading").and_then(|v| v.as_f64());
                     return Some(LatestSimResult {
                         pp,
                         stars,
+                        max_combo,
                         aim_pp,
                         speed_pp,
                         acc_pp,
+                        reading_pp,
                     });
                 }
                 tracing::warn!("Failed to parse PP from JSON: {:?}", json);
@@ -297,22 +336,28 @@ async fn calc_single_latest_pp(
 
 async fn resolve_dotnet_path() -> Option<String> {
     if let Ok(custom) = std::env::var("DOTNET_PATH")
-        && (custom == "dotnet" || tokio::fs::try_exists(&custom).await.unwrap_or(false)) {
-            return Some(custom);
-        }
+        && (custom == "dotnet" || tokio::fs::try_exists(&custom).await.unwrap_or(false))
+    {
+        return Some(custom);
+    }
     let mut cmd = tokio::process::Command::new("dotnet");
     cmd.arg("--version").kill_on_drop(true);
     if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(5), cmd.output()).await
-        && output.status.success() {
-            return Some("dotnet".to_owned());
-        }
+        && output.status.success()
+    {
+        return Some("dotnet".to_owned());
+    }
     if let Ok(home) = std::env::var("HOME") {
         let user_dotnet = std::path::PathBuf::from(home).join(".dotnet/dotnet");
         if tokio::fs::try_exists(&user_dotnet).await.unwrap_or(false) {
             return Some(user_dotnet.to_string_lossy().into_owned());
         }
     }
-    for p in ["/usr/bin/dotnet", "/usr/local/bin/dotnet", "/app/dotnet/dotnet"] {
+    for p in [
+        "/usr/bin/dotnet",
+        "/usr/local/bin/dotnet",
+        "/app/dotnet/dotnet",
+    ] {
         if tokio::fs::try_exists(p).await.unwrap_or(false) {
             return Some(p.to_owned());
         }
@@ -325,14 +370,16 @@ async fn resolve_perf_calc_path() -> Option<String> {
         custom
     } else {
         let base = crate::core::BotConfig::get().paths.folders();
-        let net10 =
-            base.join("osu-tools/PerformanceCalculator/bin/Release/net10.0/PerformanceCalculator.dll");
+        let net10 = base
+            .join("osu-tools/PerformanceCalculator/bin/Release/net10.0/PerformanceCalculator.dll");
         if tokio::fs::try_exists(&net10).await.unwrap_or(false) {
             net10.to_string_lossy().into_owned()
         } else {
-            base.join("osu-tools/PerformanceCalculator/bin/Release/net8.0/PerformanceCalculator.dll")
-                .to_string_lossy()
-                .into_owned()
+            base.join(
+                "osu-tools/PerformanceCalculator/bin/Release/net8.0/PerformanceCalculator.dll",
+            )
+            .to_string_lossy()
+            .into_owned()
         }
     };
     tokio::fs::try_exists(&candidate)
@@ -341,14 +388,7 @@ async fn resolve_perf_calc_path() -> Option<String> {
         .then_some(candidate)
 }
 
-async fn calc_latest_pp(
-    map_path: &Path,
-    replay: &ReplaySlim,
-    max_combo: u32,
-    n_large_ticks: Option<u32>,
-    n_sliders: Option<u32>,
-    is_lazer: bool,
-) -> Option<(PpTriple, Option<f64>)> {
+async fn resolve_perf_calc_tools() -> Option<(&'static str, &'static str)> {
     static DOTNET_PATH: OnceCell<String> = OnceCell::const_new();
     static PERF_CALC_PATH: OnceCell<String> = OnceCell::const_new();
 
@@ -356,15 +396,45 @@ async fn calc_latest_pp(
         DOTNET_PATH.get_or_try_init(|| async { resolve_dotnet_path().await.ok_or(()) }),
         PERF_CALC_PATH.get_or_try_init(|| async { resolve_perf_calc_path().await.ok_or(()) }),
     );
-    let dotnet_path = dotnet_path.ok()?.as_str();
-    let perf_calc_path = perf_calc_path.ok()?.as_str();
+    Some((dotnet_path.ok()?.as_str(), perf_calc_path.ok()?.as_str()))
+}
+
+async fn calc_latest_stars_and_combo(
+    map_path: &Path,
+    replay: &ReplaySlim,
+    is_lazer: bool,
+) -> Option<(Option<f64>, Option<u32>)> {
+    let (dotnet_path, perf_calc_path) = resolve_perf_calc_tools().await?;
+    let max_res = calc_single_latest_pp(
+        dotnet_path,
+        perf_calc_path,
+        map_path,
+        replay,
+        None,
+        None,
+        SimulateMode::Max,
+        is_lazer,
+    )
+    .await?;
+    Some((max_res.stars, max_res.max_combo))
+}
+
+async fn calc_latest_pp(
+    map_path: &Path,
+    replay: &ReplaySlim,
+    rosu_max_combo: u32,
+    n_large_ticks: Option<u32>,
+    n_sliders: Option<u32>,
+    is_lazer: bool,
+) -> Option<(PpTriple, Option<f64>, Option<u32>)> {
+    let (dotnet_path, perf_calc_path) = resolve_perf_calc_tools().await?;
 
     let slider_misses = has_lazer_slider_misses(replay, is_lazer, n_large_ticks, n_sliders);
-    let is_fc = replay.count_miss == 0
-        && u32::from(replay.max_combo) == max_combo
-        && !slider_misses;
+    let is_fc =
+        replay.count_miss == 0 && u32::from(replay.max_combo) == rosu_max_combo && !slider_misses;
     let is_ss = is_fc && replay.count_100 == 0 && replay.count_50 == 0;
-    let same_actual_nochoke = is_fc && (is_lazer || replay.score == 0);
+    let is_stable_score_v2 = !is_lazer && (replay.mods & (1 << 29)) != 0;
+    let same_actual_nochoke = is_fc && (is_lazer || is_stable_score_v2 || replay.score == 0);
     let skip_max = is_ss && same_actual_nochoke;
     let skip_nochoke = same_actual_nochoke || is_ss;
 
@@ -377,7 +447,6 @@ async fn calc_latest_pp(
                 perf_calc_path,
                 map_path,
                 replay,
-                max_combo,
                 n_large_ticks,
                 n_sliders,
                 mode,
@@ -393,7 +462,6 @@ async fn calc_latest_pp(
             perf_calc_path,
             map_path,
             replay,
-            max_combo,
             n_large_ticks,
             n_sliders,
             SimulateMode::Actual,
@@ -404,13 +472,52 @@ async fn calc_latest_pp(
     );
 
     let actual = actual_res?;
-    let max_pp = if skip_max { actual.pp } else { max_res?.pp };
-    let nochoke_pp = if same_actual_nochoke {
+    // If official osu!lazer max_combo differs from rosu-pp (e.g. 2B maps) and invalidates
+    // our optimistic FC shortcut, fetch the missing Max/NoChoke simulation(s).
+    let authoritative_mc = actual.max_combo.unwrap_or(rosu_max_combo);
+    let true_is_fc =
+        replay.count_miss == 0 && u32::from(replay.max_combo) == authoritative_mc && !slider_misses;
+    let true_is_ss = true_is_fc && replay.count_100 == 0 && replay.count_50 == 0;
+    let true_same_actual_nochoke =
+        true_is_fc && (is_lazer || is_stable_score_v2 || replay.score == 0);
+
+    let max_pp = if let Some(res) = max_res {
+        res.pp
+    } else if true_is_ss && true_same_actual_nochoke {
         actual.pp
-    } else if is_ss {
+    } else {
+        calc_single_latest_pp(
+            dotnet_path,
+            perf_calc_path,
+            map_path,
+            replay,
+            n_large_ticks,
+            n_sliders,
+            SimulateMode::Max,
+            is_lazer,
+        )
+        .await?
+        .pp
+    };
+    let nochoke_pp = if let Some(res) = nochoke_res {
+        res.pp
+    } else if true_same_actual_nochoke {
+        actual.pp
+    } else if true_is_ss {
         max_pp
     } else {
-        nochoke_res?.pp
+        calc_single_latest_pp(
+            dotnet_path,
+            perf_calc_path,
+            map_path,
+            replay,
+            n_large_ticks,
+            n_sliders,
+            SimulateMode::NoChoke,
+            is_lazer,
+        )
+        .await?
+        .pp
     };
 
     Some((
@@ -421,8 +528,10 @@ async fn calc_latest_pp(
             aim_pp: actual.aim_pp,
             speed_pp: actual.speed_pp,
             acc_pp: actual.acc_pp,
+            reading_pp: actual.reading_pp,
         },
         actual.stars,
+        actual.max_combo,
     ))
 }
 
@@ -504,122 +613,122 @@ pub(crate) async fn create_title(
         is_partial_fail,
         n_large_ticks,
         n_sliders,
-    ) =
-        tokio::task::spawn_blocking(move || -> Result<_> {
-            let map = Beatmap::from_bytes(&osu_bytes_v4)
-                .with_context(|| format!("failed to parse map at {map_path_v4:?}"))?;
+    ) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let map = Beatmap::from_bytes(&osu_bytes_v4)
+            .with_context(|| format!("failed to parse map at {map_path_v4:?}"))?;
 
-            let map_first_obj_ms = map.hit_objects.first().map_or(0.0, |o| o.start_time);
-            let map_last_obj_ms = map
-                .hit_objects
-                .iter()
-                .map(|o| {
-                    use rosu_pp::model::hit_object::{HitObjectKind, HoldNote, Spinner};
-                    match &o.kind {
-                        HitObjectKind::Spinner(Spinner { duration })
-                        | HitObjectKind::Hold(HoldNote { duration }) => o.start_time + *duration,
-                        _ => o.start_time,
-                    }
-                })
-                .fold(0.0_f64, f64::max);
-
-            let diff_attrs = rosu_pp::Difficulty::new()
-                .mods(rosu_mods.clone())
-                .lazer(is_lazer)
-                .calculate(&map);
-
-            let rosu_stars = diff_attrs.stars();
-            let max_possible_combo = diff_attrs.max_combo();
-            let (n_large_ticks, n_sliders) = match &diff_attrs {
-                rosu_pp::any::DifficultyAttributes::Osu(osu) => {
-                    (Some(osu.n_large_ticks), Some(osu.n_sliders))
+        let map_first_obj_ms = map.hit_objects.first().map_or(0.0, |o| o.start_time);
+        let map_last_obj_ms = map
+            .hit_objects
+            .iter()
+            .map(|o| {
+                use rosu_pp::model::hit_object::{HitObjectKind, HoldNote, Spinner};
+                match &o.kind {
+                    HitObjectKind::Spinner(Spinner { duration })
+                    | HitObjectKind::Hold(HoldNote { duration }) => o.start_time + *duration,
+                    _ => o.start_time,
                 }
-                _ => (None, None),
-            };
-            let is_partial_fail =
-                is_grade_f && total_hits > 0 && (total_hits as usize) < map.hit_objects.len();
+            })
+            .fold(0.0_f64, f64::max);
 
-            let actual_diff_attrs = if is_partial_fail {
-                rosu_pp::Difficulty::new()
-                    .mods(rosu_mods.clone())
-                    .lazer(is_lazer)
-                    .passed_objects(total_hits)
-                    .calculate(&map)
-            } else {
-                diff_attrs.clone()
-            };
+        let diff_attrs = rosu_pp::Difficulty::new()
+            .mods(rosu_mods.clone())
+            .lazer(is_lazer)
+            .calculate(&map);
 
-            let mut perf = rosu_pp::Performance::new(actual_diff_attrs)
-                .mods(rosu_mods.clone())
-                .n300(count_300)
-                .n100(count_100)
-                .n50(count_50)
-                .misses(count_miss)
-                .combo(max_combo)
-                .lazer(is_lazer);
-            if is_partial_fail {
-                perf = perf.passed_objects(total_hits);
+        let rosu_stars = diff_attrs.stars();
+        let max_possible_combo = diff_attrs.max_combo();
+        let (n_large_ticks, n_sliders) = match &diff_attrs {
+            rosu_pp::any::DifficultyAttributes::Osu(osu) => {
+                (Some(osu.n_large_ticks), Some(osu.n_sliders))
             }
+            _ => (None, None),
+        };
+        let is_partial_fail =
+            is_grade_f && total_hits > 0 && (total_hits as usize) < map.hit_objects.len();
 
-            if use_lazer_slider_acc {
-                if let Some(v) = large_tick_hits {
-                    perf = perf.large_tick_hits(v);
-                }
-                if let Some(v) = small_tick_hits {
-                    perf = perf.small_tick_hits(v);
-                }
-                if let Some(v) = slider_end_hits {
-                    perf = perf.slider_end_hits(v);
-                }
-            } else if !is_lazer && score_val > 0 {
-                perf = perf.legacy_total_score(score_val);
-            }
-            let actual_attrs = perf.calculate();
-            let pp = actual_attrs.pp();
-            let (aim_pp, speed_pp, acc_pp) = match &actual_attrs {
-                rosu_pp::any::PerformanceAttributes::Osu(osu) => {
-                    (Some(osu.pp_aim), Some(osu.pp_speed), Some(osu.pp_acc))
-                }
-                _ => (None, None, None),
-            };
-
-            let max_pp = rosu_pp::Performance::new(diff_attrs.clone())
+        let actual_diff_attrs = if is_partial_fail {
+            rosu_pp::Difficulty::new()
                 .mods(rosu_mods.clone())
                 .lazer(is_lazer)
-                .calculate()
-                .pp();
+                .passed_objects(total_hits)
+                .calculate(&map)
+        } else {
+            diff_attrs.clone()
+        };
 
-            let nochoke_pp = rosu_pp::Performance::new(diff_attrs)
-                .mods(rosu_mods)
-                .n300(total_300_nochoke)
-                .n100(count_100)
-                .n50(count_50)
-                .misses(0)
-                .combo(max_possible_combo)
-                .lazer(is_lazer)
-                .calculate()
-                .pp();
+        let mut perf = rosu_pp::Performance::new(actual_diff_attrs)
+            .mods(rosu_mods.clone())
+            .n300(count_300)
+            .n100(count_100)
+            .n50(count_50)
+            .misses(count_miss)
+            .combo(max_combo)
+            .lazer(is_lazer);
+        if is_partial_fail {
+            perf = perf.passed_objects(total_hits);
+        }
 
-            Ok((
-                PpTriple {
-                    pp,
-                    nochoke_pp,
-                    max_pp,
-                    aim_pp,
-                    speed_pp,
-                    acc_pp,
-                },
-                rosu_stars,
-                max_possible_combo,
-                map_first_obj_ms,
-                map_last_obj_ms,
-                is_partial_fail,
-                n_large_ticks,
-                n_sliders,
-            ))
-        })
-        .await
-        .context("rosu_pp calculation task panicked")??;
+        if is_lazer {
+            if let Some(v) = large_tick_hits {
+                perf = perf.large_tick_hits(v);
+            }
+            if let Some(v) = small_tick_hits {
+                perf = perf.small_tick_hits(v);
+            }
+            if use_lazer_slider_acc && let Some(v) = slider_end_hits {
+                perf = perf.slider_end_hits(v);
+            }
+        } else if (legacy_mods_val & (1 << 29)) == 0 && score_val > 0 {
+            perf = perf.legacy_total_score(score_val);
+        }
+        let actual_attrs = perf.calculate();
+        let pp = actual_attrs.pp();
+        let (aim_pp, speed_pp, acc_pp) = match &actual_attrs {
+            rosu_pp::any::PerformanceAttributes::Osu(osu) => {
+                (Some(osu.pp_aim), Some(osu.pp_speed), Some(osu.pp_acc))
+            }
+            _ => (None, None, None),
+        };
+
+        let max_pp = rosu_pp::Performance::new(diff_attrs.clone())
+            .mods(rosu_mods.clone())
+            .lazer(is_lazer)
+            .calculate()
+            .pp();
+
+        let nochoke_pp = rosu_pp::Performance::new(diff_attrs)
+            .mods(rosu_mods)
+            .n300(total_300_nochoke)
+            .n100(count_100)
+            .n50(count_50)
+            .misses(0)
+            .combo(max_possible_combo)
+            .lazer(is_lazer)
+            .calculate()
+            .pp();
+
+        Ok((
+            PpTriple {
+                pp,
+                nochoke_pp,
+                max_pp,
+                aim_pp,
+                speed_pp,
+                acc_pp,
+                reading_pp: None,
+            },
+            rosu_stars,
+            max_possible_combo,
+            map_first_obj_ms,
+            map_last_obj_ms,
+            is_partial_fail,
+            n_large_ticks,
+            n_sliders,
+        ))
+    })
+    .await
+    .context("rosu_pp calculation task panicked")??;
 
     let latest_fut = async {
         if !is_partial_fail {
@@ -632,8 +741,11 @@ pub(crate) async fn create_title(
                 is_lazer,
             )
             .await
+            .map(|(triple, stars, mc)| (Some(triple), stars, mc))
         } else {
-            None
+            calc_latest_stars_and_combo(&map_path, replay, is_lazer)
+                .await
+                .map(|(stars, mc)| (None, stars, mc))
         }
     };
 
@@ -715,12 +827,13 @@ pub(crate) async fn create_title(
     };
 
     let (latest_res, hist_res) = tokio::join!(latest_fut, hist_fut);
-    let (pp_latest, latest_stars) = match latest_res {
-        Some((triple, stars_opt)) => (Some(triple), stars_opt),
-        None => (None, None),
+    let (pp_latest, latest_stars, latest_max_combo) = match latest_res {
+        Some((triple_opt, stars_opt, mc_opt)) => (triple_opt, stars_opt, mc_opt),
+        None => (None, None, None),
     };
     let (pp_2025, pp_2024, pp_2022, pp_2021) = hist_res?;
 
+    let max_possible_combo = latest_max_combo.unwrap_or(max_possible_combo);
     let stars = crate::util::numbers::round_2_decimals(latest_stars.unwrap_or(rosu_stars));
     let is_fc = count_miss == 0
         && max_combo == max_possible_combo
@@ -778,6 +891,7 @@ mod tests {
             grade: Grade::S,
             accuracy_override: None,
             large_tick_hits: Some(10),
+            large_tick_misses: None,
             small_tick_hits: Some(5),
             slider_end_hits: Some(20),
             lazer_mods,
@@ -787,48 +901,47 @@ mod tests {
     #[test]
     fn test_has_lazer_slider_misses_respects_classic() {
         let non_classic = sample_replay_slim(0, Some(vec![]));
-        assert!(has_lazer_slider_misses(&non_classic, true, Some(10), Some(25)));
-        assert!(!has_lazer_slider_misses(&non_classic, false, Some(10), Some(25)));
+        assert!(has_lazer_slider_misses(
+            &non_classic,
+            true,
+            Some(10),
+            Some(25)
+        ));
+        assert!(!has_lazer_slider_misses(
+            &non_classic,
+            false,
+            Some(10),
+            Some(25)
+        ));
 
         let classic_default = sample_replay_slim(
             0,
             Some(vec![LazerModSpec {
                 acronym: "CL".to_owned(),
-                speed_change: None,
-                da_cs: None,
-                da_ar: None,
-                da_od: None,
-                da_hp: None,
-                da_extended_limits: None,
-                classic_no_slider_head_accuracy: None,
-                classic_note_lock: None,
-                classic_health: None,
-                ez_retries: None,
-                mirror_reflection: None,
-                hd_only_fade_approach_circles: None,
+                ..Default::default()
             }]),
         );
-        assert!(!has_lazer_slider_misses(&classic_default, true, Some(10), Some(25)));
+        assert!(!has_lazer_slider_misses(
+            &classic_default,
+            true,
+            Some(10),
+            Some(25)
+        ));
 
         let classic_lazer_slider_acc = sample_replay_slim(
             0,
             Some(vec![LazerModSpec {
                 acronym: "CL".to_owned(),
-                speed_change: None,
-                da_cs: None,
-                da_ar: None,
-                da_od: None,
-                da_hp: None,
-                da_extended_limits: None,
                 classic_no_slider_head_accuracy: Some(false),
-                classic_note_lock: None,
-                classic_health: None,
-                ez_retries: None,
-                mirror_reflection: None,
-                hd_only_fade_approach_circles: None,
+                ..Default::default()
             }]),
         );
-        assert!(has_lazer_slider_misses(&classic_lazer_slider_acc, true, Some(10), Some(25)));
+        assert!(has_lazer_slider_misses(
+            &classic_lazer_slider_acc,
+            true,
+            Some(10),
+            Some(25)
+        ));
     }
 
     #[test]
@@ -838,6 +951,8 @@ mod tests {
             {"acronym": "DT", "settings": {"speed_change": 1.1}},
             {"acronym": "CL"},
             {"acronym": "DA", "settings": {"circle_size": 5.5, "extended_limits": true}},
+            {"acronym": "RD", "settings": {"seed": 123, "angle_sharpness": 5.0}},
+            {"acronym": "TP", "settings": {"seed": 77}},
             {"acronym": "SV2"},
             {"acronym": "UNKNOWN"}
         ]))
@@ -852,11 +967,32 @@ mod tests {
         assert_eq!(
             args,
             vec![
-                "-m", "hd",
-                "-m", "dt", "-o", "DT_speed_change=1.1",
-                "-m", "cl",
-                "-m", "da", "-o", "DA_circle_size=5.5", "-o", "DA_extended_limits=True",
-                "-m", "sv2",
+                "-m",
+                "hd",
+                "-m",
+                "dt",
+                "-o",
+                "DT_speed_change=1.1",
+                "-m",
+                "cl",
+                "-m",
+                "da",
+                "-o",
+                "DA_circle_size=5.5",
+                "-o",
+                "DA_extended_limits=True",
+                "-m",
+                "rd",
+                "-o",
+                "RD_seed=123",
+                "-o",
+                "RD_angle_sharpness=5",
+                "-m",
+                "tp",
+                "-o",
+                "TP_seed=77",
+                "-m",
+                "sv2",
             ]
         );
     }

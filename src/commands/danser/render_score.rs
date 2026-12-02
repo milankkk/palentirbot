@@ -1,8 +1,8 @@
 use std::{
     fmt::Write as _,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc,
+        atomic::{AtomicU64, Ordering},
     },
 };
 
@@ -10,16 +10,16 @@ use super::queue::send_queue_status;
 use super::settings::resolve_skin_name;
 use crate::{
     core::{
+        BotConfig, Context, ReplayData, TimePoints,
         analyzer::lazer::LazerModSpec,
         replay_queue::{RenderOptions, ReplaySlim},
-        BotConfig, Context, ReplayData, TimePoints,
     },
     database::BlacklistHit,
     util::{
-        builder::{action_row, button, MessageBuilder},
+        Authored, ChannelExt, InteractionCommandExt, MessageExt,
+        builder::{MessageBuilder, action_row, button},
         constants::GENERAL_ISSUE,
         interaction::InteractionCommand,
-        Authored, ChannelExt, InteractionCommandExt, MessageExt,
     },
 };
 use command_macros::msg_command;
@@ -33,12 +33,12 @@ use tokio::{fs::File, io::AsyncWriteExt as _};
 use twilight_interactions::command::CommandInputData;
 use twilight_model::{
     channel::{
-        message::{component::ButtonStyle, embed::Embed},
         Attachment, Message,
+        message::{component::ButtonStyle, embed::Embed},
     },
     id::{
-        marker::{ChannelMarker, GuildMarker, UserMarker},
         Id,
+        marker::{ChannelMarker, GuildMarker, UserMarker},
     },
     util::Timestamp,
 };
@@ -262,7 +262,9 @@ fn apply_score_ref_token(
             parsed.score_ref = Some(score_ref);
             Ok(())
         }
-        ParsedScoreUrl::UnsupportedMode => Err("Only osu!standard scores can be rendered.".to_owned()),
+        ParsedScoreUrl::UnsupportedMode => {
+            Err("Only osu!standard scores can be rendered.".to_owned())
+        }
     }
 }
 
@@ -387,7 +389,9 @@ fn build_queue_added_message(job_id: u64, note: Option<&str>) -> MessageBuilder<
         ButtonStyle::Danger,
     )]);
 
-    MessageBuilder::new().embed(text).components(vec![cancel_btn])
+    MessageBuilder::new()
+        .embed(text)
+        .components(vec![cancel_btn])
 }
 
 /// Allocate a job ID, update the slash command response with the queue card, and enqueue the job.
@@ -555,11 +559,12 @@ pub(crate) async fn prepare_score_replay_data(
     let score_id = score_to_render.id;
     let mut replay_bytes_res = crate::osu_call!(ctx, |osu| osu.replay_raw(score_id));
     if replay_bytes_res.is_err()
-        && let Some(legacy_id) = score_to_render.legacy_score_id {
-            replay_bytes_res = crate::osu_call!(ctx, |osu| {
-                osu.replay_raw(legacy_id).mode(score_to_render.mode)
-            });
-        }
+        && let Some(legacy_id) = score_to_render.legacy_score_id
+    {
+        replay_bytes_res = crate::osu_call!(ctx, |osu| {
+            osu.replay_raw(legacy_id).mode(score_to_render.mode)
+        });
+    }
 
     let replay_bytes = match replay_bytes_res {
         Ok(bytes) => bytes,
@@ -586,22 +591,23 @@ pub(crate) async fn prepare_score_replay_data(
         if replay.score == 0 {
             replay.score = score_to_render.score;
         }
-        if !replay.has_classic_no_slider_head_accuracy() {
-            if score_to_render.maximum_statistics.large_tick_hit > 0
-                || score_to_render.statistics.large_tick_hit > 0
-            {
-                replay.large_tick_hits = Some(score_to_render.statistics.large_tick_hit);
-            }
-            if score_to_render.maximum_statistics.small_tick_hit > 0
-                || score_to_render.statistics.small_tick_hit > 0
-            {
-                replay.small_tick_hits = Some(score_to_render.statistics.small_tick_hit);
-            }
-            if score_to_render.maximum_statistics.slider_tail_hit > 0
-                || score_to_render.statistics.slider_tail_hit > 0
-            {
-                replay.slider_end_hits = Some(score_to_render.statistics.slider_tail_hit);
-            }
+        if score_to_render.maximum_statistics.large_tick_hit > 0
+            || score_to_render.statistics.large_tick_hit > 0
+            || score_to_render.statistics.large_tick_miss > 0
+        {
+            replay.large_tick_hits = Some(score_to_render.statistics.large_tick_hit);
+            replay.large_tick_misses = Some(score_to_render.statistics.large_tick_miss);
+        }
+        if score_to_render.maximum_statistics.small_tick_hit > 0
+            || score_to_render.statistics.small_tick_hit > 0
+        {
+            replay.small_tick_hits = Some(score_to_render.statistics.small_tick_hit);
+        }
+        if !replay.has_classic_no_slider_head_accuracy()
+            && (score_to_render.maximum_statistics.slider_tail_hit > 0
+                || score_to_render.statistics.slider_tail_hit > 0)
+        {
+            replay.slider_end_hits = Some(score_to_render.statistics.slider_tail_hit);
         }
     }
 
@@ -633,7 +639,11 @@ pub(crate) async fn prepare_score_replay_data(
         .mapset
         .as_ref()
         .map(|ms| ms.title.as_str())
-        .or_else(|| fetched_map.as_ref().and_then(|m| m.mapset.as_ref().map(|ms| ms.title.as_str())))
+        .or_else(|| {
+            fetched_map
+                .as_ref()
+                .and_then(|m| m.mapset.as_ref().map(|ms| ms.title.as_str()))
+        })
         .unwrap_or("unknown map");
 
     let diff_name = score_to_render
@@ -878,7 +888,8 @@ async fn render_from_msg(ctx: Arc<Context>, mut command: InteractionCommand) -> 
     let score_to_render = match score_opt {
         Some(score) => score,
         None => {
-            let content = "Couldn't find the replay for this score (not in recents, tops, or map bests).";
+            let content =
+                "Couldn't find the replay for this score (not in recents, tops, or map bests).";
             command.error(&ctx, content).await?;
             return Ok(());
         }
@@ -904,8 +915,9 @@ async fn render_from_msg(ctx: Arc<Context>, mut command: InteractionCommand) -> 
         }
     };
 
-    let warning = used_fallback
-        .then_some("Exact play timestamp wasn't found; queued your best score on this beatmap instead.");
+    let warning = used_fallback.then_some(
+        "Exact play timestamp wasn't found; queued your best score on this beatmap instead.",
+    );
 
     enqueue_replay_interaction(ctx, &command, replay_data, warning).await;
     Ok(())
@@ -953,7 +965,8 @@ pub async fn render_score_from_embed(
         return Ok(EmbedRenderOutcome::NotScoreEmbed);
     };
 
-    let (score_opt, used_fallback) = find_score_to_render(&ctx, user_id, beatmap_id, timestamp).await?;
+    let (score_opt, used_fallback) =
+        find_score_to_render(&ctx, user_id, beatmap_id, timestamp).await?;
     let score_to_render = match score_opt {
         Some(s) => s,
         None => {
@@ -963,23 +976,17 @@ pub async fn render_score_from_embed(
         }
     };
 
-    let data = match prepare_score_replay_data(
-        &ctx,
-        score_to_render,
-        input_channel,
-        user,
-        opts,
-    )
-    .await?
-    {
-        ScorePrepareOutcome::Ready(data) => data,
-        ScorePrepareOutcome::Unavailable(reason) => {
-            return Ok(EmbedRenderOutcome::ReplayUnavailable(reason));
-        }
-    };
+    let data =
+        match prepare_score_replay_data(&ctx, score_to_render, input_channel, user, opts).await? {
+            ScorePrepareOutcome::Ready(data) => data,
+            ScorePrepareOutcome::Unavailable(reason) => {
+                return Ok(EmbedRenderOutcome::ReplayUnavailable(reason));
+            }
+        };
 
-    let warning = used_fallback
-        .then_some("Exact play timestamp wasn't found; queued your best score on this beatmap instead.");
+    let warning = used_fallback.then_some(
+        "Exact play timestamp wasn't found; queued your best score on this beatmap instead.",
+    );
 
     Ok(EmbedRenderOutcome::Enqueued { data, warning })
 }
@@ -1030,9 +1037,12 @@ fn is_osu_web_url(url: &str) -> bool {
         return false;
     };
     matches!(parsed.scheme(), "http" | "https")
-        && parsed
-            .host_str()
-            .is_some_and(|h| matches!(h.to_ascii_lowercase().as_str(), "osu.ppy.sh" | "lazer.ppy.sh" | "old.ppy.sh"))
+        && parsed.host_str().is_some_and(|h| {
+            matches!(
+                h.to_ascii_lowercase().as_str(),
+                "osu.ppy.sh" | "lazer.ppy.sh" | "old.ppy.sh"
+            )
+        })
 }
 
 fn is_non_standard_mode_token(tok: &str) -> bool {
@@ -1072,15 +1082,19 @@ fn parse_embed(embed: &Embed) -> Option<ParsedEmbed> {
         id_str.parse::<u32>().ok()?
     } else if beatmap_url.contains("/beatmaps/") {
         let clean = beatmap_url.split(['?', '#']).next()?.trim_end_matches('/');
-        clean.split('/').next_back().and_then(|id| id.parse::<u32>().ok())?
+        clean
+            .split('/')
+            .next_back()
+            .and_then(|id| id.parse::<u32>().ok())?
     } else if beatmap_url.contains("/beatmapsets/") {
         let (_, fragment) = beatmap_url.split_once('#')?;
         let clean_frag = fragment.split('?').next()?.trim_end_matches('/');
         let mut frag_parts = clean_frag.split('/');
         if let Some(mode_tok) = frag_parts.next()
-            && is_non_standard_mode_token(mode_tok) {
-                return None;
-            }
+            && is_non_standard_mode_token(mode_tok)
+        {
+            return None;
+        }
         clean_frag
             .split('/')
             .next_back()
@@ -1131,11 +1145,23 @@ mod tests {
 
     #[test]
     fn test_parse_osu_score_url_variants() {
-        assert_eq!(parse_osu_score_url("https://osu.ppy.sh/scores/1234567890"), Some(1234567890));
-        assert_eq!(parse_osu_score_url("<https://osu.ppy.sh/scores/osu/987654321?foo=bar>"), Some(987654321));
-        assert_eq!(parse_osu_score_url("https://lazer.ppy.sh/scores/4455667788/"), Some(4455667788));
+        assert_eq!(
+            parse_osu_score_url("https://osu.ppy.sh/scores/1234567890"),
+            Some(1234567890)
+        );
+        assert_eq!(
+            parse_osu_score_url("<https://osu.ppy.sh/scores/osu/987654321?foo=bar>"),
+            Some(987654321)
+        );
+        assert_eq!(
+            parse_osu_score_url("https://lazer.ppy.sh/scores/4455667788/"),
+            Some(4455667788)
+        );
         assert_eq!(parse_osu_score_url("1234567"), Some(1234567));
-        assert_eq!(parse_osu_score_url("https://osu.ppy.sh/beatmaps/123456"), None);
+        assert_eq!(
+            parse_osu_score_url("https://osu.ppy.sh/beatmaps/123456"),
+            None
+        );
         assert_eq!(parse_osu_score_url("12345"), None);
 
         assert_eq!(

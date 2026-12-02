@@ -1,18 +1,18 @@
 use crate::{
     core::{
-        commands::slash::{Command, Commands},
         BotConfig,
+        commands::slash::{Command, Commands},
     },
     util::builder::text_select_row,
 };
 use twilight_model::application::command::CommandOption;
 use twilight_model::channel::message::component::{Component, SelectMenuOption};
 use twilight_model::channel::message::embed::EmbedField;
-use twilight_model::id::{marker::UserMarker, Id};
+use twilight_model::id::{Id, marker::UserMarker};
 
 pub use self::{
     components::{handle_help_basecommand, handle_help_subcommand},
-    interaction::{Help, HELP_SLASH},
+    interaction::{HELP_SLASH, Help},
 };
 
 mod components;
@@ -92,7 +92,8 @@ fn parse_subcommand_menu(options: &[CommandOption]) -> Option<Component> {
         })
         .collect();
 
-    (!options.is_empty()).then(|| text_select_row("help_subcommand", "Select a subcommand", options))
+    (!options.is_empty())
+        .then(|| text_select_row("help_subcommand", "Select a subcommand", options))
 }
 
 fn option_fields(children: &[CommandOption]) -> Vec<EmbedField> {
@@ -128,9 +129,11 @@ mod tests {
 
     #[test]
     fn test_command_help_and_all_commands_metadata() {
-        assert!(command_help("ping")
-            .expect("ping help should exist")
-            .contains("displayed latency"));
+        assert!(
+            command_help("ping")
+                .expect("ping help should exist")
+                .contains("displayed latency")
+        );
         assert!(command_help("nonexistent").is_none());
 
         let mut slash_count = 0usize;
@@ -170,21 +173,26 @@ mod tests {
     fn test_resolve_subcommand_paths() {
         let mut title = "settings".to_owned();
         let (desc, opts, _authority) =
-            components::resolve_subcommand(&mut title, "edit").expect("settings edit");
+            components::resolve_subcommand(&mut title, "edit", true).expect("settings edit");
         assert_eq!(title, "settings edit");
         assert!(!desc.is_empty());
         assert!(option_fields(&opts).len() <= 25);
 
         let mut group_title = "blacklist".to_owned();
-        let (_, _, _) =
-            components::resolve_subcommand(&mut group_title, "server").expect("blacklist server");
+        let (_, _, _) = components::resolve_subcommand(&mut group_title, "server", true)
+            .expect("blacklist server");
         assert_eq!(group_title, "blacklist server");
-        let (_, leaf_opts, _) =
-            components::resolve_subcommand(&mut group_title, "add").expect("blacklist server add");
+        let (_, leaf_opts, _) = components::resolve_subcommand(&mut group_title, "add", true)
+            .expect("blacklist server add");
         assert_eq!(group_title, "blacklist server add");
         assert_eq!(option_fields(&leaf_opts).len(), 2);
 
         let mut bad_title = "settings".to_owned();
-        assert!(components::resolve_subcommand(&mut bad_title, "nope").is_err());
+        assert!(components::resolve_subcommand(&mut bad_title, "nope", true).is_err());
+
+        let mut ai_hidden = "setup".to_owned();
+        assert!(components::resolve_subcommand(&mut ai_hidden, "aichannel", false).is_err());
+        let mut owner_ai_hidden = "owner".to_owned();
+        assert!(components::resolve_subcommand(&mut owner_ai_hidden, "ai", false).is_err());
     }
 }

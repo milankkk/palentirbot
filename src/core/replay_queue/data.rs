@@ -1,16 +1,18 @@
 use std::{
     path::PathBuf,
-    sync::{atomic::AtomicBool, Arc},
+    sync::{Arc, atomic::AtomicBool},
 };
 
 use osu_db::Replay;
-use rosu_pp::model::mods::rosu_mods::{GameMod as RosuGameMod, GameMods as RosuModsLazer, generated_mods};
+use rosu_pp::model::mods::rosu_mods::{
+    GameMod as RosuGameMod, GameMods as RosuModsLazer, generated_mods,
+};
 use rosu_v2::prelude::{GameModsLegacy, Grade};
 use serde::Serialize;
 use tokio::sync::{Notify, RwLock};
 use twilight_model::id::{
-    marker::{ChannelMarker, MessageMarker, UserMarker},
     Id,
+    marker::{ChannelMarker, MessageMarker, UserMarker},
 };
 
 use crate::core::analyzer::lazer::{LazerModSpec, extract_lazer_score_meta};
@@ -197,19 +199,22 @@ fn strip_internal_prefix(stem: &str) -> &str {
     if let (Some(p0), Some(p1), Some(p2), Some(p3)) =
         (parts.next(), parts.next(), parts.next(), parts.next())
         && is_ascii_digits(p0)
-            && p1.len() >= 15
-            && is_ascii_digits(p1)
-            && is_ascii_digits(p2)
-            && !p3.is_empty()
-        {
-            return p3;
-        }
+        && p1.len() >= 15
+        && is_ascii_digits(p1)
+        && is_ascii_digits(p2)
+        && !p3.is_empty()
+    {
+        return p3;
+    }
 
     // Check `{snowflake_id (>=15 digits)}_{filename}` from message/interaction uploads
     if let Some((first, rest)) = stem.split_once('_')
-        && first.len() >= 15 && is_ascii_digits(first) && !rest.is_empty() {
-            return rest;
-        }
+        && first.len() >= 15
+        && is_ascii_digits(first)
+        && !rest.is_empty()
+    {
+        return rest;
+    }
 
     stem
 }
@@ -254,6 +259,7 @@ pub struct PpTriple {
     pub aim_pp: Option<f64>,
     pub speed_pp: Option<f64>,
     pub acc_pp: Option<f64>,
+    pub reading_pp: Option<f64>,
 }
 
 impl PpTriple {
@@ -266,6 +272,7 @@ impl PpTriple {
             aim_pp: None,
             speed_pp: None,
             acc_pp: None,
+            reading_pp: None,
         }
     }
 }
@@ -286,6 +293,7 @@ pub struct ReplaySlim {
     pub grade: Grade,
     pub accuracy_override: Option<f32>,
     pub large_tick_hits: Option<u32>,
+    pub large_tick_misses: Option<u32>,
     pub small_tick_hits: Option<u32>,
     pub slider_end_hits: Option<u32>,
     pub lazer_mods: Option<Vec<LazerModSpec>>,
@@ -328,6 +336,7 @@ impl ReplaySlim {
                 );
             }
             slim.large_tick_hits = meta.large_tick_hits;
+            slim.large_tick_misses = meta.large_tick_misses;
             slim.small_tick_hits = meta.small_tick_hits;
             slim.slider_end_hits = meta.slider_end_hits;
             slim.accuracy_override = meta.lazer_accuracy_pct;
@@ -335,14 +344,13 @@ impl ReplaySlim {
         slim
     }
 
-    /// Replace structured lazer mods, recompute legacy bitmask, and clear slider-accuracy fields
-    /// when Classic (`CL`) disables slider head accuracy.
+    /// Replace structured lazer mods, recompute legacy bitmask, and clear slider-end hits
+    /// when Classic (`CL`) disables slider head accuracy (preserving large/small tick stats
+    /// needed by `rosu-pp` `WithoutSliderAcc`).
     pub fn apply_lazer_mods(&mut self, mods: Vec<LazerModSpec>) {
         self.mods = mods.iter().fold(0u32, |acc, m| acc | m.legacy_bit());
         self.lazer_mods = Some(mods);
         if self.has_classic_no_slider_head_accuracy() {
-            self.large_tick_hits = None;
-            self.small_tick_hits = None;
             self.slider_end_hits = None;
         }
     }
@@ -444,7 +452,10 @@ impl ReplaySlim {
                 "SO" => RosuGameMod::SpunOutOsu(Default::default()),
                 "AP" => RosuGameMod::AutopilotOsu(Default::default()),
                 "PF" => RosuGameMod::PerfectOsu(Default::default()),
-                "TP" => RosuGameMod::TargetPracticeOsu(Default::default()),
+                "TP" => RosuGameMod::TargetPracticeOsu(generated_mods::TargetPracticeOsu {
+                    seed: m.tp_seed.map(|s| s as f64),
+                    ..Default::default()
+                }),
                 "V2" | "SV2" => RosuGameMod::ScoreV2Osu(Default::default()),
                 "DC" => RosuGameMod::DaycoreOsu(generated_mods::DaycoreOsu {
                     speed_change: m.speed_change,
@@ -473,7 +484,10 @@ impl ReplaySlim {
                 "BL" => RosuGameMod::BlindsOsu(Default::default()),
                 "ST" => RosuGameMod::StrictTrackingOsu(Default::default()),
                 "AC" => RosuGameMod::AccuracyChallengeOsu(Default::default()),
-                "RD" => RosuGameMod::RandomOsu(Default::default()),
+                "RD" => RosuGameMod::RandomOsu(generated_mods::RandomOsu {
+                    angle_sharpness: m.rd_angle_sharpness,
+                    seed: m.rd_seed.map(|s| s as f64),
+                }),
                 "WU" => RosuGameMod::WindUpOsu(Default::default()),
                 "WD" => RosuGameMod::WindDownOsu(Default::default()),
                 "AS" => RosuGameMod::AdaptiveSpeedOsu(Default::default()),
@@ -568,6 +582,7 @@ impl From<Replay> for ReplaySlim {
             grade,
             accuracy_override: None,
             large_tick_hits: None,
+            large_tick_misses: None,
             small_tick_hits: None,
             slider_end_hits: None,
             lazer_mods: None,
@@ -696,6 +711,7 @@ mod tests {
                 grade: Grade::X,
                 accuracy_override: None,
                 large_tick_hits: None,
+                large_tick_misses: None,
                 small_tick_hits: None,
                 slider_end_hits: None,
                 lazer_mods: None,
@@ -728,6 +744,7 @@ mod tests {
             grade: Grade::F,
             accuracy_override: None,
             large_tick_hits: None,
+            large_tick_misses: None,
             small_tick_hits: None,
             slider_end_hits: None,
             lazer_mods: None,
@@ -757,10 +774,7 @@ mod tests {
             Grade::SH
         );
         // Stable with same counts (ratio_50 == 2% > 1%) -> A
-        assert_eq!(
-            calculate_grade_osu_std(93, 5, 2, 0, 0, 20240101),
-            Grade::A
-        );
+        assert_eq!(calculate_grade_osu_std(93, 5, 2, 0, 0, 20240101), Grade::A);
     }
 
     fn build_test_lazer_osr(version: u32, legacy_mods: u32, footer_json: &str) -> Vec<u8> {

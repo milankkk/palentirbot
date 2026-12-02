@@ -1,34 +1,33 @@
-use std::{
-    sync::Arc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use command_macros::SlashCommand;
 use eyre::Result;
 use tokio::sync::mpsc::{self, UnboundedSender};
 use twilight_interactions::command::{CommandModel, CommandOption, CreateCommand, CreateOption};
 use twilight_model::{
-    channel::{
-        message::MessageFlags,
-        Attachment, Message,
-    },
+    channel::{Attachment, Message, message::MessageFlags},
     guild::PremiumTier,
     id::{
-        marker::{ChannelMarker, GuildMarker, MessageMarker, UserMarker},
         Id,
+        marker::{ChannelMarker, GuildMarker, MessageMarker, UserMarker},
     },
 };
 
 pub use crate::core::ai::discord::{
-    estimate_tokens, format_message_text_and_embeds, is_conversational_ai_message,
-    is_non_ai_command_with_prefix, is_transient_status, strip_bot_mention, AttachedTextFile,
-    HISTORY_MESSAGE_CHAR_LIMIT,
+    AttachedTextFile, HISTORY_MESSAGE_CHAR_LIMIT, estimate_tokens, format_message_text_and_embeds,
+    is_conversational_ai_message, is_non_ai_command_with_prefix, is_transient_status,
+    strip_bot_mention,
 };
 use crate::{
     core::{
+        Context,
         ai::{
-            base64_encode, describe_ai_error,
+            AiAttachmentFile, AiMessage, AiPersonaMode, AiQueueEnterError, AiQueueTicket,
+            AiStreamEvent, OsuToolContext, SearchMode, base64_encode, describe_ai_error,
             discord::{
+                COMPACT_OSU_PROMPT_MODULE, DISCORD_RESPONSE_CHAR_LIMIT, MAX_AI_REQUESTS_PER_USER,
+                MAX_IMAGE_BYTES, MAX_IMAGES_PER_REQUEST, MAX_TEXT_FILE_BYTES,
+                MAX_TEXT_FILES_PER_REQUEST, PASSIVE_HISTORY_MAX_MESSAGES, StreamUiState,
                 append_conditional_server_lore, apply_coalesced_stream_batch,
                 build_history_messages, clean_ai_response, coalesce_history,
                 collect_blocked_discord_handles, configured_history_limit,
@@ -37,20 +36,15 @@ use crate::{
                 is_supported_image_attachment, is_supported_text_attachment,
                 max_attached_text_chars, resolve_discord_mentions, resolve_slash_user_mentions,
                 should_enable_osu_context, split_discord_response, trim_history_to_budget,
-                truncate_history_message, StreamUiState, COMPACT_OSU_PROMPT_MODULE,
-                DISCORD_RESPONSE_CHAR_LIMIT, MAX_AI_REQUESTS_PER_USER, MAX_IMAGES_PER_REQUEST,
-                MAX_IMAGE_BYTES, MAX_TEXT_FILES_PER_REQUEST, MAX_TEXT_FILE_BYTES,
-                PASSIVE_HISTORY_MAX_MESSAGES,
+                truncate_history_message,
             },
-            sanitize_llm_text, AiAttachmentFile, AiMessage, AiPersonaMode, AiQueueEnterError,
-            AiQueueTicket, AiStreamEvent, OsuToolContext, SearchMode,
+            sanitize_llm_text,
         },
-        Context,
     },
     database::BlacklistHit,
     util::{
-        builder::MessageBuilder, interaction::InteractionCommand, str::truncate_chars, Authored,
-        ChannelExt, InteractionCommandExt, MessageExt,
+        Authored, ChannelExt, InteractionCommandExt, MessageExt, builder::MessageBuilder,
+        interaction::InteractionCommand, str::truncate_chars,
     },
 };
 
@@ -147,10 +141,7 @@ async fn send_stream_edit(target: &StreamTarget, content: &str) {
         }
         StreamTarget::Interaction { ctx, token } => {
             let client = ctx.interaction();
-            let _ = client
-                .update_response(token)
-                .content(Some(content))
-                .await;
+            let _ = client.update_response(token).content(Some(content)).await;
         }
     }
 }
@@ -275,8 +266,8 @@ async fn try_enter_ai_queue(
     let Some(ai) = ctx.ai() else {
         return Err("AI features are currently disabled (`ENABLE_AI=false`).".to_owned());
     };
-    let max_per_user =
-        (!crate::core::BotConfig::get().owners.contains(&user_id)).then_some(MAX_AI_REQUESTS_PER_USER);
+    let max_per_user = (!crate::core::BotConfig::get().owners.contains(&user_id))
+        .then_some(MAX_AI_REQUESTS_PER_USER);
     match ai.queue().enter_for_user(user_id, max_per_user).await {
         Ok(ticket) => Ok(ticket),
         Err(AiQueueEnterError::UserLimit(active)) => Err(format!(
@@ -319,12 +310,13 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
     // Reject if the AI queue is already full before downloading attachments, and download
     // attachments before taking an active execution slot so network I/O never blocks other users.
     if let Some(ai) = ctx.ai()
-        && let Some(len) = ai.queue().full_len() {
-            command
-                .update(&ctx, &MessageBuilder::new().content(format_queue_full(len)))
-                .await?;
-            return Ok(());
-        }
+        && let Some(len) = ai.queue().full_len()
+    {
+        command
+            .update(&ctx, &MessageBuilder::new().content(format_queue_full(len)))
+            .await?;
+        return Ok(());
+    }
 
     let images = if let Some(ref att) = image {
         collect_images_from_attachments(&ctx, std::slice::from_ref(att)).await
@@ -340,7 +332,9 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
     }
 
     let text_files = if let Some(ref att) = file {
-        let num_ctx = ctx.ai().map_or(crate::core::ai::DEFAULT_NUM_CTX, |a| a.num_ctx());
+        let num_ctx = ctx
+            .ai()
+            .map_or(crate::core::ai::DEFAULT_NUM_CTX, |a| a.num_ctx());
         collect_text_files_from_attachments(
             &ctx,
             std::slice::from_ref(att),
@@ -428,7 +422,9 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
     .await
     {
         Ok(r) => r,
-        Err(_) => Err(eyre::eyre!("AI request timed out before Discord interaction expiry")),
+        Err(_) => Err(eyre::eyre!(
+            "AI request timed out before Discord interaction expiry"
+        )),
     };
 
     let _ = updater_handle.await;
@@ -465,30 +461,35 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
         let sent_msg = match command.update(&ctx, &builder).await {
             Ok(m) => Some(m),
             Err(err) if !is_ephemeral => {
-                tracing::warn!(?err, "slash_ask update failed; falling back to channel message");
+                tracing::warn!(
+                    ?err,
+                    "slash_ask update failed; falling back to channel message"
+                );
                 command.channel_id.create_message(&ctx, &builder).await.ok()
             }
             Err(err) => return Err(err),
         };
         if let Some(sent_msg) = sent_msg
-            && !is_ephemeral {
-                let prompt_text = truncate_history_message(resolved_question.trim());
-                let author_name = sanitize_llm_text(&user.name);
-                let clean_q = sanitize_llm_text(prompt_text);
-                let mut summary = String::new();
-                if !attached_file_names.is_empty() {
-                    summary.push_str(&format!("[Attached file(s): {}] ", attached_file_names.join(", ")));
-                }
-                summary.push_str(&clean_q);
-                if !summary.trim().is_empty()
-                    && let Some(ai) = ctx.ai() {
-                        ai.record_slash_turn(
-                            sent_msg.id,
-                            format!("{author_name}: {}", summary.trim()),
-                        )
-                        .await;
-                    }
+            && !is_ephemeral
+        {
+            let prompt_text = truncate_history_message(resolved_question.trim());
+            let author_name = sanitize_llm_text(&user.name);
+            let clean_q = sanitize_llm_text(prompt_text);
+            let mut summary = String::new();
+            if !attached_file_names.is_empty() {
+                summary.push_str(&format!(
+                    "[Attached file(s): {}] ",
+                    attached_file_names.join(", ")
+                ));
             }
+            summary.push_str(&clean_q);
+            if !summary.trim().is_empty()
+                && let Some(ai) = ctx.ai()
+            {
+                ai.record_slash_turn(sent_msg.id, format!("{author_name}: {}", summary.trim()))
+                    .await;
+            }
+        }
     }
     let interaction = ctx.interaction();
     for chunk in iter {
@@ -503,12 +504,7 @@ async fn slash_ask(ctx: Arc<Context>, mut command: InteractionCommand) -> Result
 }
 
 /// Handle prefix `!ask` (or `!ai`, `!a`) messages.
-pub async fn handle_prefix_ask(
-    ctx: Arc<Context>,
-    msg: &Message,
-    args_str: &str,
-    prefix: &str,
-) {
+pub async fn handle_prefix_ask(ctx: Arc<Context>, msg: &Message, args_str: &str, prefix: &str) {
     let raw_user_text = args_str.trim();
     let mut question = resolve_discord_mentions(raw_user_text, &msg.mentions);
 
@@ -530,7 +526,10 @@ pub async fn handle_prefix_ask(
 
     let Some(ai) = ctx.ai() else {
         let _ = msg
-            .error(&ctx, "AI features are currently disabled (`ENABLE_AI=false`).")
+            .error(
+                &ctx,
+                "AI features are currently disabled (`ENABLE_AI=false`).",
+            )
             .await;
         return;
     };
@@ -588,19 +587,21 @@ pub async fn handle_prefix_ask(
 
     // If the message is a reply to another message/embed (not the AI), include that as context
     if let Some(ref replied) = msg.referenced_message
-        && !is_reply_to_ai {
-            let ref_author = sanitize_llm_text(&replied.author.name);
-            let ref_content = format_message_text_and_embeds(replied);
-            if !ref_content.is_empty() {
-                if question.is_empty() {
-                    question = format!("What do you think about what {ref_author} posted: \"{ref_content}\"?");
-                } else {
-                    question = format!("(In reply to {ref_author}: \"{ref_content}\")\n{question}");
-                }
-            } else if !images.is_empty() && question.is_empty() {
-                question = format!("What do you think about this image posted by {ref_author}?");
+        && !is_reply_to_ai
+    {
+        let ref_author = sanitize_llm_text(&replied.author.name);
+        let ref_content = format_message_text_and_embeds(replied);
+        if !ref_content.is_empty() {
+            if question.is_empty() {
+                question =
+                    format!("What do you think about what {ref_author} posted: \"{ref_content}\"?");
+            } else {
+                question = format!("(In reply to {ref_author}: \"{ref_content}\")\n{question}");
             }
+        } else if !images.is_empty() && question.is_empty() {
+            question = format!("What do you think about this image posted by {ref_author}?");
         }
+    }
 
     if question.is_empty() {
         if !images.is_empty() {
@@ -613,7 +614,9 @@ pub async fn handle_prefix_ask(
             let _ = msg
                 .error(
                     &ctx,
-                    format!("Please provide a question! Example: `{prefix}ask Why is the sky blue?`"),
+                    format!(
+                        "Please provide a question! Example: `{prefix}ask Why is the sky blue?`"
+                    ),
                 )
                 .await;
             return;
@@ -693,12 +696,8 @@ pub async fn handle_prefix_ask(
 
     match result {
         Ok(mut output) => {
-            let attachment_pairs = cap_discord_attachments(
-                &ctx,
-                msg.guild_id,
-                output.attachments,
-                &mut output.chunks,
-            );
+            let attachment_pairs =
+                cap_discord_attachments(&ctx, msg.guild_id, output.attachments, &mut output.chunks);
             let mut iter = output.chunks.into_iter();
             if let Some(first) = iter.next() {
                 let mut builder = MessageBuilder::new().content(first);
@@ -1001,7 +1000,9 @@ pub async fn execute_ai_question_with_options(
     };
 
     if let Some(ref tx) = opts.stream_tx {
-        let _ = tx.send(AiStreamEvent::Status("📚 Reading channel context...".into()));
+        let _ = tx.send(AiStreamEvent::Status(
+            "📚 Reading channel context...".into(),
+        ));
     }
     let history = match tokio::time::timeout(
         std::time::Duration::from_secs(5),
@@ -1108,6 +1109,10 @@ pub async fn execute_ai_question_with_options(
     if runtime_cfg.think_enabled {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(runtime_cfg.think_depth.prompt_instruction());
+    } else {
+        system_prompt.push_str(
+            "\n\nREPLY BREVITY: Keep visible Discord replies short and direct (1-2 sentences for chat/facts/lookups; tight bullets or code only when requested), with zero filler or recap.",
+        );
     }
 
     let image_count = opts.images.len();
@@ -1189,11 +1194,7 @@ pub(crate) async fn get_history(
 ) -> Result<Vec<Message>> {
     let limit = configured_history_limit();
 
-    let response = ctx
-        .http
-        .channel_messages(channel_id)
-        .limit(limit)
-        .await?;
+    let response = ctx.http.channel_messages(channel_id).limit(limit).await?;
 
     let mut messages: Vec<Message> = response.model().await?;
 
@@ -1204,9 +1205,10 @@ pub(crate) async fn get_history(
 
     // Filter out messages before the context cutoff, if one exists.
     if let Some(ai) = ctx.ai()
-        && let Some(cutoff) = ai.get_cutoff(channel_id).await {
-            messages.retain(|msg| msg.timestamp.as_secs() > cutoff);
-        }
+        && let Some(cutoff) = ai.get_cutoff(channel_id).await
+    {
+        messages.retain(|msg| msg.timestamp.as_secs() > cutoff);
+    }
 
     // Discord returns newest -> oldest.
     // Give the AI chronological history.
