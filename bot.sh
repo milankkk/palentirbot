@@ -35,6 +35,7 @@ SERVE_BASENAME="$(basename -- "${SERVE_SCRIPT}")"
 
 BOT_SCREEN="palentirbot"
 SERVE_SCREEN="serve"
+SEARXNG_CONTAINER="palentirbot-searxng"
 
 RUNTIME_DIR="${BOT_DIR}/.run"
 mkdir -p -m 0700 "$RUNTIME_DIR"
@@ -72,6 +73,28 @@ serve_healthy() {
 
 bot_healthy() {
     curl -fsS --max-time 4 "http://127.0.0.1:5556/api/web-render/health" >/dev/null 2>&1
+}
+
+searxng_healthy() {
+    curl -fsS --max-time 3 "http://127.0.0.1:8888/healthz" >/dev/null 2>&1
+}
+
+ensure_searxng() {
+    if searxng_healthy; then
+        return 0
+    fi
+    if command -v podman >/dev/null 2>&1 && podman container exists "$SEARXNG_CONTAINER" >/dev/null 2>&1; then
+        echo "[searxng] Starting container '${SEARXNG_CONTAINER}'..."
+        podman start "$SEARXNG_CONTAINER" >/dev/null 2>&1 || true
+        for _ in $(seq 1 15); do
+            if searxng_healthy; then
+                echo "[searxng] Ready (127.0.0.1:8888)"
+                return 0
+            fi
+            sleep 0.5
+        done
+    fi
+    return 0
 }
 
 bot_is_rendering() {
@@ -203,6 +226,12 @@ show_status() {
     echo -n "  palentirbot (127.0.0.1:5556): "
     curl -fsS --max-time 3 "http://127.0.0.1:5556/api/web-render/health" 2>/dev/null || echo "DOWN"
     echo ""
+    echo -n "  searxng     (127.0.0.1:8888): "
+    if searxng_healthy; then
+        echo '{"ok":true}'
+    else
+        echo "DOWN"
+    fi
     echo -n "  render queue                : "
     curl -fsS --max-time 3 "http://127.0.0.1:5556/api/web-render/queue" 2>/dev/null || echo "UNAVAILABLE"
     echo ""
@@ -211,6 +240,8 @@ show_status() {
 }
 
 run_watchdog() {
+    ensure_searxng >/dev/null 2>&1 || true
+
     # Retry 3x before restarting in case of a momentary spike
     local ok_serve=0
     for _ in 1 2 3; do
@@ -260,16 +291,16 @@ case "$ACTION" in
         retire_legacy_systemd_units
         case "$TARGET" in
             serve) start_serve ;;
-            bot|palentirbot) start_bot ;;
-            *) start_serve; start_bot ;;
+            bot|palentirbot) ensure_searxng; start_bot ;;
+            *) ensure_searxng; start_serve; start_bot ;;
         esac
         ;;
     restart)
         retire_legacy_systemd_units
         case "$TARGET" in
             serve) stop_serve; start_serve ;;
-            bot|palentirbot) stop_bot; start_bot ;;
-            *) stop_bot; stop_serve; start_serve; start_bot ;;
+            bot|palentirbot) ensure_searxng; stop_bot; start_bot ;;
+            *) ensure_searxng; stop_bot; stop_serve; start_serve; start_bot ;;
         esac
         ;;
     stop)

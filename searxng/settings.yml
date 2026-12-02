@@ -1,0 +1,14 @@
+# Minimal SearXNG settings overlay for palentir-ai local web & image search.
+# Secret key is injected via the SEARXNG_SECRET environment variable at runtime.
+use_default_settings: true
+
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json
+
+server:
+  limiter: false
+  image_proxy: false
+  public_instance: false

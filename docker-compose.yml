@@ -24,6 +24,7 @@ services:
       WEB_RENDER_BIND: "0.0.0.0:5556"
       UPLOAD_SECRET: ${UPLOAD_SECRET:?Set UPLOAD_SECRET in .env}
       OLLAMA_URL: http://ollama:11434
+      SEARXNG_URL: ${SEARXNG_URL:-}
       DANSER_PATH: /app/data
       FOLDERS_PATH: /app/data
       AI_SYSTEM_PROMPT: /app/data/prompt.txt
@@ -112,7 +113,22 @@ services:
       - caddy_config:/config
 
   # ---------------------------------------------------------------------------
-  # 5. Optional Ollama (enable with: docker compose --profile ai up -d)
+  # 5. Local SearXNG Metasearch (enable with: docker compose --profile ai up -d)
+  # ---------------------------------------------------------------------------
+  searxng:
+    profiles: ["ai"]
+    image: docker.io/searxng/searxng:latest
+    container_name: palentirbot-searxng
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?Set SEARXNG_SECRET in .env}
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    ports:
+      - "127.0.0.1:${SEARXNG_PORT:-8888}:8080"
+
+  # ---------------------------------------------------------------------------
+  # 6. Optional Ollama (enable with: docker compose --profile ai up -d)
   # ---------------------------------------------------------------------------
   ollama:
     profiles: ["ai"]
