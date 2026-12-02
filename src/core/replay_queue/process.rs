@@ -924,6 +924,7 @@ async fn process_single_replay(
                 "aim_pp": active_pp.aim_pp.and_then(finite_opt),
                 "speed_pp": active_pp.speed_pp.and_then(finite_opt),
                 "acc_pp": active_pp.acc_pp.and_then(finite_opt),
+                "reading_pp": active_pp.reading_pp.and_then(finite_opt),
                 "beatmap_id": (map_id > 0).then_some(map_id),
                 "mapset_id": (mapset_id > 0).then_some(mapset_id),
                 "skin": resolved_skin,

@@ -788,6 +788,7 @@ def parse_extra_meta(raw_meta_str):
         ("aim_pp", 0.0, 100000.0),
         ("speed_pp", 0.0, 100000.0),
         ("acc_pp", 0.0, 100000.0),
+        ("reading_pp", 0.0, 100000.0),
     ):
         v = _safe_float(data.get(key), lo, hi, 2)
         if v is not None:
