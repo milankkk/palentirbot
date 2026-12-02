@@ -5,15 +5,15 @@ use tokio::fs;
 use twilight_model::channel::message::component::ButtonStyle;
 
 use crate::{
-    core::{settings::DanserSettings, Context},
+    core::{Context, settings::DanserSettings},
     util::{
-        builder::{action_row, button, MessageBuilder},
-        interaction::InteractionCommand,
         Authored, InteractionCommandExt,
+        builder::{MessageBuilder, action_row, button},
+        interaction::InteractionCommand,
     },
 };
 
-use super::{create_settings_embed, default_settings_path, user_settings_path, SettingsView};
+use super::{SettingsView, create_settings_embed, default_settings_path, user_settings_path};
 
 pub async fn view(
     ctx: Arc<Context>,
@@ -37,9 +37,8 @@ pub async fn view(
                     .error_callback(&ctx, "Failed to read settings file", false)
                     .await;
 
-                return Err(
-                    Report::from(err).wrap_err(format!("Failed to deserialize file at {user_path:?}"))
-                );
+                return Err(Report::from(err)
+                    .wrap_err(format!("Failed to deserialize file at {user_path:?}")));
             }
         },
         Err(err) if err.kind() == ErrorKind::NotFound => {

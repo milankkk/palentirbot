@@ -6,7 +6,7 @@ use eyre::Result;
 
 use crate::{
     core::Context,
-    util::{builder::MessageBuilder, interaction::InteractionCommand, InteractionCommandExt},
+    util::{InteractionCommandExt, builder::MessageBuilder, interaction::InteractionCommand},
 };
 
 pub async fn view(ctx: Arc<Context>, command: InteractionCommand) -> Result<()> {

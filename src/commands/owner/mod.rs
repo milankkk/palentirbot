@@ -7,8 +7,8 @@ use twilight_interactions::command::AutocompleteValue;
 use twilight_interactions::command::{CommandModel, CreateCommand};
 
 use crate::{
-    util::{interaction::InteractionCommand, InteractionCommandExt},
     Context,
+    util::{InteractionCommandExt, interaction::InteractionCommand},
 };
 
 #[cfg(feature = "ai")]
@@ -72,9 +72,10 @@ pub async fn slash_owner_autocomplete(
 ) -> Result<()> {
     if let OwnerParsable::Ai(OwnerAiParsable::Model(args)) =
         OwnerParsable::from_interaction(command.input_data())?
-        && let AutocompleteValue::Focused(partial) = args.name {
-            handle_owner_model_autocomplete(&ctx, &command, &partial).await?;
-        }
+        && let AutocompleteValue::Focused(partial) = args.name
+    {
+        handle_owner_model_autocomplete(&ctx, &command, &partial).await?;
+    }
     Ok(())
 }
 

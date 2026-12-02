@@ -14,8 +14,8 @@ pub use self::{invite::*, ping::*};
 use twilight_model::{
     guild::Permissions,
     id::{
-        marker::{ChannelMarker, UserMarker},
         Id,
+        marker::{ChannelMarker, UserMarker},
     },
 };
 

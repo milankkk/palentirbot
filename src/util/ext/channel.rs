@@ -2,8 +2,8 @@ use std::slice;
 
 use eyre::Result;
 use twilight_model::{
-    channel::{message::AllowedMentions, Message},
-    id::{marker::ChannelMarker, Id},
+    channel::{Message, message::AllowedMentions},
+    id::{Id, marker::ChannelMarker},
 };
 
 use crate::{

@@ -5,7 +5,7 @@ use eyre::Context as _;
 use crate::{
     core::Context,
     pagination::components::handle_pagination_modal,
-    util::{builder::MessageBuilder, interaction::InteractionModal, ModalExt},
+    util::{ModalExt, builder::MessageBuilder, interaction::InteractionModal},
 };
 
 pub async fn handle_modal(ctx: Arc<Context>, modal: InteractionModal) {
@@ -18,8 +18,12 @@ pub async fn handle_modal(ctx: Arc<Context>, modal: InteractionModal) {
 
     let res = match name.as_str() {
         "pagination_page" => handle_pagination_modal(ctx, modal).await,
-        _ if name.starts_with("oset_modal_") => crate::commands::owner::settings::handle_owner_settings_modal(ctx, modal).await,
-        _ if name.starts_with("uset_m:") => crate::commands::danser::settings::menu::handle_user_settings_modal(ctx, modal).await,
+        _ if name.starts_with("oset_modal_") => {
+            crate::commands::owner::settings::handle_owner_settings_modal(ctx, modal).await
+        }
+        _ if name.starts_with("uset_m:") => {
+            crate::commands::danser::settings::menu::handle_user_settings_modal(ctx, modal).await
+        }
         _ => {
             let _ = modal
                 .callback(

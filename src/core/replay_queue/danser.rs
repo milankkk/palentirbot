@@ -3,8 +3,8 @@ use std::{
     path::Path,
     process::Stdio,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -398,8 +398,10 @@ pub(crate) async fn run_danser_attempt(
     let pgid = child.id();
     let mut pgid_guard = ProcessGroupGuard::new(pgid);
 
-    let stdout_reader = tokio::io::BufReader::new(child.stdout.take().expect("missing stdout on child"));
-    let stderr_reader = tokio::io::BufReader::new(child.stderr.take().expect("missing stderr on child"));
+    let stdout_reader =
+        tokio::io::BufReader::new(child.stdout.take().expect("missing stdout on child"));
+    let stderr_reader =
+        tokio::io::BufReader::new(child.stderr.take().expect("missing stderr on child"));
 
     let watchdog = Arc::new(DanserWatchdog::new());
     let fatal_fut = watchdog.fatal_notify.notified();
@@ -684,15 +686,16 @@ impl Drop for ProcessGroupGuard {
 pub(crate) async fn terminate_danser_group(child: &mut Child, pgid: Option<u32>) {
     #[cfg(unix)]
     if let Some(pid) = child.id().or(pgid)
-        && pid > 1 {
-            let pgid_arg = format!("-{pid}");
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = std::process::Command::new("kill")
-                    .args(["-s", "KILL", "--", &pgid_arg])
-                    .status();
-            })
-            .await;
-        }
+        && pid > 1
+    {
+        let pgid_arg = format!("-{pid}");
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = std::process::Command::new("kill")
+                .args(["-s", "KILL", "--", &pgid_arg])
+                .status();
+        })
+        .await;
+    }
     let _ = child.kill().await;
     let _ = child.wait().await;
 }
@@ -801,10 +804,7 @@ mod tests {
             parse_danser_progress("Progress: 44.6%, Speed: 5.0x"),
             Some(45)
         );
-        assert_eq!(
-            parse_danser_progress("Progress: 105%"),
-            Some(100)
-        );
+        assert_eq!(parse_danser_progress("Progress: 105%"), Some(100));
         assert_eq!(parse_danser_progress("Playing: Something"), None);
     }
 

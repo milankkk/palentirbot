@@ -14,10 +14,7 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 fn unique_tmp_path(path: &Path) -> PathBuf {
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let raw_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("tmp");
+    let raw_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("tmp");
     let mut end = raw_name.len().min(180);
     while end > 0 && !raw_name.is_char_boundary(end) {
         end -= 1;

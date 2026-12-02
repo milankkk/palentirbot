@@ -42,11 +42,7 @@ pub trait InteractionCommandExt {
         ephemeral: bool,
     ) -> Result<()>;
 
-    async fn autocomplete(
-        &self,
-        ctx: &Context,
-        choices: Vec<CommandOptionChoice>,
-    ) -> Result<()>;
+    async fn autocomplete(&self, ctx: &Context, choices: Vec<CommandOptionChoice>) -> Result<()>;
 }
 
 impl InteractionCommandExt for InteractionCommand {
@@ -118,11 +114,7 @@ impl InteractionCommandExt for InteractionCommand {
         self.callback(ctx, builder, ephemeral).await
     }
 
-    async fn autocomplete(
-        &self,
-        ctx: &Context,
-        choices: Vec<CommandOptionChoice>,
-    ) -> Result<()> {
+    async fn autocomplete(&self, ctx: &Context, choices: Vec<CommandOptionChoice>) -> Result<()> {
         let data = InteractionResponseData {
             choices: Some(choices),
             ..Default::default()

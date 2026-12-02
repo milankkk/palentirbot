@@ -3,13 +3,13 @@ use std::sync::Arc;
 use eyre::Result;
 
 use crate::{
+    Context,
     util::{
+        InteractionCommandExt,
         builder::{EmbedBuilder, MessageBuilder},
         interaction::InteractionCommand,
         numbers::with_comma_int,
-        InteractionCommandExt,
     },
-    Context,
 };
 
 pub async fn cache(ctx: Arc<Context>, command: InteractionCommand) -> Result<()> {

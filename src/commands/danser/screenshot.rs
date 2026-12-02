@@ -14,34 +14,34 @@ use twilight_model::{
     channel::{Attachment, Message},
     guild::PremiumTier,
     id::{
-        marker::{GuildMarker, UserMarker},
         Id,
+        marker::{GuildMarker, UserMarker},
     },
 };
 
 use super::{
     render_score::{
-        check_render_access, parse_osu_score_ref, parse_slash_score_url, resolve_optional_skin,
-        resolve_prefix_replay_input, resolve_slash_replay_input, split_quoted_tokens,
-        ParsedScoreUrl,
+        ParsedScoreUrl, check_render_access, parse_osu_score_ref, parse_slash_score_url,
+        resolve_optional_skin, resolve_prefix_replay_input, resolve_slash_replay_input,
+        split_quoted_tokens,
     },
     settings::{autocomplete_skins, resolve_user_or_default_settings},
 };
 use crate::{
     core::{
+        BotConfig, Context,
         replay_queue::{
+            RenderOptions, ReplayData, TimePoints,
             danser::{
                 build_danser_base_command, build_danser_ld_library_path, read_danser_log_tail,
                 terminate_danser_group,
             },
-            mapset::{resolve_and_ensure_beatmap, BeatmapResolveError, ResolvedBeatmap},
-            RenderOptions, ReplayData, TimePoints,
+            mapset::{BeatmapResolveError, ResolvedBeatmap, resolve_and_ensure_beatmap},
         },
-        BotConfig, Context,
     },
     util::{
-        builder::MessageBuilder, interaction::InteractionCommand, Authored, ChannelExt,
-        InteractionCommandExt, MessageExt,
+        Authored, ChannelExt, InteractionCommandExt, MessageExt, builder::MessageBuilder,
+        interaction::InteractionCommand,
     },
 };
 
@@ -62,7 +62,9 @@ impl ScreenshotSlotGuard {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let total: usize = counts.values().sum();
         if total >= MAX_ACTIVE_SCREENSHOTS {
-            return Err("Too many screenshots are currently processing globally. Please wait a moment and try again.");
+            return Err(
+                "Too many screenshots are currently processing globally. Please wait a moment and try again.",
+            );
         }
         let user_active = counts.get(&user).copied().unwrap_or(0);
         if !is_owner && user_active >= MAX_SCREENSHOTS_PER_USER {
@@ -193,17 +195,14 @@ pub async fn slash_screenshot(ctx: Arc<Context>, mut command: InteractionCommand
         }
     };
 
-    let resolved_skin = match resolve_optional_skin(
-        &ctx,
-        skin.as_deref(),
-        "Use `/skin list` to browse skins.",
-    ) {
-        Ok(name) => name,
-        Err(msg) => {
-            command.error_callback(&ctx, msg, true).await?;
-            return Ok(());
-        }
-    };
+    let resolved_skin =
+        match resolve_optional_skin(&ctx, skin.as_deref(), "Use `/skin list` to browse skins.") {
+            Ok(name) => name,
+            Err(msg) => {
+                command.error_callback(&ctx, msg, true).await?;
+                return Ok(());
+            }
+        };
 
     let parsed_score_id = match parse_slash_score_url(score_url.as_deref(), attachment.is_some()) {
         Ok(parsed) => parsed,
@@ -444,13 +443,19 @@ async fn take_replay_screenshot(
     user: Id<UserMarker>,
 ) -> std::result::Result<(Vec<u8>, String), String> {
     let ReplayData {
-        path,
-        replay,
-        skin,
-        ..
+        path, replay, skin, ..
     } = replay_data;
 
-    let res = run_screenshot_inner(ctx, &path, replay.beatmap_hash.as_deref(), skin.as_deref(), secs, tx_id, user).await;
+    let res = run_screenshot_inner(
+        ctx,
+        &path,
+        replay.beatmap_hash.as_deref(),
+        skin.as_deref(),
+        secs,
+        tx_id,
+        user,
+    )
+    .await;
     let _ = tokio::fs::remove_file(&path).await;
     res
 }
@@ -492,7 +497,10 @@ async fn run_screenshot_inner(
     })?;
 
     let out_name = format!("ss_{tx_id}");
-    let out_png = config.paths.danser().join(format!("screenshots/{out_name}.png"));
+    let out_png = config
+        .paths
+        .danser()
+        .join(format!("screenshots/{out_name}.png"));
 
     let ld_library_path = build_danser_ld_library_path(config.paths.danser());
     let mut cmd = build_danser_base_command(
@@ -543,7 +551,11 @@ async fn run_screenshot_inner(
             let _ = tokio::fs::remove_file(&out_png).await;
             let danser_log_tail = read_danser_log_tail(config.paths.danser(), 15).await;
             if let Ok(Err(err)) = other {
-                tracing::warn!(?err, ?danser_log_tail, "failed awaiting danser screenshot process");
+                tracing::warn!(
+                    ?err,
+                    ?danser_log_tail,
+                    "failed awaiting danser screenshot process"
+                );
                 return Err("Failed to run danser for screenshot.".to_owned());
             }
             tracing::warn!(?danser_log_tail, "danser screenshot timed out after 60s");
@@ -568,7 +580,9 @@ async fn run_screenshot_inner(
         let danser_log_tail = read_danser_log_tail(config.paths.danser(), 15).await;
         tracing::warn!(status = %status, stderr = %stderr, ?danser_log_tail, "danser -ss failed");
         let _ = tokio::fs::remove_file(&out_png).await;
-        return Err("danser failed to capture screenshot (timestamp may be past map end).".to_owned());
+        return Err(
+            "danser failed to capture screenshot (timestamp may be past map end).".to_owned(),
+        );
     }
 
     let bytes = tokio::fs::read(&out_png).await.map_err(|err| {

@@ -16,7 +16,7 @@ use serde::Serialize;
 use super::{
     beatmap::ParsedBeatmap,
     lazer::LazerRulesetConfig,
-    simulate::{decode_replay_frames_from_osr, extract_clicks_and_holds, ClickEvent, ReplayFrame},
+    simulate::{ClickEvent, ReplayFrame, decode_replay_frames_from_osr, extract_clicks_and_holds},
 };
 
 const MOD_NF: u32 = 1 << 0;
@@ -163,9 +163,8 @@ fn trim_lazer_fail_slowdown_tail(
     }
     // Check if the final >=6 frame deltas collapsed to <=2.5ms with keys == 0 (lazer fail slowdown).
     let tail_check_start = end_idx - 6;
-    let collapsed = (tail_check_start..end_idx).all(|i| {
-        frames[i].keys == 0 && (frames[i].time - frames[i - 1].time) <= 2.5
-    });
+    let collapsed = (tail_check_start..end_idx)
+        .all(|i| frames[i].keys == 0 && (frames[i].time - frames[i - 1].time) <= 2.5);
     if !collapsed {
         return cutoff;
     }
@@ -204,8 +203,7 @@ pub fn detect_replay_fail_with_config(
         return FailInfo::none(clock_rate);
     }
 
-    let is_auto_or_rx =
-        cfg.has_auto_or_relax || (mods & (MOD_RX | MOD_AT | MOD_AP | MOD_CN)) != 0;
+    let is_auto_or_rx = cfg.has_auto_or_relax || (mods & (MOD_RX | MOD_AT | MOD_AP | MOD_CN)) != 0;
     let has_ez = cfg.has_easy || (mods & MOD_EZ) != 0;
     let easy_max_revives = if has_ez {
         if cfg.is_lazer {
@@ -241,8 +239,8 @@ pub fn detect_replay_fail_with_config(
     let zero_count = life_pts.iter().filter(|&&(_, hp)| hp <= 0.001).count();
     let last_life = life_pts.last().copied();
     let ends_at_zero = last_life.is_some_and(|(_, hp)| hp <= 0.001);
-    let recovered_after_zero = first_zero_time
-        .is_some_and(|fz| life_pts.iter().any(|&(t, hp)| t > fz && hp > 0.01));
+    let recovered_after_zero =
+        first_zero_time.is_some_and(|fz| life_pts.iter().any(|&(t, hp)| t > fz && hp > 0.01));
 
     let terminal_zero_start = if ends_at_zero {
         let mut start_t = last_life.unwrap().0;
@@ -295,8 +293,8 @@ pub fn detect_replay_fail_with_config(
     if let Some(first_zero) = first_zero_time {
         let ref_zero = terminal_zero_start.unwrap_or(first_zero);
 
-        let clicks_continued_past_zero = !is_auto_or_rx
-            && last_click_time.is_some_and(|c| c > ref_zero + 2500.0 * clock_rate);
+        let clicks_continued_past_zero =
+            !is_auto_or_rx && last_click_time.is_some_and(|c| c > ref_zero + 2500.0 * clock_rate);
         let frames_continued_past_zero = last_frame_time > ref_zero + 3500.0 * clock_rate;
         let life_continued_at_zero = terminal_zero_span_ms > 3500.0 * clock_rate;
         let reached_map_end_long_after_zero = last_frame_time
@@ -312,9 +310,12 @@ pub fn detect_replay_fail_with_config(
             let tzs = terminal_zero_start.unwrap_or(first_zero);
             let mut cutoff = last_frame_time.min(tzs);
             if let Some(lc) = last_click_time
-                && lc <= tzs + 500.0 * clock_rate && lc <= last_frame_time && lc > cutoff {
-                    cutoff = lc;
-                }
+                && lc <= tzs + 500.0 * clock_rate
+                && lc <= last_frame_time
+                && lc > cutoff
+            {
+                cutoff = lc;
+            }
             return finalize_normal_cutoff(cutoff);
         }
 
@@ -339,8 +340,8 @@ pub fn detect_replay_fail_with_config(
         return FailInfo::none(clock_rate);
     }
     if cfg.lazer_rank.as_deref() == Some("F") {
-        let played_to_end =
-            !has_incomplete_judgments && last_frame_time >= map_last_obj_start - 1500.0 * clock_rate;
+        let played_to_end = !has_incomplete_judgments
+            && last_frame_time >= map_last_obj_start - 1500.0 * clock_rate;
         if played_to_end {
             return FailInfo {
                 kind: FailKind::MultiplayerFail,
@@ -430,7 +431,7 @@ pub fn compute_normal_fail_render_end_secs(
 mod tests {
     use super::*;
     use crate::core::analyzer::{analyze_osr_with_beatmap, simulate::simulate_replay};
-    use osu_db::{replay::Action, ModSet, Mode};
+    use osu_db::{ModSet, Mode, replay::Action};
 
     const MULTI_NOTE_OSU: &str = "\
 osu file format v14
@@ -533,15 +534,60 @@ SliderTickRate:1
         // frames stop at 2050, life_graph writes 0.0 at 2450 (400ms later during fail slowdown),
         // while objs 3 (@2500), 4 (@3000), 5 (@3500) .. 9 (@40000) were NOT played.
         let actions = vec![
-            Action { delta: 0, x: 256.0, y: -500.0, z: 0.0 },    // intro sentinel (must be stripped!)
-            Action { delta: 5000, x: 256.0, y: -500.0, z: 0.0 }, // intro sentinel (must be stripped!)
-            Action { delta: -4005, x: 256.0, y: 192.0, z: 0.0 }, // t=995
-            Action { delta: 5, x: 256.0, y: 192.0, z: 4.0 },     // t=1000 hit obj 0
-            Action { delta: 20, x: 256.0, y: 192.0, z: 0.0 },
-            Action { delta: 480, x: 450.0, y: 192.0, z: 8.0 },   // t=1500 misaim obj 1
-            Action { delta: 20, x: 450.0, y: 192.0, z: 0.0 },
-            Action { delta: 480, x: 380.0, y: 192.0, z: 4.0 },   // t=2000 hit obj 2
-            Action { delta: 50, x: 380.0, y: 192.0, z: 0.0 },    // t=2050 last frame at death
+            Action {
+                delta: 0,
+                x: 256.0,
+                y: -500.0,
+                z: 0.0,
+            }, // intro sentinel (must be stripped!)
+            Action {
+                delta: 5000,
+                x: 256.0,
+                y: -500.0,
+                z: 0.0,
+            }, // intro sentinel (must be stripped!)
+            Action {
+                delta: -4005,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            }, // t=995
+            Action {
+                delta: 5,
+                x: 256.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=1000 hit obj 0
+            Action {
+                delta: 20,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 480,
+                x: 450.0,
+                y: 192.0,
+                z: 8.0,
+            }, // t=1500 misaim obj 1
+            Action {
+                delta: 20,
+                x: 450.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 480,
+                x: 380.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=2000 hit obj 2
+            Action {
+                delta: 50,
+                x: 380.0,
+                y: 192.0,
+                z: 0.0,
+            }, // t=2050 last frame at death
         ];
         let osr = build_replay(0, 2, 2, Some("1000|1,2000|0.2,2450|0,"), actions);
 
@@ -584,18 +630,73 @@ SliderTickRate:1
         // Simulates osu!lazer normal fail where frames keep recording for 2.2s after death at t=2100
         // while cursor falls down (y -> 450) with keys=0 and objs 3 (@2500), 4 (@3000), 5 (@3500) fly by.
         let actions = vec![
-            Action { delta: 995, x: 256.0, y: 192.0, z: 0.0 },
-            Action { delta: 5, x: 256.0, y: 192.0, z: 4.0 },   // t=1000 hit obj 0
-            Action { delta: 20, x: 256.0, y: 192.0, z: 0.0 },
-            Action { delta: 480, x: 450.0, y: 192.0, z: 8.0 }, // t=1500 miss obj 1
-            Action { delta: 20, x: 450.0, y: 192.0, z: 0.0 },
-            Action { delta: 480, x: 380.0, y: 192.0, z: 4.0 }, // t=2000 hit obj 2
-            Action { delta: 100, x: 380.0, y: 240.0, z: 0.0 }, // t=2100 fail!
+            Action {
+                delta: 995,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 5,
+                x: 256.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=1000 hit obj 0
+            Action {
+                delta: 20,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 480,
+                x: 450.0,
+                y: 192.0,
+                z: 8.0,
+            }, // t=1500 miss obj 1
+            Action {
+                delta: 20,
+                x: 450.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 480,
+                x: 380.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=2000 hit obj 2
+            Action {
+                delta: 100,
+                x: 380.0,
+                y: 240.0,
+                z: 0.0,
+            }, // t=2100 fail!
             // Post-fail cursor drop frames (2.2s after fail with keys=0)
-            Action { delta: 500, x: 380.0, y: 340.0, z: 0.0 }, // t=2600
-            Action { delta: 500, x: 380.0, y: 410.0, z: 0.0 }, // t=3100
-            Action { delta: 500, x: 380.0, y: 460.0, z: 0.0 }, // t=3600
-            Action { delta: 700, x: 380.0, y: 480.0, z: 0.0 }, // t=4300
+            Action {
+                delta: 500,
+                x: 380.0,
+                y: 340.0,
+                z: 0.0,
+            }, // t=2600
+            Action {
+                delta: 500,
+                x: 380.0,
+                y: 410.0,
+                z: 0.0,
+            }, // t=3100
+            Action {
+                delta: 500,
+                x: 380.0,
+                y: 460.0,
+                z: 0.0,
+            }, // t=3600
+            Action {
+                delta: 700,
+                x: 380.0,
+                y: 480.0,
+                z: 0.0,
+            }, // t=4300
         ];
         // Both WITH life_graph (0 at 2100) AND WITHOUT life_graph (judged_total = 3 < 10)
         for lg in [Some("1000|1,2100|0,2800|0,"), None] {
@@ -604,7 +705,11 @@ SliderTickRate:1
             let map = ParsedBeatmap::parse(MULTI_NOTE_OSU.as_bytes(), 0).unwrap();
             let sim = simulate_replay(&map, &replay);
             assert_eq!(sim.fail.kind, FailKind::NormalFail, "lg={lg:?}");
-            assert_eq!(sim.misses.len(), 1, "should keep only real miss on obj 1, lg={lg:?}");
+            assert_eq!(
+                sim.misses.len(),
+                1,
+                "should keep only real miss on obj 1, lg={lg:?}"
+            );
             assert_eq!(sim.misses[0].object_index, 1);
             assert!(
                 sim.frames.last().unwrap().time <= 2150.0,
@@ -618,18 +723,78 @@ SliderTickRate:1
     fn test_multiplayer_fail_recovered_and_unrecovered_preserve_full_map() {
         // Multiplayer fail WITHOUT NoFail: HP hits 0 at t=2000, yet player keeps playing all the way to t=40000!
         let actions = vec![
-            Action { delta: 1000, x: 256.0, y: 192.0, z: 4.0 },
-            Action { delta: 20, x: 256.0, y: 192.0, z: 0.0 },
-            Action { delta: 980, x: 380.0, y: 192.0, z: 4.0 },  // t=2000
-            Action { delta: 20, x: 380.0, y: 192.0, z: 0.0 },
-            Action { delta: 7980, x: 256.0, y: 192.0, z: 4.0 }, // t=10000
-            Action { delta: 20, x: 256.0, y: 192.0, z: 0.0 },
-            Action { delta: 9980, x: 320.0, y: 192.0, z: 4.0 }, // t=20000
-            Action { delta: 20, x: 320.0, y: 192.0, z: 0.0 },
-            Action { delta: 9980, x: 380.0, y: 192.0, z: 4.0 }, // t=30000
-            Action { delta: 20, x: 380.0, y: 192.0, z: 0.0 },
-            Action { delta: 9980, x: 256.0, y: 192.0, z: 4.0 }, // t=40000
-            Action { delta: 500, x: 256.0, y: 192.0, z: 0.0 },  // t=40500
+            Action {
+                delta: 1000,
+                x: 256.0,
+                y: 192.0,
+                z: 4.0,
+            },
+            Action {
+                delta: 20,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 980,
+                x: 380.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=2000
+            Action {
+                delta: 20,
+                x: 380.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 7980,
+                x: 256.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=10000
+            Action {
+                delta: 20,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 9980,
+                x: 320.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=20000
+            Action {
+                delta: 20,
+                x: 320.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 9980,
+                x: 380.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=30000
+            Action {
+                delta: 20,
+                x: 380.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 9980,
+                x: 256.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=40000
+            Action {
+                delta: 500,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            }, // t=40500
         ];
         // Case A: HP recovered after 0 (like real multiplayer revive)
         // Case B: HP stayed 0 all the way to map end in multiplayer
@@ -652,7 +817,11 @@ SliderTickRate:1
             )
             .expect("analysis ok");
 
-            assert_eq!(analysis.payload.replay.fail_kind, FailKind::MultiplayerFail, "lg={lg}");
+            assert_eq!(
+                analysis.payload.replay.fail_kind,
+                FailKind::MultiplayerFail,
+                "lg={lg}"
+            );
             assert_eq!(analysis.payload.replay.fail_time_ms, Some(2000.0));
             // Entire map is preserved!
             assert!(analysis.payload.replay.duration_ms >= 40000.0);
@@ -669,16 +838,38 @@ SliderTickRate:1
     #[test]
     fn test_nofail_and_ez_revive_are_not_classified_as_normal_fail() {
         let actions = vec![
-            Action { delta: 1000, x: 256.0, y: 192.0, z: 4.0 },
-            Action { delta: 39500, x: 256.0, y: 192.0, z: 0.0 },
+            Action {
+                delta: 1000,
+                x: 256.0,
+                y: 192.0,
+                z: 4.0,
+            },
+            Action {
+                delta: 39500,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
         ];
         // NoFail with HP hitting 0 -> FailKind::None
-        let nf_osr = build_replay(MOD_NF, 5, 5, Some("1000|1,15000|0,40000|0.2,"), actions.clone());
+        let nf_osr = build_replay(
+            MOD_NF,
+            5,
+            5,
+            Some("1000|1,15000|0,40000|0.2,"),
+            actions.clone(),
+        );
         let nf_fi = detect_osr_fail_for_render(&nf_osr, MULTI_NOTE_OSU.as_bytes()).unwrap();
         assert_eq!(nf_fi.kind, FailKind::None);
 
         // EZ extra-life revive (1 zero point then recovered, finished map) -> FailKind::None
-        let ez_osr = build_replay(MOD_EZ, 8, 2, Some("1000|1,15000|0,17000|0.8,40000|1,"), actions);
+        let ez_osr = build_replay(
+            MOD_EZ,
+            8,
+            2,
+            Some("1000|1,15000|0,17000|0.8,40000|1,"),
+            actions,
+        );
         let ez_fi = detect_osr_fail_for_render(&ez_osr, MULTI_NOTE_OSU.as_bytes()).unwrap();
         assert_eq!(ez_fi.kind, FailKind::None);
     }
@@ -687,9 +878,24 @@ SliderTickRate:1
     fn test_dt_normal_fail_render_end_uses_unscaled_beatmap_seconds() {
         // DT mod (64): clock_rate = 1.5; failed at 20,000ms beatmap time on a 40,000ms map.
         let actions = vec![
-            Action { delta: 1000, x: 256.0, y: 192.0, z: 4.0 },
-            Action { delta: 19000, x: 320.0, y: 192.0, z: 4.0 }, // t=20000
-            Action { delta: 50, x: 320.0, y: 192.0, z: 0.0 },
+            Action {
+                delta: 1000,
+                x: 256.0,
+                y: 192.0,
+                z: 4.0,
+            },
+            Action {
+                delta: 19000,
+                x: 320.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=20000
+            Action {
+                delta: 50,
+                x: 320.0,
+                y: 192.0,
+                z: 0.0,
+            },
         ];
         let osr = build_replay(64, 7, 1, Some("1000|1,20300|0,"), actions);
         let fi = detect_osr_fail_for_render(&osr, MULTI_NOTE_OSU.as_bytes()).unwrap();
@@ -700,4 +906,3 @@ SliderTickRate:1
         assert_eq!(end_sec, 27);
     }
 }
-

@@ -4,15 +4,15 @@ use eyre::Result;
 use tokio::fs;
 
 use crate::{
-    core::{settings::DanserSettings, Context},
+    core::{Context, settings::DanserSettings},
     util::{
-        builder::MessageBuilder, interaction::InteractionCommand, Authored, InteractionCommandExt,
+        Authored, InteractionCommandExt, builder::MessageBuilder, interaction::InteractionCommand,
     },
 };
 
 use super::{
-    default_settings_path, lock_user_settings, rewrite_current_skin_path, save_user_settings,
-    user_settings_path, SettingsCopy,
+    SettingsCopy, default_settings_path, lock_user_settings, rewrite_current_skin_path,
+    save_user_settings, user_settings_path,
 };
 
 pub async fn copy(
@@ -32,7 +32,11 @@ pub async fn copy(
     let from = user_settings_path(user);
     if !fs::try_exists(&from).await.unwrap_or(false) {
         command
-            .error_callback(&ctx, "That user has not configured their settings yet", false)
+            .error_callback(
+                &ctx,
+                "That user has not configured their settings yet",
+                false,
+            )
             .await?;
 
         return Ok(());
@@ -74,7 +78,9 @@ pub async fn copy(
             let _ = command
                 .error_callback(&ctx, "Failed to read that user's settings file", false)
                 .await;
-            return Err(eyre::Report::from(err).wrap_err(format!("failed to read settings from {user}")));
+            return Err(
+                eyre::Report::from(err).wrap_err(format!("failed to read settings from {user}"))
+            );
         }
     };
     let mut source: DanserSettings = match serde_json::from_slice(&source_bytes) {
@@ -83,7 +89,9 @@ pub async fn copy(
             let _ = command
                 .error_callback(&ctx, "That user's settings file is invalid JSON", false)
                 .await;
-            return Err(eyre::Report::from(err).wrap_err(format!("failed to parse settings from {user}")));
+            return Err(
+                eyre::Report::from(err).wrap_err(format!("failed to parse settings from {user}"))
+            );
         }
     };
 

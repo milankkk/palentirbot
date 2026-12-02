@@ -1,8 +1,8 @@
 use twilight_model::channel::message::{
+    EmojiReactionType,
     component::{
         ActionRow, Button, ButtonStyle, Component, SelectMenu, SelectMenuOption, SelectMenuType,
     },
-    EmojiReactionType,
 };
 
 /// Wrap a row of Discord components in an `ActionRow`.

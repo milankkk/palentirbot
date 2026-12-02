@@ -27,14 +27,12 @@ pub(crate) fn adaptive_discord_max_mb() -> u64 {
 }
 
 pub(crate) fn show_pp_select_menu() -> bool {
-    std::env::var("SHOW_PP_SELECT_MENU")
-        .ok()
-        .is_some_and(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        })
+    std::env::var("SHOW_PP_SELECT_MENU").ok().is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
 }
 
 pub(crate) fn pp_select_timeout_secs() -> u64 {
@@ -240,7 +238,10 @@ pub(crate) fn build_danser_spatch_with_options(
             serde_json::Value::Bool(gp.ignore_fails_in_replays),
         );
         if gp.hide_results_screen {
-            gameplay.insert("ShowResultsScreen".to_owned(), serde_json::Value::Bool(false));
+            gameplay.insert(
+                "ShowResultsScreen".to_owned(),
+                serde_json::Value::Bool(false),
+            );
         }
         root.insert("Gameplay".to_owned(), serde_json::Value::Object(gameplay));
     }
@@ -322,7 +323,10 @@ pub(crate) async fn clamp_oversized_mp4(
     let (video_kbps, maxrate_kbps, bufsize_kbps) = nvenc_rate_window(total_kbps, 128, 25_000);
 
     let bundled_ffmpeg = danser_dir.join("ffmpeg/bin/ffmpeg");
-    let ffmpeg_bin: PathBuf = if tokio::fs::try_exists(&bundled_ffmpeg).await.unwrap_or(false) {
+    let ffmpeg_bin: PathBuf = if tokio::fs::try_exists(&bundled_ffmpeg)
+        .await
+        .unwrap_or(false)
+    {
         bundled_ffmpeg
     } else {
         PathBuf::from("ffmpeg")
@@ -428,20 +432,22 @@ pub(crate) async fn clamp_oversized_mp4(
                 let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
             }
             if let Ok(meta) = tokio::fs::metadata(&clamp_path).await
-                && meta.len() > 0 && meta.len() < orig_bytes {
-                    if let Err(err) = tokio::fs::rename(&clamp_path, mp4_path).await {
-                        warn!(?err, "Failed to replace MP4 with clamped file");
-                        let _ = tokio::fs::remove_file(&clamp_path).await;
-                    } else {
-                        clamp_guard.0 = None;
-                        info!(
-                            orig_bytes,
-                            clamped_bytes = meta.len(),
-                            "Successfully clamped oversized MP4 for Discord embedding"
-                        );
-                    }
-                    return false;
+                && meta.len() > 0
+                && meta.len() < orig_bytes
+            {
+                if let Err(err) = tokio::fs::rename(&clamp_path, mp4_path).await {
+                    warn!(?err, "Failed to replace MP4 with clamped file");
+                    let _ = tokio::fs::remove_file(&clamp_path).await;
+                } else {
+                    clamp_guard.0 = None;
+                    info!(
+                        orig_bytes,
+                        clamped_bytes = meta.len(),
+                        "Successfully clamped oversized MP4 for Discord embedding"
+                    );
                 }
+                return false;
+            }
             let _ = tokio::fs::remove_file(&clamp_path).await;
         }
         Ok(Ok(status)) => {
@@ -462,7 +468,10 @@ pub(crate) async fn clamp_oversized_mp4(
             if let Some(h) = stderr_handle {
                 h.abort();
             }
-            warn!(?err, "Post-render clamp ffmpeg wait failed; keeping original");
+            warn!(
+                ?err,
+                "Post-render clamp ffmpeg wait failed; keeping original"
+            );
             let _ = tokio::fs::remove_file(&clamp_path).await;
         }
         Err(_) => {
@@ -548,19 +557,23 @@ mod tests {
             v["Recording"]["h264_nvenc"]["Bitrate"],
             format!("{}k", plan.video_kbps)
         );
-        assert!(v["Recording"]["h264_nvenc"]["AdditionalOptions"]
-            .as_str()
-            .unwrap()
-            .contains("-spatial_aq 1"));
+        assert!(
+            v["Recording"]["h264_nvenc"]["AdditionalOptions"]
+                .as_str()
+                .unwrap()
+                .contains("-spatial_aq 1")
+        );
 
         let both_str = build_danser_spatch(Some(&plan), true).unwrap();
         let vb: serde_json::Value = serde_json::from_str(&both_str).unwrap();
         assert_eq!(vb["Recording"]["Preset"], serde_json::Value::Null);
         assert_eq!(vb["Recording"]["h264_nvenc"]["Preset"], "p4");
-        assert!(!vb["Recording"]["h264_nvenc"]["AdditionalOptions"]
-            .as_str()
-            .unwrap()
-            .contains("-rc-lookahead"));
+        assert!(
+            !vb["Recording"]["h264_nvenc"]["AdditionalOptions"]
+                .as_str()
+                .unwrap()
+                .contains("-rc-lookahead")
+        );
 
         let locked_720 = build_danser_spatch_with_quality(
             None,

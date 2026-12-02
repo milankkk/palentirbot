@@ -61,7 +61,13 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
         let is_dm = msg.guild_id.is_none();
         let is_ai_channel = ai_active && ai_channel == Some(msg.channel_id);
         let ai_passive_eligible = ai_active && (is_reply_to_bot || is_dm || is_ai_channel);
-        (bot_id, is_reply_to_bot, is_dm, is_ai_channel, ai_passive_eligible)
+        (
+            bot_id,
+            is_reply_to_bot,
+            is_dm,
+            is_ai_channel,
+            ai_passive_eligible,
+        )
     };
 
     let trimmed_start = msg.content.trim_start();
@@ -81,8 +87,11 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
                     "Ignoring message using non-configured prefix"
                 );
             }
-            if crate::commands::danser::miss::maybe_handle_passive_osr_upload(Arc::clone(&ctx), &msg)
-                .await
+            if crate::commands::danser::miss::maybe_handle_passive_osr_upload(
+                Arc::clone(&ctx),
+                &msg,
+            )
+            .await
             {
                 return;
             }
@@ -166,8 +175,8 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
 
         // ── ping ──────────────────────────────────────────────────────────────
         "ping" => {
-            use crate::util::builder::MessageBuilder;
             use crate::util::MessageExt as _;
+            use crate::util::builder::MessageBuilder;
             let start = std::time::Instant::now();
             let builder = MessageBuilder::new().content("Pong!");
             match msg.channel_id.create_message(&ctx, &builder).await {
@@ -183,8 +192,7 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
         // ── kys ───────────────────────────────────────────────────────────────
         "kys" => {
             use crate::util::builder::MessageBuilder;
-            let builder =
-                MessageBuilder::new().content("https://klipy.com/gifs/finnish-hospital");
+            let builder = MessageBuilder::new().content("https://klipy.com/gifs/finnish-hospital");
             if let Err(err) = msg.channel_id.create_message(&ctx, &builder).await {
                 tracing::error!(?err, "prefix kys failed");
             }
@@ -236,10 +244,8 @@ pub async fn handle_message(ctx: Arc<Context>, msg: Message) {
 
         // ── rr / rtop / rrn / link ────────────────────────────────────────────
         "rr" => {
-            crate::commands::danser::profile_render::handle_prefix_rr(
-                ctx, &msg, args_str, &prefix,
-            )
-            .await;
+            crate::commands::danser::profile_render::handle_prefix_rr(ctx, &msg, args_str, &prefix)
+                .await;
         }
         "rtop" => {
             crate::commands::danser::profile_render::handle_prefix_rtop(

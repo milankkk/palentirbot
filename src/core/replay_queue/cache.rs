@@ -115,7 +115,11 @@ impl RenderCache {
         match serde_json::from_slice::<HashMap<String, CachedRender>>(&bytes) {
             Ok(map) => map,
             Err(err) => {
-                tracing::warn!(?err, ?path, "render cache JSON is corrupt; starting with empty cache");
+                tracing::warn!(
+                    ?err,
+                    ?path,
+                    "render cache JSON is corrupt; starting with empty cache"
+                );
                 HashMap::new()
             }
         }
@@ -184,8 +188,36 @@ mod tests {
     #[test]
     fn test_build_render_cache_key_determinism_and_uniqueness() {
         use crate::core::settings::RenderQuality;
-        assert!(build_render_cache_key(b"", "abc", b"{}", RenderQuality::Hd720p60, 0, 0, None, None, false, None).is_none());
-        assert!(build_render_cache_key(b"osr", "", b"{}", RenderQuality::Hd720p60, 0, 0, None, None, false, None).is_none());
+        assert!(
+            build_render_cache_key(
+                b"",
+                "abc",
+                b"{}",
+                RenderQuality::Hd720p60,
+                0,
+                0,
+                None,
+                None,
+                false,
+                None
+            )
+            .is_none()
+        );
+        assert!(
+            build_render_cache_key(
+                b"osr",
+                "",
+                b"{}",
+                RenderQuality::Hd720p60,
+                0,
+                0,
+                None,
+                None,
+                false,
+                None
+            )
+            .is_none()
+        );
 
         let k1 = build_render_cache_key(
             b"replay-bytes-1",

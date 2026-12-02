@@ -5,12 +5,12 @@ use eyre::Result;
 use twilight_interactions::command::CreateCommand;
 
 use crate::{
+    Context,
     util::{
+        InteractionCommandExt,
         builder::{EmbedBuilder, MessageBuilder},
         interaction::InteractionCommand,
-        InteractionCommandExt,
     },
-    Context,
 };
 
 #[derive(CreateCommand, SlashCommand)]

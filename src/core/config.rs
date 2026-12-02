@@ -1,15 +1,10 @@
-use std::{
-    env, fmt,
-    num::NonZeroU64,
-    path::PathBuf,
-    sync::OnceLock,
-};
+use std::{env, fmt, num::NonZeroU64, path::PathBuf, sync::OnceLock};
 
 use eyre::{Context, ContextCompat, Result};
 use rosu_v2::prelude::Grade;
 use twilight_model::id::{
-    marker::{GuildMarker, UserMarker},
     Id,
+    marker::{GuildMarker, UserMarker},
 };
 
 static CONFIG: OnceLock<BotConfig> = OnceLock::new();

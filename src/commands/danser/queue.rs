@@ -10,21 +10,22 @@ use std::time::Duration;
 use time::OffsetDateTime;
 use twilight_interactions::command::{CommandModel, CreateCommand};
 use twilight_model::channel::message::{
-    embed::{Embed, EmbedField},
     Message,
+    embed::{Embed, EmbedField},
 };
 use twilight_model::id::{
-    marker::{ChannelMarker, MessageMarker},
     Id,
+    marker::{ChannelMarker, MessageMarker},
 };
 
 use crate::{
     core::{Context, ReplayData, ReplayStatus},
     util::{
+        Authored,
+        InteractionCommandExt, // re-export path, not util::interaction
         builder::{EmbedBuilder, MessageBuilder},
         interaction::InteractionCommand,
         str::truncate_chars,
-        Authored, InteractionCommandExt, // re-export path, not util::interaction
     },
 };
 
@@ -47,10 +48,7 @@ fn entry_display_label(entry: &ReplayData, max_chars: usize) -> Cow<'_, str> {
     }
 }
 
-pub async fn build_queue_embed(
-    ctx: &Context,
-    viewer_channel: Id<ChannelMarker>,
-) -> EmbedBuilder {
+pub async fn build_queue_embed(ctx: &Context, viewer_channel: Id<ChannelMarker>) -> EmbedBuilder {
     build_queue_embed_with_scope(ctx, viewer_channel, None)
         .await
         .0
@@ -97,7 +95,10 @@ async fn build_queue_embed_with_scope(
         return (embed.description("The queue is empty"), false);
     }
     if visible_count == 0 {
-        return (embed.description("No replays queued for this server."), false);
+        return (
+            embed.description("No replays queued for this server."),
+            false,
+        );
     }
 
     let mut iter = queue_guard.iter();
@@ -210,7 +211,9 @@ impl UpdaterGuard {
 impl Drop for UpdaterGuard {
     fn drop(&mut self) {
         if self.armed {
-            self.ctx.replay_queue.finish_channel_updater(self.channel_id);
+            self.ctx
+                .replay_queue
+                .finish_channel_updater(self.channel_id);
         }
     }
 }
@@ -220,7 +223,11 @@ pub async fn send_queue_status(ctx: Arc<Context>, channel_id: Id<ChannelMarker>)
         return Ok(());
     }
     let mut guard = UpdaterGuard::new(Arc::clone(&ctx), channel_id);
-    if ctx.replay_queue.finish_channel_updater_if_idle(channel_id).await {
+    if ctx
+        .replay_queue
+        .finish_channel_updater_if_idle(channel_id)
+        .await
+    {
         guard.disarm();
         return Ok(());
     }
@@ -308,7 +315,11 @@ fn spawn_channel_queue_updater(
                 tokio::time::sleep(min_wait - elapsed).await;
             }
 
-            if ctx.replay_queue.finish_channel_updater_if_idle(channel_id).await {
+            if ctx
+                .replay_queue
+                .finish_channel_updater_if_idle(channel_id)
+                .await
+            {
                 guard.disarm();
                 let _ = ctx.http.delete_message(channel_id, message_id).await;
                 break;

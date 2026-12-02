@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use eyre::Result;
 
-use super::{require_guild_admin, SetupSetPrefix};
+use super::{SetupSetPrefix, require_guild_admin};
 use crate::util::InteractionCommandExt;
 use crate::{
     core::Context,

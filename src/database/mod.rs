@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use eyre::Result;
-use sqlx::{postgres::PgPoolOptions, PgPool};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 
 pub use self::impls::{BlacklistHit, DISCORD_LINK_TTL_SECS, WEB_SESSION_TTL_SECS};
 
@@ -51,7 +51,12 @@ impl Database {
             match res {
                 Ok(()) => return Ok(()),
                 Err(err) => {
-                    warn!(attempt, MAX_ATTEMPTS, ?err, "database migration attempt failed");
+                    warn!(
+                        attempt,
+                        MAX_ATTEMPTS,
+                        ?err,
+                        "database migration attempt failed"
+                    );
                     last_err = Some(err);
                     if attempt < MAX_ATTEMPTS {
                         tokio::time::sleep(Duration::from_secs(2)).await;

@@ -8,23 +8,24 @@ use eyre::{Context as _, Report, Result};
 use tokio::fs;
 use twilight_model::{
     application::command::CommandOptionChoice,
-    id::{marker::UserMarker, Id},
+    id::{Id, marker::UserMarker},
 };
 
 use crate::{
-    core::{settings::DanserSettings, Context},
+    core::{Context, settings::DanserSettings},
     util::{
+        Authored, InteractionCommandExt,
         builder::MessageBuilder,
         fs::{copy_atomic, write_json_atomic},
         interaction::InteractionCommand,
-        levenshtein_distance, Authored, InteractionCommandExt,
+        levenshtein_distance,
     },
 };
 
 use super::{
-    current_skin_basename, default_settings_path, rewrite_current_skin_path, user_settings_path,
-    create_settings_embed, QualityChoice, SettingsEdit, SettingsEditAutocomplete, SettingsQuality,
-    State, Visibility,
+    QualityChoice, SettingsEdit, SettingsEditAutocomplete, SettingsQuality, State, Visibility,
+    create_settings_embed, current_skin_basename, default_settings_path, rewrite_current_skin_path,
+    user_settings_path,
 };
 
 fn normalize_skin(s: &str) -> String {
@@ -36,8 +37,16 @@ fn normalize_skin(s: &str) -> String {
 fn eq_skin_name_ci(a: &str, b: &str) -> bool {
     a.len() == b.len()
         && a.bytes().zip(b.bytes()).all(|(x, y)| {
-            let nx = if x == b'_' { b' ' } else { x.to_ascii_lowercase() };
-            let ny = if y == b'_' { b' ' } else { y.to_ascii_lowercase() };
+            let nx = if x == b'_' {
+                b' '
+            } else {
+                x.to_ascii_lowercase()
+            };
+            let ny = if y == b'_' {
+                b' '
+            } else {
+                y.to_ascii_lowercase()
+            };
             nx == ny
         })
 }
@@ -98,9 +107,7 @@ pub(crate) fn resolve_skin_name(ctx: &Context, skin: &str) -> Result<Option<Stri
     }))
 }
 
-pub(crate) async fn lock_user_settings(
-    author: Id<UserMarker>,
-) -> Arc<tokio::sync::Mutex<()>> {
+pub(crate) async fn lock_user_settings(author: Id<UserMarker>) -> Arc<tokio::sync::Mutex<()>> {
     use std::{collections::HashMap, sync::LazyLock};
     static USER_SETTINGS_LOCKS: LazyLock<
         tokio::sync::Mutex<HashMap<u64, Arc<tokio::sync::Mutex<()>>>>,
@@ -141,10 +148,7 @@ pub(crate) async fn load_or_init_user_settings(
     Ok((user_path, settings))
 }
 
-pub(crate) async fn save_user_settings(
-    user_path: &Path,
-    settings: &DanserSettings,
-) -> Result<()> {
+pub(crate) async fn save_user_settings(user_path: &Path, settings: &DanserSettings) -> Result<()> {
     if settings.has_valid_render_quality() && settings.has_normalized_skin() {
         write_json_atomic(user_path, settings, true).await
     } else {
@@ -176,7 +180,8 @@ pub async fn edit(
 
     // Retrieve attachment if provided
     let attached = if let Some(ref attachment) = args.file {
-        if !matches!(attachment.filename.rsplit('.').next(), Some(ext) if ext.eq_ignore_ascii_case("json")) {
+        if !matches!(attachment.filename.rsplit('.').next(), Some(ext) if ext.eq_ignore_ascii_case("json"))
+        {
             let content = "The attached file must be of type .json";
             command.error(&ctx, content).await?;
 
@@ -334,7 +339,9 @@ pub async fn quality(
     let embed = create_settings_embed(user, &settings, is_linked);
     let mut msg = format!("✅ Render quality set to **{}**!", target.display_label());
     if matches!(target, crate::core::settings::RenderQuality::FullHd1080p60) {
-        msg.push_str("\n⚠️ Heads up: **1080p60** takes noticeably longer to render than 900p60 or 720p60.");
+        msg.push_str(
+            "\n⚠️ Heads up: **1080p60** takes noticeably longer to render than 900p60 or 720p60.",
+        );
     }
     let builder = MessageBuilder::new().content(msg).embed(embed);
     command.callback(&ctx, builder, false).await?;

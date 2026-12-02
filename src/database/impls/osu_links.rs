@@ -1,6 +1,6 @@
 use eyre::{Result, WrapErr};
 use sqlx::Row;
-use twilight_model::id::{marker::UserMarker, Id};
+use twilight_model::id::{Id, marker::UserMarker};
 
 use crate::database::Database;
 
@@ -55,13 +55,12 @@ impl Database {
         &self,
         discord_id: Id<UserMarker>,
     ) -> Result<Option<(u32, String)>> {
-        let row = sqlx::query(
-            "SELECT osu_user_id, osu_username FROM osu_links WHERE discord_id = $1",
-        )
-        .bind(discord_id.get() as i64)
-        .fetch_optional(&self.pool)
-        .await
-        .wrap_err("failed to fetch linked osu! profile")?;
+        let row =
+            sqlx::query("SELECT osu_user_id, osu_username FROM osu_links WHERE discord_id = $1")
+                .bind(discord_id.get() as i64)
+                .fetch_optional(&self.pool)
+                .await
+                .wrap_err("failed to fetch linked osu! profile")?;
 
         let Some(row) = row else {
             return Ok(None);

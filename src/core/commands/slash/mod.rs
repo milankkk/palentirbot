@@ -7,7 +7,7 @@ use twilight_interactions::command::CreateCommand;
 use crate::commands::{danser::*, owner::*, utility::*};
 
 pub use self::command::{Command, MessageCommand, SlashCommand};
-use crate::commands::help::{Help, HELP_SLASH};
+use crate::commands::help::{HELP_SLASH, Help};
 
 mod command;
 

@@ -7,7 +7,11 @@ use twilight_model::channel::Attachment;
 
 use crate::{
     core::{BotConfig, Context},
-    util::{constants::{GENERAL_ISSUE, NOT_OWNER}, interaction::InteractionCommand, Authored, InteractionCommandExt},
+    util::{
+        Authored, InteractionCommandExt,
+        constants::{GENERAL_ISSUE, NOT_OWNER},
+        interaction::InteractionCommand,
+    },
 };
 
 use self::{add::*, list::*, remove::*};

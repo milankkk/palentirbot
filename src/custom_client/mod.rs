@@ -4,13 +4,13 @@ use tokio::time::Duration;
 
 use crate::core::BotConfig;
 use bytes::Bytes;
-use eyre::{bail, ensure, Context as _, Result};
+use eyre::{Context as _, Result, bail, ensure};
 use leaky_bucket_lite::LeakyBucket;
 use reqwest::Client;
 use serde::Deserialize;
 use twilight_model::{
     channel::Attachment,
-    id::{marker::UserMarker, Id},
+    id::{Id, marker::UserMarker},
 };
 
 static MY_USER_AGENT: &str = env!("CARGO_PKG_NAME");
@@ -197,10 +197,12 @@ impl CustomClient {
                 bail!("failed with status code {status} when requesting {redacted_url}");
             }
 
-            let bytes =
-                tokio::time::timeout_at(deadline, Self::read_response_bytes_limited(response, &redacted_url, max_bytes))
-                    .await
-                    .map_err(|_| eyre::eyre!("timed out reading response from {redacted_url}"))??;
+            let bytes = tokio::time::timeout_at(
+                deadline,
+                Self::read_response_bytes_limited(response, &redacted_url, max_bytes),
+            )
+            .await
+            .map_err(|_| eyre::eyre!("timed out reading response from {redacted_url}"))??;
 
             tracing::debug!(
                 "Got {} bytes from {redacted_url}, starts_with PK: {}",
@@ -211,7 +213,10 @@ impl CustomClient {
             return Ok(bytes);
         }
 
-        bail!("too many redirects while requesting {}", redact_url_for_log(url.as_ref()))
+        bail!(
+            "too many redirects while requesting {}",
+            redact_url_for_log(url.as_ref())
+        )
     }
 
     pub async fn get_discord_attachment_limited(
@@ -377,10 +382,7 @@ impl CustomClient {
             form = form.text("meta", meta.to_owned());
         }
         if let Some(osr) = osr_bytes.filter(|b| !b.is_empty()) {
-            let osr_stem = path
-                .file_stem()
-                .and_then(OsStr::to_str)
-                .unwrap_or("replay");
+            let osr_stem = path.file_stem().and_then(OsStr::to_str).unwrap_or("replay");
             let osr_part = reqwest::multipart::Part::bytes(osr.to_vec())
                 .file_name(format!("{osr_stem}.osr"))
                 .mime_str("application/octet-stream")

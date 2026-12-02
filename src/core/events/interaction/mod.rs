@@ -3,21 +3,21 @@ use std::sync::Arc;
 use twilight_model::application::interaction::{Interaction, InteractionData, InteractionType};
 
 use crate::{
-    core::{events::EventLocation, Context},
+    core::{Context, events::EventLocation},
     util::{
-        interaction::{InteractionCommand, InteractionComponent, InteractionModal},
         Authored,
+        interaction::{InteractionCommand, InteractionComponent, InteractionModal},
     },
 };
 
+pub(crate) use self::component::{
+    COMPONENT_HARD_CAP_SECS, COMPONENT_IDLE_TIMEOUT_SECS, clear_interaction_component_expiry,
+    clear_pp_select, last_pp_select_activity, spawn_interaction_component_expiry,
+    touch_interaction_component_expiry, wait_idle_expiry,
+};
 use self::{
     autocomplete::handle_autocomplete, command::handle_command, component::handle_component,
     modal::handle_modal,
-};
-pub(crate) use self::component::{
-    clear_interaction_component_expiry, clear_pp_select, last_pp_select_activity,
-    spawn_interaction_component_expiry, touch_interaction_component_expiry, wait_idle_expiry,
-    COMPONENT_HARD_CAP_SECS, COMPONENT_IDLE_TIMEOUT_SECS,
 };
 
 mod autocomplete;
@@ -25,12 +25,7 @@ mod command;
 mod component;
 mod modal;
 
-pub(super) fn log_interaction(
-    ctx: &Context,
-    authored: &impl Authored,
-    verb: &str,
-    name: &str,
-) {
+pub(super) fn log_interaction(ctx: &Context, authored: &impl Authored, verb: &str, name: &str) {
     let username = authored
         .user()
         .map(|u| u.name.as_str())

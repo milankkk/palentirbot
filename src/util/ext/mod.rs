@@ -3,8 +3,8 @@ use std::{borrow::Cow, slice};
 use eyre::Result;
 use twilight_model::{
     channel::{
-        message::{AllowedMentions, MessageFlags},
         Message,
+        message::{AllowedMentions, MessageFlags},
     },
     http::interaction::InteractionResponseData,
 };

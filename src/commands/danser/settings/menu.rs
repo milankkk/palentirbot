@@ -3,24 +3,24 @@ use std::sync::Arc;
 use eyre::{Context as _, Result};
 use twilight_model::{
     channel::message::component::{ButtonStyle, Component, SelectMenuOption},
-    id::{marker::UserMarker, Id},
+    id::{Id, marker::UserMarker},
     user::User,
 };
 
 use crate::{
-    core::{settings::DanserSettings, Context},
+    core::{Context, settings::DanserSettings},
     util::{
-        builder::{action_row, button, text_select_row, MessageBuilder, ModalBuilder},
-        interaction::{InteractionCommand, InteractionComponent, InteractionModal},
         Authored, ComponentExt, InteractionCommandExt, ModalExt,
+        builder::{MessageBuilder, ModalBuilder, action_row, button, text_select_row},
+        interaction::{InteractionCommand, InteractionComponent, InteractionModal},
     },
 };
 
 use super::{
-    create_settings_embed, current_skin_basename, default_settings_path,
+    PresetChoice, create_settings_embed, current_skin_basename, default_settings_path,
     edit::{load_or_init_user_settings, lock_user_settings, resolve_skin_name, save_user_settings},
     preset::apply_preset,
-    rewrite_current_skin_path, user_settings_path, PresetChoice,
+    rewrite_current_skin_path, user_settings_path,
 };
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -193,13 +193,21 @@ fn build_menu_components(
                 crate::core::settings::RenderQuality::Hd720p60 => "Quality: 720p60 (🔒 900p/1080p)",
             };
             rows.push(action_row(vec![
-                toggle_btn(format!("uset_tog:{uid}:{t}:quality"), quality_label, is_hd_plus),
+                toggle_btn(
+                    format!("uset_tog:{uid}:{t}:quality"),
+                    quality_label,
+                    is_hd_plus,
+                ),
                 button(
                     format!("uset_modal:{uid}:visuals"),
                     "🎚️ BG Dim & Cursor Scale",
                     ButtonStyle::Primary,
                 ),
-                button(format!("uset_done:{uid}"), "✅ Done", ButtonStyle::Secondary),
+                button(
+                    format!("uset_done:{uid}"),
+                    "✅ Done",
+                    ButtonStyle::Secondary,
+                ),
             ]));
         }
         SettingsTab::Hud => {
@@ -258,7 +266,11 @@ fn build_menu_components(
                     "🔢 Counter Decimals",
                     ButtonStyle::Primary,
                 ),
-                button(format!("uset_done:{uid}"), "✅ Done", ButtonStyle::Secondary),
+                button(
+                    format!("uset_done:{uid}"),
+                    "✅ Done",
+                    ButtonStyle::Secondary,
+                ),
             ]));
         }
         SettingsTab::Audio => {
@@ -285,7 +297,11 @@ fn build_menu_components(
                     "🔊 Music & Hitsound Volume",
                     ButtonStyle::Primary,
                 ),
-                button(format!("uset_done:{uid}"), "✅ Done", ButtonStyle::Secondary),
+                button(
+                    format!("uset_done:{uid}"),
+                    "✅ Done",
+                    ButtonStyle::Secondary,
+                ),
             ]));
         }
         SettingsTab::Presets => {
@@ -317,7 +333,11 @@ fn build_menu_components(
                     "♻️ Reset to Default",
                     ButtonStyle::Danger,
                 ),
-                button(format!("uset_done:{uid}"), "✅ Done", ButtonStyle::Secondary),
+                button(
+                    format!("uset_done:{uid}"),
+                    "✅ Done",
+                    ButtonStyle::Secondary,
+                ),
             ]));
         }
     }
@@ -346,7 +366,10 @@ fn build_skin_select_row(
     }
 
     if names.len() > 25 {
-        if let Some(pos) = names.iter().position(|n| n.eq_ignore_ascii_case(&current_raw)) {
+        if let Some(pos) = names
+            .iter()
+            .position(|n| n.eq_ignore_ascii_case(&current_raw))
+        {
             if pos >= 25 {
                 let current_entry = names.remove(pos);
                 names.truncate(24);
@@ -363,12 +386,16 @@ fn build_skin_select_row(
     let options: Vec<SelectMenuOption> = names
         .into_iter()
         .map(|raw| {
-            let is_current =
-                !marked_default && !current_raw.is_empty() && raw.eq_ignore_ascii_case(&current_raw);
+            let is_current = !marked_default
+                && !current_raw.is_empty()
+                && raw.eq_ignore_ascii_case(&current_raw);
             if is_current {
                 marked_default = true;
             }
-            let display: String = super::format_skin_display_name(&raw).chars().take(100).collect();
+            let display: String = super::format_skin_display_name(&raw)
+                .chars()
+                .take(100)
+                .collect();
             SelectMenuOption {
                 default: is_current,
                 description: is_current.then(|| "Currently selected".to_owned()),
@@ -437,8 +464,7 @@ pub async fn handle_user_settings_open(
     ctx: Arc<Context>,
     component: InteractionComponent,
 ) -> Result<()> {
-    let Some((owner_uid, _)) =
-        authorize_settings_component(&ctx, &component, "uset_open:").await?
+    let Some((owner_uid, _)) = authorize_settings_component(&ctx, &component, "uset_open:").await?
     else {
         return Ok(());
     };
@@ -489,8 +515,7 @@ pub async fn handle_user_settings_skin(
     ctx: Arc<Context>,
     component: InteractionComponent,
 ) -> Result<()> {
-    let Some((owner_uid, _)) =
-        authorize_settings_component(&ctx, &component, "uset_skin:").await?
+    let Some((owner_uid, _)) = authorize_settings_component(&ctx, &component, "uset_skin:").await?
     else {
         return Ok(());
     };
@@ -567,7 +592,8 @@ pub async fn handle_user_settings_toggle(
         if !is_linked {
             settings.apply_render_quality(crate::core::settings::RenderQuality::Hd720p60);
             let _ = save_user_settings(&user_path, &settings).await;
-            "🔒 Link your osu! account with `/link` to unlock **900p60** & **1080p60** rendering!".to_owned()
+            "🔒 Link your osu! account with `/link` to unlock **900p60** & **1080p60** rendering!"
+                .to_owned()
         } else {
             let next = match settings.current_render_quality() {
                 crate::core::settings::RenderQuality::Hd720p60 => {
@@ -623,19 +649,53 @@ fn toggle_flag(field: &mut bool, label: &str, is_visibility: bool) -> Option<Str
 
 fn apply_toggle(settings: &mut DanserSettings, key: &str) -> Option<String> {
     match key {
-        "storyboard" => toggle_flag(&mut settings.playfield.background.load_storyboards, "Storyboard", false),
-        "video" => toggle_flag(&mut settings.playfield.background.load_videos, "BG Video", false),
-        "motion_blur" => toggle_flag(&mut settings.recording.motion_blur.enabled, "Motion Blur", false),
-        "cursor_ripples" => toggle_flag(&mut settings.cursor.cursor_ripples, "Cursor Ripples", true),
+        "storyboard" => toggle_flag(
+            &mut settings.playfield.background.load_storyboards,
+            "Storyboard",
+            false,
+        ),
+        "video" => toggle_flag(
+            &mut settings.playfield.background.load_videos,
+            "BG Video",
+            false,
+        ),
+        "motion_blur" => toggle_flag(
+            &mut settings.recording.motion_blur.enabled,
+            "Motion Blur",
+            false,
+        ),
+        "cursor_ripples" => {
+            toggle_flag(&mut settings.cursor.cursor_ripples, "Cursor Ripples", true)
+        }
         "pp" => toggle_flag(&mut settings.gameplay.pp_counter.show, "PP Counter", true),
         "leaderboard" => toggle_flag(&mut settings.gameplay.score_board.show, "Leaderboard", true),
         "key_overlay" => toggle_flag(&mut settings.gameplay.key_overlay.show, "Key Overlay", true),
         "hit_counter" => toggle_flag(&mut settings.gameplay.hit_counter.show, "Hit Counter", true),
-        "sliderbreaks" => toggle_flag(&mut settings.gameplay.hit_counter.show_sliderbreaks, "Sliderbreaks", true),
-        "strain_graph" => toggle_flag(&mut settings.gameplay.strain_graph.show, "Strain Graph", true),
-        "strain_outline" => toggle_flag(&mut settings.gameplay.strain_graph.outline.show, "Strain Graph Outline", true),
-        "hit_error" => toggle_flag(&mut settings.gameplay.hit_error_meter.show, "Hit Error Meter", true),
-        "aim_error" => toggle_flag(&mut settings.gameplay.aim_error_meter.show, "Aim Error Meter", true),
+        "sliderbreaks" => toggle_flag(
+            &mut settings.gameplay.hit_counter.show_sliderbreaks,
+            "Sliderbreaks",
+            true,
+        ),
+        "strain_graph" => toggle_flag(
+            &mut settings.gameplay.strain_graph.show,
+            "Strain Graph",
+            true,
+        ),
+        "strain_outline" => toggle_flag(
+            &mut settings.gameplay.strain_graph.outline.show,
+            "Strain Graph Outline",
+            true,
+        ),
+        "hit_error" => toggle_flag(
+            &mut settings.gameplay.hit_error_meter.show,
+            "Hit Error Meter",
+            true,
+        ),
+        "aim_error" => toggle_flag(
+            &mut settings.gameplay.aim_error_meter.show,
+            "Aim Error Meter",
+            true,
+        ),
         "beatmap_hitsounds" => {
             settings.audio.ignore_beatmap_samples = !settings.audio.ignore_beatmap_samples;
             let state = if !settings.audio.ignore_beatmap_samples {
@@ -645,8 +705,16 @@ fn apply_toggle(settings: &mut DanserSettings, key: &str) -> Option<String> {
             };
             Some(format!("✅ Beatmap Hitsounds {state}"))
         }
-        "skip_intro" => toggle_flag(&mut settings.gameplay.always_skip_intro, "Skip Intro", false),
-        "results_screen" => toggle_flag(&mut settings.gameplay.show_results_screen, "Results Screen", false),
+        "skip_intro" => toggle_flag(
+            &mut settings.gameplay.always_skip_intro,
+            "Skip Intro",
+            false,
+        ),
+        "results_screen" => toggle_flag(
+            &mut settings.gameplay.show_results_screen,
+            "Results Screen",
+            false,
+        ),
         _ => None,
     }
 }
@@ -816,10 +884,7 @@ pub(crate) fn parse_and_apply_menu_modal(
     }
 }
 
-pub async fn handle_user_settings_modal(
-    ctx: Arc<Context>,
-    modal: InteractionModal,
-) -> Result<()> {
+pub async fn handle_user_settings_modal(ctx: Arc<Context>, modal: InteractionModal) -> Result<()> {
     let Some((owner_uid, tab_str)) = parse_uid_and_rest(&modal.data.custom_id, "uset_m:") else {
         return Ok(());
     };
@@ -947,8 +1012,7 @@ pub async fn handle_user_settings_done(
     ctx: Arc<Context>,
     component: InteractionComponent,
 ) -> Result<()> {
-    let Some((owner_uid, _)) =
-        authorize_settings_component(&ctx, &component, "uset_done:").await?
+    let Some((owner_uid, _)) = authorize_settings_component(&ctx, &component, "uset_done:").await?
     else {
         return Ok(());
     };
@@ -983,18 +1047,22 @@ mod tests {
         assert!((settings.playfield.background.dim.normal - 0.85).abs() < 1e-6);
         assert!((settings.skin.cursor.scale - 1.25).abs() < 1e-6);
 
-        assert!(parse_and_apply_menu_modal(
-            SettingsTab::Visuals,
-            &[("dim", "120"), ("cursor_scale", "1.0")],
-            &mut settings,
-        )
-        .is_err());
-        assert!(parse_and_apply_menu_modal(
-            SettingsTab::Visuals,
-            &[("dim", "80"), ("cursor_scale", "0.05")],
-            &mut settings,
-        )
-        .is_err());
+        assert!(
+            parse_and_apply_menu_modal(
+                SettingsTab::Visuals,
+                &[("dim", "120"), ("cursor_scale", "1.0")],
+                &mut settings,
+            )
+            .is_err()
+        );
+        assert!(
+            parse_and_apply_menu_modal(
+                SettingsTab::Visuals,
+                &[("dim", "80"), ("cursor_scale", "0.05")],
+                &mut settings,
+            )
+            .is_err()
+        );
 
         let ok_hud = parse_and_apply_menu_modal(
             SettingsTab::Hud,
@@ -1009,16 +1077,18 @@ mod tests {
         assert_eq!(settings.gameplay.pp_counter.decimals, 1);
         assert_eq!(settings.gameplay.hit_error_meter.unstable_rate_decimals, 2);
         assert_eq!(settings.gameplay.aim_error_meter.unstable_rate_decimals, 3);
-        assert!(parse_and_apply_menu_modal(
-            SettingsTab::Hud,
-            &[
-                ("pp_decimals", "4"),
-                ("hit_error_decimals", "2"),
-                ("aim_error_decimals", "2"),
-            ],
-            &mut settings,
-        )
-        .is_err());
+        assert!(
+            parse_and_apply_menu_modal(
+                SettingsTab::Hud,
+                &[
+                    ("pp_decimals", "4"),
+                    ("hit_error_decimals", "2"),
+                    ("aim_error_decimals", "2"),
+                ],
+                &mut settings,
+            )
+            .is_err()
+        );
 
         let ok_audio = parse_and_apply_menu_modal(
             SettingsTab::Audio,
@@ -1028,11 +1098,13 @@ mod tests {
         assert!(ok_audio.is_ok());
         assert!((settings.audio.music_volume - 0.60).abs() < 1e-6);
         assert!((settings.audio.sample_volume - 0.90).abs() < 1e-6);
-        assert!(parse_and_apply_menu_modal(
-            SettingsTab::Audio,
-            &[("music_volume", "-5"), ("hitsound_volume", "90")],
-            &mut settings,
-        )
-        .is_err());
+        assert!(
+            parse_and_apply_menu_modal(
+                SettingsTab::Audio,
+                &[("music_volume", "-5"), ("hitsound_volume", "90")],
+                &mut settings,
+            )
+            .is_err()
+        );
     }
 }

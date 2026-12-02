@@ -6,14 +6,14 @@ use tokio::sync::Mutex;
 use twilight_model::channel::message::component::{ButtonStyle, Component, SelectMenuOption};
 
 use crate::{
-    core::{settings::DanserSettings, BotConfig, Context},
+    core::{BotConfig, Context, settings::DanserSettings},
     util::{
-        builder::{action_row, button, text_select_row, MessageBuilder, ModalBuilder},
+        Authored, ComponentExt, InteractionCommandExt, ModalExt,
+        builder::{MessageBuilder, ModalBuilder, action_row, button, text_select_row},
         constants::NOT_OWNER,
         fs::write_json_atomic,
         interaction::{InteractionCommand, InteractionComponent, InteractionModal},
         str::truncate_chars,
-        Authored, ComponentExt, InteractionCommandExt, ModalExt,
     },
 };
 
@@ -117,7 +117,10 @@ fn build_object_select_rows(
 static WRITE_SETTINGS_LOCK: Mutex<()> = Mutex::const_new(());
 
 fn default_settings_path() -> PathBuf {
-    BotConfig::get().paths.danser().join("settings/default.json")
+    BotConfig::get()
+        .paths
+        .danser()
+        .join("settings/default.json")
 }
 
 async fn load_default_settings() -> Result<(PathBuf, serde_json::Value)> {
@@ -258,7 +261,9 @@ pub async fn handle_owner_settings_prop(
 
     let Some(val) = json.pointer(&target_pointer) else {
         let builder = MessageBuilder::new()
-            .content(format!("Setting `{display_path}` was not found in `default.json`."))
+            .content(format!(
+                "Setting `{display_path}` was not found in `default.json`."
+            ))
             .components(vec![]);
         component.callback(&ctx, builder).await?;
         return Ok(());
@@ -269,7 +274,9 @@ pub async fn handle_owner_settings_prop(
         if components.is_empty() {
             let too_long = format!("owner_settings_prop_0:{target_pointer}").len() > 100;
             let msg = if too_long {
-                format!("Setting path `{display_path}` is too long for Discord component custom IDs.")
+                format!(
+                    "Setting path `{display_path}` is too long for Discord component custom IDs."
+                )
             } else {
                 format!("Block `{display_path}` has no properties.")
             };
@@ -321,10 +328,7 @@ pub async fn handle_owner_settings_prop(
     Ok(())
 }
 
-pub async fn handle_owner_settings_modal(
-    ctx: Arc<Context>,
-    modal: InteractionModal,
-) -> Result<()> {
+pub async fn handle_owner_settings_modal(ctx: Arc<Context>, modal: InteractionModal) -> Result<()> {
     let user_id = modal.user_id()?;
     if !BotConfig::get().owners.contains(&user_id) {
         modal
@@ -371,7 +375,9 @@ pub async fn handle_owner_settings_modal(
 
     let Some(prop_val) = json.pointer_mut(pointer) else {
         let builder = MessageBuilder::new()
-            .content(format!("Setting `{display_path}` was not found in `default.json`."))
+            .content(format!(
+                "Setting `{display_path}` was not found in `default.json`."
+            ))
             .components(vec![]);
         modal.update_response(&ctx, &builder).await?;
         return Ok(());
@@ -407,12 +413,15 @@ pub async fn handle_owner_settings_modal(
                 Err("expected a valid number".to_owned())
             }
         }
-        serde_json::Value::Array(_) => match serde_json::from_str::<serde_json::Value>(&new_value_str)
-        {
-            Ok(v) if v.is_array() => Ok(v),
-            _ => Err("expected a valid JSON array (e.g. `[\"item1\", \"item2\"]`)".to_owned()),
-        },
-        serde_json::Value::Object(_) => Err("cannot overwrite a nested settings object directly".to_owned()),
+        serde_json::Value::Array(_) => {
+            match serde_json::from_str::<serde_json::Value>(&new_value_str) {
+                Ok(v) if v.is_array() => Ok(v),
+                _ => Err("expected a valid JSON array (e.g. `[\"item1\", \"item2\"]`)".to_owned()),
+            }
+        }
+        serde_json::Value::Object(_) => {
+            Err("cannot overwrite a nested settings object directly".to_owned())
+        }
         serde_json::Value::String(_) | serde_json::Value::Null => {
             Ok(serde_json::Value::String(new_value_str.clone()))
         }
@@ -505,7 +514,10 @@ pub async fn handle_owner_settings_applyall(
         return Ok(());
     }
 
-    component.defer(&ctx).await.context("failed to defer applyall")?;
+    component
+        .defer(&ctx)
+        .await
+        .context("failed to defer applyall")?;
 
     let _save_guard = WRITE_SETTINGS_LOCK.lock().await;
     let (_, default_json) = load_default_settings().await?;
@@ -573,9 +585,7 @@ pub async fn handle_owner_settings_applyall(
     }
 
     let msg = if failed_count > 0 {
-        format!(
-            "Applied `{display_path}` to {applied_count} user configs ({failed_count} failed)."
-        )
+        format!("Applied `{display_path}` to {applied_count} user configs ({failed_count} failed).")
     } else {
         format!("Successfully applied `{display_path}` to {applied_count} user configs.")
     };

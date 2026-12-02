@@ -5,8 +5,8 @@ use twilight_model::{
     channel::message::embed::Embed,
     http::attachment::Attachment,
     id::{
-        marker::{MessageMarker, UserMarker},
         Id,
+        marker::{MessageMarker, UserMarker},
     },
 };
 
@@ -54,7 +54,8 @@ impl<'c> MessageBuilder<'c> {
     {
         for (name, bytes) in files {
             let id = u64::try_from(self.attachments.len() + 1).unwrap_or(1);
-            self.attachments.push(Attachment::from_bytes(name, bytes, id));
+            self.attachments
+                .push(Attachment::from_bytes(name, bytes, id));
         }
 
         self

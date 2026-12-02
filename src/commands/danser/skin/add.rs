@@ -3,21 +3,17 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc,
+        atomic::{AtomicU64, Ordering},
     },
 };
 
 use crate::{
-    core::{replay_queue::process::extract_zip_safely, BotConfig, Context as TwilightContext},
+    core::{BotConfig, Context as TwilightContext, replay_queue::process::extract_zip_safely},
     custom_client::MAX_SKIN_BYTES,
     util::{
-        builder::MessageBuilder,
-        constants::GENERAL_ISSUE,
-        interaction::InteractionCommand,
-        ssrf::validate_and_resolve_url,
-        str::percent_decode_utf8,
-        InteractionCommandExt,
+        InteractionCommandExt, builder::MessageBuilder, constants::GENERAL_ISSUE,
+        interaction::InteractionCommand, ssrf::validate_and_resolve_url, str::percent_decode_utf8,
     },
 };
 
@@ -85,7 +81,8 @@ pub async fn add(
 
     let (bytes, filename) = match (skin, url) {
         (Some(skin), None) => {
-            if !matches!(skin.filename.rsplit('.').next(), Some(ext) if ext.eq_ignore_ascii_case("osk")) {
+            if !matches!(skin.filename.rsplit('.').next(), Some(ext) if ext.eq_ignore_ascii_case("osk"))
+            {
                 let content = "The attachment must be a .osk file!";
                 command.error_callback(&ctx, content, true).await?;
                 return Ok(());
@@ -274,7 +271,11 @@ pub async fn add(
     if skin_file.parent() != Some(skins_root.as_path()) {
         let _ = tokio::fs::remove_dir_all(&staging_dir).await;
         let _ = command.error(&ctx, "Invalid target skin directory.").await;
-        eyre::bail!("resolved skin path {:?} escapes {:?}", skin_file, skins_root);
+        eyre::bail!(
+            "resolved skin path {:?} escapes {:?}",
+            skin_file,
+            skins_root
+        );
     }
     if let Err(err) = tokio::fs::rename(&staging_dir, &skin_file).await {
         let _ = tokio::fs::remove_dir_all(&staging_dir).await;
@@ -308,7 +309,8 @@ pub async fn add(
 }
 
 fn move_directory(skins_root: &Path, to: &Path) -> Result<bool> {
-    let entries = fs::read_dir(to).with_context(|| format!("failed to read directory at {to:?}"))?;
+    let entries =
+        fs::read_dir(to).with_context(|| format!("failed to read directory at {to:?}"))?;
 
     let mut inner_dir: Option<PathBuf> = None;
     for res in entries {
@@ -391,10 +393,7 @@ mod tests {
             sanitize_skin_dir_name("My%20Custom%20Skin.osk"),
             "My Custom Skin"
         );
-        assert_eq!(
-            sanitize_skin_dir_name("../../etc/passwd.osk"),
-            "etc_passwd"
-        );
+        assert_eq!(sanitize_skin_dir_name("../../etc/passwd.osk"), "etc_passwd");
         assert_eq!(sanitize_skin_dir_name("clean_skin.ZIP"), "clean_skin");
     }
 }

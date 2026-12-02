@@ -1,12 +1,12 @@
 use twilight_model::{
     channel::{
-        permission_overwrite::{PermissionOverwrite, PermissionOverwriteType},
         ChannelType,
+        permission_overwrite::{PermissionOverwrite, PermissionOverwriteType},
     },
     guild::Permissions,
     id::{
-        marker::{ChannelMarker, GuildMarker, RoleMarker, UserMarker},
         Id,
+        marker::{ChannelMarker, GuildMarker, RoleMarker, UserMarker},
     },
 };
 
@@ -65,9 +65,11 @@ impl Cache {
 
     #[cfg_attr(not(feature = "ai"), allow(dead_code))]
     pub fn thread_parent_id(&self, channel: Id<ChannelMarker>) -> Option<Id<ChannelMarker>> {
-        self.channel(channel, |c| is_thread_kind(c.kind).then_some(c.parent_id).flatten())
-            .ok()
-            .flatten()
+        self.channel(channel, |c| {
+            is_thread_kind(c.kind).then_some(c.parent_id).flatten()
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn required_send_permissions(&self, channel: Id<ChannelMarker>) -> Permissions {
@@ -419,7 +421,13 @@ mod tests {
                 kind: PermissionOverwriteType::Role,
             }]),
         );
-        let thread = make_channel(thread_id, guild_id, ChannelType::PublicThread, Some(parent_id), None);
+        let thread = make_channel(
+            thread_id,
+            guild_id,
+            ChannelType::PublicThread,
+            Some(parent_id),
+            None,
+        );
 
         let cache = make_cache_with_bot(
             guild_id,
@@ -430,9 +438,16 @@ mod tests {
         cache.update(&Event::ChannelCreate(Box::new(ChannelCreate(thread))));
 
         assert!(cache.is_thread_channel(Id::new(thread_id)));
-        assert_eq!(cache.thread_parent_id(Id::new(thread_id)), Some(Id::new(parent_id)));
+        assert_eq!(
+            cache.thread_parent_id(Id::new(thread_id)),
+            Some(Id::new(parent_id))
+        );
 
-        let perms = cache.get_channel_permissions(Id::new(bot_id), Id::new(thread_id), Some(Id::new(guild_id)));
+        let perms = cache.get_channel_permissions(
+            Id::new(bot_id),
+            Id::new(thread_id),
+            Some(Id::new(guild_id)),
+        );
         let req = cache.required_send_permissions(Id::new(thread_id));
         assert!(perms.contains(req));
         assert!(perms.contains(Permissions::EMBED_LINKS));
@@ -464,7 +479,11 @@ mod tests {
             vec![hidden],
         );
 
-        let perms = cache.get_channel_permissions(Id::new(bot_id), Id::new(hidden_id), Some(Id::new(guild_id)));
+        let perms = cache.get_channel_permissions(
+            Id::new(bot_id),
+            Id::new(hidden_id),
+            Some(Id::new(guild_id)),
+        );
         assert!(perms.is_empty());
         assert!(!perms.contains(cache.required_send_permissions(Id::new(hidden_id))));
     }

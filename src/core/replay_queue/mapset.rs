@@ -5,8 +5,8 @@ use std::{
     io::{BufWriter, Cursor, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, LazyLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -131,7 +131,9 @@ pub(crate) async fn sweep_stale_temp_dirs(dir: &Path) {
     while let Ok(Some(entry)) = entries.next_entry().await {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with(".tmp_") || name.starts_with(".old_") || name.starts_with(".flatten_tmp_")
+        if name.starts_with(".tmp_")
+            || name.starts_with(".old_")
+            || name.starts_with(".flatten_tmp_")
         {
             let path = entry.path();
             if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir()) {

@@ -4,8 +4,8 @@ use eyre::Result;
 use twilight_model::{
     channel::Message,
     id::{
-        marker::{ChannelMarker, MessageMarker},
         Id,
+        marker::{ChannelMarker, MessageMarker},
     },
 };
 

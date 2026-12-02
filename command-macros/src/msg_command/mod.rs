@@ -1,9 +1,10 @@
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::{format_ident, quote, ToTokens};
+use quote::{ToTokens, format_ident, quote};
 use syn::{
+    Attribute, Block, Error, Expr, ExprLit, FnArg, Item, ItemFn, Lit, LitBool, LitStr,
+    MetaNameValue, PatType, Result, ReturnType, Token,
     parse::{Parse, ParseStream},
-    parse_quote, Attribute, Block, Error, Expr, ExprLit, FnArg, Item, ItemFn, Lit, LitBool,
-    LitStr, MetaNameValue, PatType, Result, ReturnType, Token,
+    parse_quote,
 };
 
 use crate::util::IdentExt;
@@ -29,7 +30,7 @@ impl Parse for Function {
                 return Err(syn::Error::new_spanned(
                     item,
                     "`msg_command` attribute can only be applied to functions",
-                ))
+                ));
             }
         };
 
@@ -121,7 +122,7 @@ impl Parse for Attributes {
                         return Err(Error::new_spanned(
                             ident,
                             "expected `name`, or `dm_permission`",
-                        ))
+                        ));
                     }
                 }
             } else {

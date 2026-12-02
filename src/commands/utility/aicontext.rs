@@ -6,19 +6,19 @@ use twilight_interactions::command::{CommandModel, CreateCommand};
 use twilight_model::{
     channel::message::embed::{Embed, EmbedField},
     id::{
-        marker::{ChannelMarker, GuildMarker},
         Id,
+        marker::{ChannelMarker, GuildMarker},
     },
 };
 
-use super::ask::{estimate_tokens, HISTORY_MESSAGE_CHAR_LIMIT};
+use super::ask::{HISTORY_MESSAGE_CHAR_LIMIT, estimate_tokens};
 use crate::{
     core::Context,
     util::{
+        Authored, InteractionCommandExt,
         builder::{EmbedBuilder, MessageBuilder},
         interaction::InteractionCommand,
         numbers::with_comma_int,
-        Authored, InteractionCommandExt,
     },
 };
 
@@ -69,8 +69,8 @@ pub async fn create_context_embed(
     let (prompt_chars, prompt_bytes) = ai.prompt_metrics().await;
     let prompt_tokens = estimate_tokens(prompt_chars);
 
-    let guild_id = explicit_guild_id
-        .or_else(|| ctx.cache.channel(channel_id, |c| c.guild_id).ok().flatten());
+    let guild_id =
+        explicit_guild_id.or_else(|| ctx.cache.channel(channel_id, |c| c.guild_id).ok().flatten());
     let guild_prefix = ctx.guild_prefix(guild_id);
 
     // 2. Channel conversation history metrics (filtered using the same rules as ask.rs)
@@ -82,9 +82,7 @@ pub async fn create_context_embed(
     .ok()
     .and_then(Result::ok)
     .unwrap_or_default();
-    let slash_turns = ai
-        .slash_turns_for(history.iter().map(|m| m.id))
-        .await;
+    let slash_turns = ai.slash_turns_for(history.iter().map(|m| m.id)).await;
     let mut user_messages = 0;
     let mut bot_messages = 0;
     let mut history_chars = 0;
@@ -237,5 +235,10 @@ fn make_progress_bar(used: usize, total: usize, width: usize) -> String {
     let filled = (ratio * width as f64).round() as usize;
     let empty = width.saturating_sub(filled);
     let percent = ratio * 100.0;
-    format!("[{}{}] {:.1}%", "█".repeat(filled), "░".repeat(empty), percent)
+    format!(
+        "[{}{}] {:.1}%",
+        "█".repeat(filled),
+        "░".repeat(empty),
+        percent
+    )
 }

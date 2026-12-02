@@ -7,7 +7,7 @@ use twilight_interactions::command::{CommandModel, CommandOption, CreateCommand,
 use crate::{
     core::{BotConfig, Context},
     util::{
-        builder::MessageBuilder, interaction::InteractionCommand, Authored, InteractionCommandExt,
+        Authored, InteractionCommandExt, builder::MessageBuilder, interaction::InteractionCommand,
     },
 };
 
@@ -33,7 +33,11 @@ pub struct AiClear {
 async fn slash_aiclear(ctx: Arc<Context>, mut command: InteractionCommand) -> Result<()> {
     let Some(ai) = ctx.ai() else {
         command
-            .error_callback(&ctx, "AI features are currently disabled (`ENABLE_AI=false`).", true)
+            .error_callback(
+                &ctx,
+                "AI features are currently disabled (`ENABLE_AI=false`).",
+                true,
+            )
             .await?;
         return Ok(());
     };
@@ -44,11 +48,7 @@ async fn slash_aiclear(ctx: Arc<Context>, mut command: InteractionCommand) -> Re
 
     if matches!(action, Some(AiClearAction::PromptOnly)) && !is_owner {
         command
-            .error_callback(
-                &ctx,
-                "Only the bot owner can reload `prompt.txt`.",
-                true,
-            )
+            .error_callback(&ctx, "Only the bot owner can reload `prompt.txt`.", true)
             .await?;
         return Ok(());
     }
@@ -98,7 +98,9 @@ async fn slash_aiclear(ctx: Arc<Context>, mut command: InteractionCommand) -> Re
 
     let queued = ai.queue_len().await;
     if queued > 0 {
-        response.push_str(&format!("\nℹ️ Note: {queued} request(s) currently in the AI queue."));
+        response.push_str(&format!(
+            "\nℹ️ Note: {queued} request(s) currently in the AI queue."
+        ));
     }
 
     let builder = MessageBuilder::new().content(response.trim_end());

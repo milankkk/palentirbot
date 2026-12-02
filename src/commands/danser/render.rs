@@ -11,8 +11,8 @@ use super::render_score::{
 };
 use super::settings::autocomplete_skins;
 use crate::{
-    core::{replay_queue::RenderOptions, Context, TimePoints},
-    util::{interaction::InteractionCommand, Authored, InteractionCommandExt},
+    core::{Context, TimePoints, replay_queue::RenderOptions},
+    util::{Authored, InteractionCommandExt, interaction::InteractionCommand},
 };
 
 #[derive(CreateCommand, SlashCommand)]
@@ -116,20 +116,22 @@ pub async fn slash_render(ctx: Arc<Context>, mut command: InteractionCommand) ->
     }
 
     if let Some(p) = pitch
-        && (!p.is_finite() || p <= 0.0) {
-            command
-                .error_callback(&ctx, "Pitch must be a positive number!", true)
-                .await?;
-            return Ok(());
-        }
+        && (!p.is_finite() || p <= 0.0)
+    {
+        command
+            .error_callback(&ctx, "Pitch must be a positive number!", true)
+            .await?;
+        return Ok(());
+    }
 
     if let Some(ref att) = attachment
-        && !matches!(att.filename.rsplit('.').next(), Some(ext) if ext.eq_ignore_ascii_case("osr")) {
-            command
-                .error_callback(&ctx, "The attachment must be a .osr file!", true)
-                .await?;
-            return Ok(());
-        }
+        && !matches!(att.filename.rsplit('.').next(), Some(ext) if ext.eq_ignore_ascii_case("osr"))
+    {
+        command
+            .error_callback(&ctx, "The attachment must be a .osr file!", true)
+            .await?;
+        return Ok(());
+    }
 
     let parsed_score_id = match parse_slash_score_url(score_url.as_deref(), attachment.is_some()) {
         Ok(parsed) => parsed,
@@ -172,17 +174,14 @@ pub async fn slash_render(ctx: Arc<Context>, mut command: InteractionCommand) ->
         return Ok(());
     }
 
-    let resolved_skin = match resolve_optional_skin(
-        &ctx,
-        skin.as_deref(),
-        "Use `/skin list` to browse skins.",
-    ) {
-        Ok(name) => name,
-        Err(msg) => {
-            command.error_callback(&ctx, msg, true).await?;
-            return Ok(());
-        }
-    };
+    let resolved_skin =
+        match resolve_optional_skin(&ctx, skin.as_deref(), "Use `/skin list` to browse skins.") {
+            Ok(name) => name,
+            Err(msg) => {
+                command.error_callback(&ctx, msg, true).await?;
+                return Ok(());
+            }
+        };
 
     command.defer(&ctx, false).await?;
 

@@ -6,20 +6,20 @@ use twilight_interactions::command::{
 };
 use twilight_model::{
     application::command::{CommandOptionChoice, CommandOptionChoiceValue},
-    id::{marker::ChannelMarker, Id},
+    id::{Id, marker::ChannelMarker},
 };
 
 use crate::{
     core::{
-        ai::{
-            normalize_num_predict, AiPersonaMode, AiThinkDepth, RuntimeAiConfig, DEFAULT_NUM_CTX,
-        },
         BotConfig, Context,
+        ai::{
+            AiPersonaMode, AiThinkDepth, DEFAULT_NUM_CTX, RuntimeAiConfig, normalize_num_predict,
+        },
     },
     util::{
+        Authored, InteractionCommandExt,
         builder::{EmbedBuilder, MessageBuilder},
         interaction::InteractionCommand,
-        Authored, InteractionCommandExt,
     },
 };
 
@@ -216,7 +216,11 @@ fn format_runtime_summary(
          • **System Prompt Length:** `{prompt_chars}` chars\n\
          • **Queue:** `{queue_len}` waiting/active",
         cfg.model,
-        if cfg.think_enabled { "Enabled" } else { "Disabled" },
+        if cfg.think_enabled {
+            "Enabled"
+        } else {
+            "Disabled"
+        },
         cfg.think_depth,
         cfg.temperature,
         cfg.num_ctx,
@@ -254,7 +258,11 @@ where
 {
     let Some(ai) = ctx.ai() else {
         command
-            .error_callback(ctx, "AI features are currently disabled (`ENABLE_AI=false`).", true)
+            .error_callback(
+                ctx,
+                "AI features are currently disabled (`ENABLE_AI=false`).",
+                true,
+            )
             .await?;
         return Ok(());
     };
@@ -277,7 +285,11 @@ pub async fn handle_owner_ai(
 ) -> Result<()> {
     let Some(ai) = ctx.ai() else {
         command
-            .error_callback(&ctx, "AI features are currently disabled (`ENABLE_AI=false`).", true)
+            .error_callback(
+                &ctx,
+                "AI features are currently disabled (`ENABLE_AI=false`).",
+                true,
+            )
             .await?;
         return Ok(());
     };
@@ -288,7 +300,14 @@ pub async fn handle_owner_ai(
             let queue_len = ai.queue_len().await;
             let prompt_chars = ai.prompt_metrics().await.0;
             let desc = format_runtime_summary(&cfg, ch_mode, queue_len, prompt_chars);
-            reply_embed(&ctx, &command, "AI Runtime Status", desc, Some("Persisted in data/ai_runtime.json")).await
+            reply_embed(
+                &ctx,
+                &command,
+                "AI Runtime Status",
+                desc,
+                Some("Persisted in data/ai_runtime.json"),
+            )
+            .await
         }
         OwnerAi::Model(OwnerAiModel { name }) => {
             let next_model = name.trim().to_owned();
@@ -347,7 +366,11 @@ pub async fn handle_owner_ai(
                 |cfg| {
                     format!(
                         "Reasoning (`think`) is now **{}**.",
-                        if cfg.think_enabled { "Enabled" } else { "Disabled" }
+                        if cfg.think_enabled {
+                            "Enabled"
+                        } else {
+                            "Disabled"
+                        }
                     )
                 },
             )
@@ -459,17 +482,16 @@ pub async fn handle_owner_model_autocomplete(
         return Ok(());
     };
     let needle = focused_input.trim().to_ascii_lowercase();
-    let models = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        ai.list_models(),
-    )
-    .await
-    .ok()
-    .and_then(Result::ok)
-    .unwrap_or_default();
+    let models = tokio::time::timeout(std::time::Duration::from_secs(2), ai.list_models())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
     let choices: Vec<CommandOptionChoice> = models
         .into_iter()
-        .filter(|m| m.len() <= 100 && (needle.is_empty() || m.to_ascii_lowercase().contains(&needle)))
+        .filter(|m| {
+            m.len() <= 100 && (needle.is_empty() || m.to_ascii_lowercase().contains(&needle))
+        })
         .take(25)
         .map(|m| CommandOptionChoice {
             name: m.clone(),

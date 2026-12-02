@@ -1,8 +1,8 @@
 use crate::core::Context as TwilightContext;
 use crate::pagination::SkinListPagination;
+use crate::util::InteractionCommandExt;
 use crate::util::builder::MessageBuilder;
 use crate::util::interaction::InteractionCommand;
-use crate::util::InteractionCommandExt;
 use eyre::Result;
 use std::sync::Arc;
 
@@ -11,7 +11,9 @@ pub async fn list(ctx: Arc<TwilightContext>, command: InteractionCommand) -> Res
         .skin_list()
         .get()?
         .iter()
-        .map(|skin| crate::util::str::percent_decode_utf8(&skin.to_string_lossy()).replace('_', " "))
+        .map(|skin| {
+            crate::util::str::percent_decode_utf8(&skin.to_string_lossy()).replace('_', " ")
+        })
         .collect();
 
     if skins.is_empty() {

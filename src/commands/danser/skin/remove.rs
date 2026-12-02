@@ -6,10 +6,8 @@ use tokio::fs;
 use crate::{
     core::{BotConfig, Context},
     util::{
-        builder::MessageBuilder,
-        constants::GENERAL_ISSUE,
+        InteractionCommandExt, builder::MessageBuilder, constants::GENERAL_ISSUE,
         interaction::InteractionCommand,
-        InteractionCommandExt,
     },
 };
 

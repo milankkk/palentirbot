@@ -12,7 +12,7 @@ use tiny_skia::{
 };
 
 use super::{
-    beatmap::{HitObjectKind, ParsedBeatmap, Point, PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH},
+    beatmap::{HitObjectKind, PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH, ParsedBeatmap, Point},
     simulate::{ClickEvent, MissRecord, ReplayFrame},
 };
 
@@ -69,9 +69,8 @@ pub fn render_miss_png(
     let min_y = miss.y - half;
     let px_per_osu = size as f32 / view_span;
 
-    let to_px = |p: Point| -> (f32, f32) {
-        ((p.x - min_x) * px_per_osu, (p.y - min_y) * px_per_osu)
-    };
+    let to_px =
+        |p: Point| -> (f32, f32) { ((p.x - min_x) * px_per_osu, (p.y - min_y) * px_per_osu) };
     let in_bounds = |p: Point, margin: f32| -> bool {
         p.x >= min_x - margin
             && p.x <= min_x + view_span + margin
@@ -117,7 +116,8 @@ pub fn render_miss_png(
         if matches!(obj.kind, HitObjectKind::Spinner) {
             continue;
         }
-        let overlaps_window = obj.start_time <= focus_t + max_dt && obj.end_time >= focus_t - max_dt;
+        let overlaps_window =
+            obj.start_time <= focus_t + max_dt && obj.end_time >= focus_t - max_dt;
         if overlaps_window
             && (in_bounds(Point::new(obj.x, obj.y), map.radius * 1.5)
                 || in_bounds(Point::new(obj.end_x, obj.end_y), map.radius * 1.5))
@@ -197,7 +197,10 @@ pub fn render_miss_png(
         stroke_circle(&mut pixmap, cx, cy, r_px, 1.5, border_col);
 
         // If this is a sliderbreak on a mid-slider tick, also mark the exact sliderbreak tick!
-        if is_focus && miss.is_sliderbreak && Point::new(miss.x, miss.y).dist(Point::new(obj.x, obj.y)) > 2.0 {
+        if is_focus
+            && miss.is_sliderbreak
+            && Point::new(miss.x, miss.y).dist(Point::new(obj.x, obj.y)) > 2.0
+        {
             let (tx, ty) = to_px(Point::new(miss.x, miss.y));
             stroke_circle(
                 &mut pixmap,
@@ -207,7 +210,13 @@ pub fn render_miss_png(
                 1.5,
                 Color::from_rgba8(235, 203, 139, 150),
             );
-            fill_circle(&mut pixmap, tx, ty, 5.0, Color::from_rgba8(235, 203, 139, 240));
+            fill_circle(
+                &mut pixmap,
+                tx,
+                ty,
+                5.0,
+                Color::from_rgba8(235, 203, 139, 240),
+            );
         }
     }
 
@@ -236,7 +245,15 @@ pub fn render_miss_png(
             dist_since_arrow += seg_osu;
             if dist_since_arrow >= 12.0 && dt_abs > 50.0 && seg_osu > 0.5 {
                 dist_since_arrow = 0.0;
-                draw_arrowhead(&mut pixmap, ax, ay, bx, by, 4.5 * px_per_osu.clamp(1.0, 1.6), col);
+                draw_arrowhead(
+                    &mut pixmap,
+                    ax,
+                    ay,
+                    bx,
+                    by,
+                    4.5 * px_per_osu.clamp(1.0, 1.6),
+                    col,
+                );
             }
         }
     }
@@ -251,7 +268,14 @@ pub fn render_miss_png(
         }
         let col = timing_color((c.time - focus_t).abs(), map, opts.dark_mode);
         let (cx, cy) = to_px(pt);
-        stroke_circle(&mut pixmap, cx, cy, (3.2 * px_per_osu).clamp(4.0, 9.0), 2.0, col);
+        stroke_circle(
+            &mut pixmap,
+            cx,
+            cy,
+            (3.2 * px_per_osu).clamp(4.0, 9.0),
+            2.0,
+            col,
+        );
     }
 
     // 6. Red perfect-timing interpolated cursor dot at t = miss.time
@@ -288,13 +312,36 @@ pub fn render_miss_png(
     let map_label = if let Some(t) = title_override {
         truncate_chars(t, 54)
     } else {
-        truncate_chars(&format!("{} - {} [{}]", map.artist, map.title, map.version), 54)
+        truncate_chars(
+            &format!("{} - {} [{}]", map.artist, map.title, map.version),
+            54,
+        )
     };
-    let kind_lbl = if miss.is_sliderbreak { "Sliderbreak" } else { "Miss" };
+    let kind_lbl = if miss.is_sliderbreak {
+        "Sliderbreak"
+    } else {
+        "Miss"
+    };
     let counter_line = format!("{kind_lbl} {} of {}", miss.miss_index + 1, total_misses);
 
-    draw_text_with_shadow(&mut pixmap, &map_label, 10.0, 22.0, 15.0, text_col, opts.dark_mode);
-    draw_text_with_shadow(&mut pixmap, &counter_line, 10.0, 41.0, 14.0, dim_col, opts.dark_mode);
+    draw_text_with_shadow(
+        &mut pixmap,
+        &map_label,
+        10.0,
+        22.0,
+        15.0,
+        text_col,
+        opts.dark_mode,
+    );
+    draw_text_with_shadow(
+        &mut pixmap,
+        &counter_line,
+        10.0,
+        41.0,
+        14.0,
+        dim_col,
+        opts.dark_mode,
+    );
 
     // Bottom-left: Timestamp
     let time_line = format!("Time: {}", format_timestamp_ms(miss.display_time_ms));
@@ -313,7 +360,11 @@ pub fn render_miss_png(
     let click_line = match (miss.closest_click_ms, miss.closest_distance_off) {
         (Some(ms), Some(dist)) if dist > 0.05 => {
             let dir = if ms < 0.0 { "early" } else { "late" };
-            format!("Closest click: {:.0}ms {dir}, {:.1} units off", ms.abs(), dist)
+            format!(
+                "Closest click: {:.0}ms {dir}, {:.1} units off",
+                ms.abs(),
+                dist
+            )
         }
         (Some(ms), _) => {
             let dir = if ms < 0.0 { "early" } else { "late" };
@@ -380,7 +431,13 @@ fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: Color) {
         let mut paint = Paint::default();
         paint.set_color(color);
         paint.anti_alias = true;
-        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 }
 
@@ -473,7 +530,11 @@ fn draw_text_with_shadow(
     rgb: (u8, u8, u8),
     dark_mode: bool,
 ) {
-    let shadow = if dark_mode { (0, 0, 0) } else { (255, 255, 255) };
+    let shadow = if dark_mode {
+        (0, 0, 0)
+    } else {
+        (255, 255, 255)
+    };
     draw_text_raw(pixmap, text, x + 1.0, y + 1.0, size_px, shadow, 190);
     draw_text_raw(pixmap, text, x, y, size_px, rgb, 255);
 }
@@ -500,10 +561,8 @@ fn draw_text_raw(
         if let Some(p) = prev {
             caret_x += scaled.kern(p, gid);
         }
-        let glyph = gid.with_scale_and_position(
-            PxScale::from(size_px),
-            ab_glyph::point(caret_x, baseline_y),
-        );
+        let glyph = gid
+            .with_scale_and_position(PxScale::from(size_px), ab_glyph::point(caret_x, baseline_y));
         if let Some(outlined) = f.outline_glyph(glyph) {
             let bounds = outlined.px_bounds();
             let ox = bounds.min.x.floor() as i32;

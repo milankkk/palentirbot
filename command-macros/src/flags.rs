@@ -1,8 +1,8 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{
-    parse::{Parse, ParseStream},
     Attribute, Ident, Result, Token,
+    parse::{Parse, ParseStream},
 };
 
 pub struct Flags {

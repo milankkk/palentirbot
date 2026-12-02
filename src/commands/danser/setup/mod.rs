@@ -9,17 +9,17 @@ use twilight_interactions::command::{CommandOption, CreateOption};
 use twilight_model::id::marker::ChannelMarker;
 use twilight_model::{
     guild::Permissions,
-    id::{marker::GuildMarker, Id},
+    id::{Id, marker::GuildMarker},
 };
 
 use crate::{
-    util::{interaction::InteractionCommand, InteractionCommandExt},
     Context,
+    util::{InteractionCommandExt, interaction::InteractionCommand},
 };
 
+use self::view::*;
 #[cfg(feature = "ai")]
 use self::{aichannel::*, prevent::*};
-use self::view::*;
 
 #[cfg(feature = "ai")]
 mod aichannel;
@@ -105,7 +105,9 @@ pub enum SetupPrevent {
 pub struct SetupPreventAi {
     /// Block or allow AI (omit to toggle)
     pub mode: Option<PreventAiMode>,
-    #[command(channel_types = "guild_text guild_announcement guild_forum guild_public_thread guild_private_thread")]
+    #[command(
+        channel_types = "guild_text guild_announcement guild_forum guild_public_thread guild_private_thread"
+    )]
     /// Target channel (defaults to the current channel)
     pub channel: Option<Id<ChannelMarker>>,
 }

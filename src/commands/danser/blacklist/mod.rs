@@ -6,7 +6,7 @@ use twilight_interactions::command::{CommandModel, CreateCommand};
 
 use crate::{
     core::Context,
-    util::{interaction::InteractionCommand, InteractionCommandExt},
+    util::{InteractionCommandExt, interaction::InteractionCommand},
 };
 
 use self::server::{add, remove};

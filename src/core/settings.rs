@@ -4,8 +4,8 @@ use flurry::HashMap as FlurryMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use twilight_model::id::{
-    marker::{ChannelMarker, GuildMarker},
     Id,
+    marker::{ChannelMarker, GuildMarker},
 };
 
 use crate::util::hasher::IntBuildHasher;
@@ -39,13 +39,13 @@ mod servers {
     };
 
     use serde::{
+        Deserialize, Deserializer, Serialize, Serializer,
         de::{SeqAccess, Visitor},
         ser::{SerializeSeq, SerializeStruct},
-        Deserialize, Deserializer, Serialize, Serializer,
     };
     use twilight_model::id::{
-        marker::{ChannelMarker, GuildMarker},
         Id,
+        marker::{ChannelMarker, GuildMarker},
     };
 
     use crate::util::hasher::IntBuildHasher;
@@ -244,8 +244,16 @@ pub enum RenderQuality {
 impl RenderQuality {
     pub const fn dimensions(self) -> (i32, i32, i32) {
         match self {
-            Self::Hd720p60 => (RECORDING_720P_WIDTH, RECORDING_720P_HEIGHT, LOCKED_RECORDING_FPS),
-            Self::HdPlus900p60 => (RECORDING_900P_WIDTH, RECORDING_900P_HEIGHT, LOCKED_RECORDING_FPS),
+            Self::Hd720p60 => (
+                RECORDING_720P_WIDTH,
+                RECORDING_720P_HEIGHT,
+                LOCKED_RECORDING_FPS,
+            ),
+            Self::HdPlus900p60 => (
+                RECORDING_900P_WIDTH,
+                RECORDING_900P_HEIGHT,
+                LOCKED_RECORDING_FPS,
+            ),
             Self::FullHd1080p60 => (
                 RECORDING_1080P_WIDTH,
                 RECORDING_1080P_HEIGHT,
@@ -330,7 +338,9 @@ impl DanserSettings {
 
     /// Clamp recording quality to the highest tier permitted by `can_use_hd_plus`.
     pub fn clamp_render_quality(&mut self, can_use_hd_plus: bool) {
-        let effective = self.current_render_quality().cap_for_entitlement(can_use_hd_plus);
+        let effective = self
+            .current_render_quality()
+            .cap_for_entitlement(can_use_hd_plus);
         self.apply_render_quality(effective);
     }
 
@@ -379,12 +389,26 @@ impl DanserSettings {
         }
         self.gameplay.results_screen_time = self.gameplay.results_screen_time.clamp(0, 15);
         self.gameplay.pp_counter.decimals = self.gameplay.pp_counter.decimals.clamp(0, 3);
-        self.gameplay.hit_error_meter.unstable_rate_decimals =
-            self.gameplay.hit_error_meter.unstable_rate_decimals.clamp(0, 3);
-        self.gameplay.aim_error_meter.unstable_rate_decimals =
-            self.gameplay.aim_error_meter.unstable_rate_decimals.clamp(0, 3);
-        clamp_finite(&mut self.gameplay.hit_error_meter.point_fade_out_time, 0.0, 30.0);
-        clamp_finite(&mut self.gameplay.aim_error_meter.point_fade_out_time, 0.0, 30.0);
+        self.gameplay.hit_error_meter.unstable_rate_decimals = self
+            .gameplay
+            .hit_error_meter
+            .unstable_rate_decimals
+            .clamp(0, 3);
+        self.gameplay.aim_error_meter.unstable_rate_decimals = self
+            .gameplay
+            .aim_error_meter
+            .unstable_rate_decimals
+            .clamp(0, 3);
+        clamp_finite(
+            &mut self.gameplay.hit_error_meter.point_fade_out_time,
+            0.0,
+            30.0,
+        );
+        clamp_finite(
+            &mut self.gameplay.aim_error_meter.point_fade_out_time,
+            0.0,
+            30.0,
+        );
         clamp_finite(&mut self.gameplay.strain_graph.width, 10.0, 1000.0);
         clamp_finite(&mut self.gameplay.strain_graph.height, 10.0, 1000.0);
         self.gameplay.hit_counter.font_scale = self.gameplay.hit_counter.font_scale.clamp(1, 500);
@@ -434,14 +458,23 @@ impl DanserSettings {
         clamp_finite(&mut self.playfield.background.triangles.density, 0.0, 5.0);
         clamp_finite(&mut self.playfield.background.triangles.scale, 0.1, 5.0);
 
-        self.audio.linux_unix.bass_playback_buffer_length =
-            self.audio.linux_unix.bass_playback_buffer_length.clamp(10, 500);
-        self.audio.linux_unix.bass_device_buffer_length =
-            self.audio.linux_unix.bass_device_buffer_length.clamp(10, 500);
+        self.audio.linux_unix.bass_playback_buffer_length = self
+            .audio
+            .linux_unix
+            .bass_playback_buffer_length
+            .clamp(10, 500);
+        self.audio.linux_unix.bass_device_buffer_length = self
+            .audio
+            .linux_unix
+            .bass_device_buffer_length
+            .clamp(10, 500);
         self.audio.linux_unix.bass_update_period =
             self.audio.linux_unix.bass_update_period.clamp(1, 100);
-        self.audio.linux_unix.bass_device_update_period =
-            self.audio.linux_unix.bass_device_update_period.clamp(1, 100);
+        self.audio.linux_unix.bass_device_update_period = self
+            .audio
+            .linux_unix
+            .bass_device_update_period
+            .clamp(1, 100);
 
         self.objects.colors.combo_colors.truncate(16);
         self.normalize_current_skin();
@@ -526,8 +559,11 @@ impl DanserSettings {
         self.recording.libmp3lame.additional_options.clear();
         self.recording.libopus.additional_options.clear();
         self.recording.flac.additional_options.clear();
-        self.recording.motion_blur.oversample_multiplier =
-            self.recording.motion_blur.oversample_multiplier.clamp(1, 16);
+        self.recording.motion_blur.oversample_multiplier = self
+            .recording
+            .motion_blur
+            .oversample_multiplier
+            .clamp(1, 16);
         self.recording.motion_blur.blend_frames =
             self.recording.motion_blur.blend_frames.clamp(1, 64);
 
@@ -1535,7 +1571,10 @@ mod tests {
         assert!(settings.matches_render_quality(RenderQuality::FullHd1080p60));
         assert_eq!(settings.recording.frame_width, RECORDING_1080P_WIDTH);
         assert_eq!(settings.recording.frame_height, RECORDING_1080P_HEIGHT);
-        assert_eq!(RenderQuality::from_code("1080p"), Some(RenderQuality::FullHd1080p60));
+        assert_eq!(
+            RenderQuality::from_code("1080p"),
+            Some(RenderQuality::FullHd1080p60)
+        );
         settings.clamp_render_quality(false);
         assert!(settings.matches_render_quality(RenderQuality::Hd720p60));
         assert_eq!(settings.skin.current_skin, "roundtable2026_lite");

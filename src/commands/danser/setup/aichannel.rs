@@ -4,10 +4,10 @@ use eyre::Result;
 
 use crate::{
     core::Context,
-    util::{builder::MessageBuilder, interaction::InteractionCommand, InteractionCommandExt},
+    util::{InteractionCommandExt, builder::MessageBuilder, interaction::InteractionCommand},
 };
 
-use super::{require_guild_admin, SetupAiChannel};
+use super::{SetupAiChannel, require_guild_admin};
 
 /// Configure a dedicated channel where messages trigger the AI without needing a prefix.
 pub async fn aichannel(

@@ -3,8 +3,8 @@ use std::{
     hash::{BuildHasher, Hasher},
     path::PathBuf,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc,
+        atomic::{AtomicU64, Ordering},
     },
 };
 
@@ -26,16 +26,16 @@ use crate::{
         },
     },
     core::{
+        BotConfig, Context,
         analyzer::{
             analyze_osr_bytes as core_analyze_osr_bytes,
             analyze_score_ref as core_analyze_score_ref, get_cached_session, is_valid_session_id,
         },
         replay_queue::{
-            is_lazer_replay, RenderOptions, ReplayData, ReplaySlim, TimePoints, WebJobHandle,
-            WebJobState,
+            RenderOptions, ReplayData, ReplaySlim, TimePoints, WebJobHandle, WebJobState,
+            is_lazer_replay,
         },
         settings::{DanserSettings, RenderQuality},
-        BotConfig, Context,
     },
     util::fs::write_json_atomic,
 };
@@ -122,18 +122,19 @@ impl WebBackendHost for WebHost<'_> {
             let mut beatmap_url: Option<String> = None;
 
             if let Some(ref hash) = slim.beatmap_hash
-                && let Ok(map) = crate::osu_call!(self.0, |osu| osu.beatmap().checksum(hash)) {
-                    beatmap_id = Some(map.map_id);
-                    mapset_id = Some(map.mapset_id);
-                    stars = Some((f64::from(map.stars) * 100.0).round() / 100.0);
-                    map_max_combo = map.max_combo;
-                    beatmap_url = Some(format!("https://osu.ppy.sh/b/{}", map.map_id));
-                    if let Some(ref ms) = map.mapset {
-                        map_title = Some(format!("{} - {} [{}]", ms.artist, ms.title, map.version));
-                    } else {
-                        map_title = Some(map.version);
-                    }
+                && let Ok(map) = crate::osu_call!(self.0, |osu| osu.beatmap().checksum(hash))
+            {
+                beatmap_id = Some(map.map_id);
+                mapset_id = Some(map.mapset_id);
+                stars = Some((f64::from(map.stars) * 100.0).round() / 100.0);
+                map_max_combo = map.max_combo;
+                beatmap_url = Some(format!("https://osu.ppy.sh/b/{}", map.map_id));
+                if let Some(ref ms) = map.mapset {
+                    map_title = Some(format!("{} - {} [{}]", ms.artist, ms.title, map.version));
+                } else {
+                    map_title = Some(map.version);
                 }
+            }
 
             Ok(serde_json::json!({
                 "filename": filename,
@@ -195,8 +196,9 @@ impl WebBackendHost for WebHost<'_> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && *s != "0")
             {
-                Some(s) => TimePoints::parse_single(s)
-                    .map_err(|msg| (400, format!("End time: {msg}")))?,
+                Some(s) => {
+                    TimePoints::parse_single(s).map_err(|msg| (400, format!("End time: {msg}")))?
+                }
                 None => 0,
             };
             if end_secs > 0 && end_secs <= start_secs {
@@ -227,12 +229,12 @@ impl WebBackendHost for WebHost<'_> {
             })?;
 
             if let Some(ref raw_json) = input.raw_settings_json
-                && !raw_json.trim().is_empty() {
-                    let uploaded: DanserSettings = serde_json::from_str(raw_json).map_err(|err| {
-                        (400, format!("Invalid imported Danser JSON: {err}"))
-                    })?;
-                    danser_settings.merge_sanitized_user_settings(uploaded);
-                }
+                && !raw_json.trim().is_empty()
+            {
+                let uploaded: DanserSettings = serde_json::from_str(raw_json)
+                    .map_err(|err| (400, format!("Invalid imported Danser JSON: {err}")))?;
+                danser_settings.merge_sanitized_user_settings(uploaded);
+            }
 
             if let Some(ref ws) = input.settings {
                 apply_web_settings_to_danser(ws, ctx, &mut danser_settings, input.can_use_900p)

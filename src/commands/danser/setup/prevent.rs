@@ -4,10 +4,10 @@ use eyre::Result;
 
 use crate::{
     core::Context,
-    util::{builder::MessageBuilder, interaction::InteractionCommand, InteractionCommandExt},
+    util::{InteractionCommandExt, builder::MessageBuilder, interaction::InteractionCommand},
 };
 
-use super::{require_guild_admin, PreventAiMode, SetupPreventAi};
+use super::{PreventAiMode, SetupPreventAi, require_guild_admin};
 
 /// Block or re-enable all AI commands and passive AI triggers in a channel (and its threads).
 pub async fn prevent_ai(
@@ -33,36 +33,37 @@ pub async fn prevent_ai(
 
     let target_channel = args.channel.unwrap_or(command.channel_id);
 
-    let (now_blocked, changed, cleared_ai_channel) = match ctx.upsert_guild_settings(guild_id, |s| {
-        let should_block = match args.mode {
-            Some(PreventAiMode::Block) => true,
-            Some(PreventAiMode::Allow) => false,
-            None => !s.no_ai_channels.contains(&target_channel),
-        };
-
-        if should_block {
-            let inserted = s.no_ai_channels.insert(target_channel);
-            let cleared = if s.ai_channel == Some(target_channel) {
-                s.ai_channel = None;
-                true
-            } else {
-                false
+    let (now_blocked, changed, cleared_ai_channel) =
+        match ctx.upsert_guild_settings(guild_id, |s| {
+            let should_block = match args.mode {
+                Some(PreventAiMode::Block) => true,
+                Some(PreventAiMode::Allow) => false,
+                None => !s.no_ai_channels.contains(&target_channel),
             };
-            (true, inserted, cleared)
-        } else {
-            let removed = s.no_ai_channels.remove(&target_channel);
-            (false, removed, false)
-        }
-    }) {
-        Ok(res) => res,
-        Err(err) => {
-            tracing::warn!(?err, "failed to save no_ai_channels setting");
-            let _ = command
-                .error_callback(&ctx, "Failed to update server settings.", true)
-                .await;
-            return Err(err);
-        }
-    };
+
+            if should_block {
+                let inserted = s.no_ai_channels.insert(target_channel);
+                let cleared = if s.ai_channel == Some(target_channel) {
+                    s.ai_channel = None;
+                    true
+                } else {
+                    false
+                };
+                (true, inserted, cleared)
+            } else {
+                let removed = s.no_ai_channels.remove(&target_channel);
+                (false, removed, false)
+            }
+        }) {
+            Ok(res) => res,
+            Err(err) => {
+                tracing::warn!(?err, "failed to save no_ai_channels setting");
+                let _ = command
+                    .error_callback(&ctx, "Failed to update server settings.", true)
+                    .await;
+                return Err(err);
+            }
+        };
 
     let mut content = match (now_blocked, changed) {
         (true, true) => format!(

@@ -7,15 +7,15 @@ use tracing_appender::{
     rolling,
 };
 use tracing_subscriber::{
+    EnvFilter, Layer as _,
     fmt::{
+        FmtContext, FormatEvent, FormatFields, Layer,
         format::Writer,
         time::{FormatTime, UtcTime},
-        FmtContext, FormatEvent, FormatFields, Layer,
     },
     layer::SubscriberExt,
     registry::LookupSpan,
     util::SubscriberInitExt,
-    EnvFilter, Layer as _,
 };
 
 pub fn init() -> Option<WorkerGuard> {

@@ -6,7 +6,7 @@ use twilight_interactions::command::CreateCommand;
 
 use crate::{
     core::Context,
-    util::{builder::MessageBuilder, interaction::InteractionCommand, InteractionCommandExt},
+    util::{InteractionCommandExt, builder::MessageBuilder, interaction::InteractionCommand},
 };
 
 #[derive(CreateCommand, SlashCommand)]

@@ -15,37 +15,37 @@ use rosu_v2::prelude::{GameMode, Grade};
 use twilight_interactions::command::{CommandModel, CommandOption, CreateCommand, CreateOption};
 use twilight_model::{
     channel::{
-        message::{component::ButtonStyle, Component},
         Attachment, Message,
+        message::{Component, component::ButtonStyle},
     },
     http::attachment::Attachment as HttpAttachment,
     id::{
-        marker::{ChannelMarker, GuildMarker, MessageMarker, UserMarker},
         Id,
+        marker::{ChannelMarker, GuildMarker, MessageMarker, UserMarker},
     },
 };
 
 use crate::{
     commands::danser::render_score::{
-        check_render_access, check_user_queue_limit, enqueue_replay_in_channel,
-        parse_osu_score_ref, render_score_from_message, sanitize_filename, EmbedRenderOutcome,
-        ParsedScoreUrl,
+        EmbedRenderOutcome, ParsedScoreUrl, check_render_access, check_user_queue_limit,
+        enqueue_replay_in_channel, parse_osu_score_ref, render_score_from_message,
+        sanitize_filename,
     },
     core::{
+        BotConfig, Context,
         analyzer::{
-            analyze_osr_bytes, analyze_score_ref, fail::FailKind, get_cached_session,
-            public_analyzer_base_url, render_png::format_timestamp_ms, CachedAnalysis,
+            CachedAnalysis, analyze_osr_bytes, analyze_score_ref, fail::FailKind,
+            get_cached_session, public_analyzer_base_url, render_png::format_timestamp_ms,
         },
         commands::checks::check_authority_with_perms,
         events::interaction::spawn_interaction_component_expiry,
-        replay_queue::{is_lazer_replay, RenderOptions, ReplayData, ReplaySlim},
-        BotConfig, Context,
+        replay_queue::{RenderOptions, ReplayData, ReplaySlim, is_lazer_replay},
     },
     database::BlacklistHit,
     util::{
-        builder::{action_row, button, button_disabled, link_button, EmbedBuilder, MessageBuilder},
-        interaction::{InteractionCommand, InteractionComponent},
         Authored, ChannelExt, ComponentExt, InteractionCommandExt,
+        builder::{EmbedBuilder, MessageBuilder, action_row, button, button_disabled, link_button},
+        interaction::{InteractionCommand, InteractionComponent},
     },
 };
 
@@ -98,7 +98,11 @@ fn store_pending_prompt(id: String, prompt: PendingOsrPrompt) {
     }
     let incoming_len = prompt.osr_bytes.len();
     while guard.len() >= MAX_PENDING_PROMPTS
-        || guard.values().map(|v| v.osr_bytes.len()).sum::<usize>().saturating_add(incoming_len)
+        || guard
+            .values()
+            .map(|v| v.osr_bytes.len())
+            .sum::<usize>()
+            .saturating_add(incoming_len)
             > MAX_PENDING_PROMPT_TOTAL_BYTES
     {
         if let Some(old_k) = guard
@@ -189,7 +193,12 @@ pub async fn slash_miss(ctx: Arc<Context>, mut command: InteractionCommand) -> R
             Ok(bytes) => analyze_osr_bytes(&ctx, bytes, att.filename.clone()).await,
             Err(e) => Err(e),
         }
-    } else if let Some(url_str) = args.score_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    } else if let Some(url_str) = args
+        .score_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         match parse_osu_score_ref(url_str) {
             Some(sr) => analyze_score_ref(&ctx, sr).await,
             None => Err("Could not parse osu! score URL or ID.".to_owned()),
@@ -253,7 +262,9 @@ pub async fn handle_prefix_miss(ctx: Arc<Context>, msg: &Message, args_str: &str
                 let _ = ctx
                     .http
                     .update_message(sent.channel_id, sent.id)
-                    .embeds(Some(slice::from_ref(&EmbedBuilder::new().description(err_msg).build())))
+                    .embeds(Some(slice::from_ref(
+                        &EmbedBuilder::new().description(err_msg).build(),
+                    )))
                     .await;
             } else {
                 let _ = msg.error(&ctx, err_msg).await;
@@ -266,7 +277,11 @@ pub async fn handle_prefix_miss(ctx: Arc<Context>, msg: &Message, args_str: &str
 /// (without an explicit command), ask whether to run Miss Analyzer or Render Replay.
 /// Returns `true` if a `.osr` attachment was handled.
 pub async fn maybe_handle_passive_osr_upload(ctx: Arc<Context>, msg: &Message) -> bool {
-    let Some(att) = msg.attachments.iter().find(|a| is_osr_filename(&a.filename)) else {
+    let Some(att) = msg
+        .attachments
+        .iter()
+        .find(|a| is_osr_filename(&a.filename))
+    else {
         return false;
     };
 
@@ -361,8 +376,16 @@ pub async fn maybe_handle_passive_osr_upload(ctx: Arc<Context>, msg: &Message) -
         .build();
 
     let row = action_row(vec![
-        button(format!("anl_miss:{prompt_id}"), "🎯 Miss Analyzer", ButtonStyle::Primary),
-        button(format!("anl_render:{prompt_id}"), "🎬 Render Replay", ButtonStyle::Success),
+        button(
+            format!("anl_miss:{prompt_id}"),
+            "🎯 Miss Analyzer",
+            ButtonStyle::Primary,
+        ),
+        button(
+            format!("anl_render:{prompt_id}"),
+            "🎬 Render Replay",
+            ButtonStyle::Success,
+        ),
         button(
             format!("anl_dismiss:{prompt_id}:{}", msg.author.id.get()),
             "Dismiss",
@@ -389,7 +412,10 @@ pub async fn maybe_handle_passive_osr_upload(ctx: Arc<Context>, msg: &Message) -
     let sent_channel = sent.channel_id;
     let sent_id = sent.id;
     tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(PENDING_PROMPT_TTL_SECS as u64)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(
+            PENDING_PROMPT_TTL_SECS as u64,
+        ))
+        .await;
         if remove_pending_prompt_if_present(&prompt_id_exp) {
             let _ = ctx_exp
                 .http
@@ -433,7 +459,10 @@ pub async fn handle_prompt_button(
             .or(encoded_owner);
         if !is_admin && owner_id != Some(clicker) {
             component
-                .ephemeral_text(&ctx, "Only the user who uploaded this replay can dismiss it.")
+                .ephemeral_text(
+                    &ctx,
+                    "Only the user who uploaded this replay can dismiss it.",
+                )
                 .await?;
             return Ok(());
         }
@@ -458,13 +487,19 @@ pub async fn handle_prompt_button(
         .is_none();
         let Some(peeked) = get_pending_prompt(prompt_id) else {
             component
-                .ephemeral_text(&ctx, "This replay prompt has expired. Please re-upload the `.osr` file.")
+                .ephemeral_text(
+                    &ctx,
+                    "This replay prompt has expired. Please re-upload the `.osr` file.",
+                )
                 .await?;
             return Ok(());
         };
         if clicker != peeked.owner_id && !is_admin {
             component
-                .ephemeral_text(&ctx, "Only the user who uploaded this replay can trigger this.")
+                .ephemeral_text(
+                    &ctx,
+                    "Only the user who uploaded this replay can trigger this.",
+                )
                 .await?;
             return Ok(());
         }
@@ -476,13 +511,19 @@ pub async fn handle_prompt_button(
             Ok(p) => p,
             Err("forbidden") => {
                 component
-                    .ephemeral_text(&ctx, "Only the user who uploaded this replay can trigger this.")
+                    .ephemeral_text(
+                        &ctx,
+                        "Only the user who uploaded this replay can trigger this.",
+                    )
                     .await?;
                 return Ok(());
             }
             Err(_) => {
                 component
-                    .ephemeral_text(&ctx, "This replay prompt has expired. Please re-upload the `.osr` file.")
+                    .ephemeral_text(
+                        &ctx,
+                        "This replay prompt has expired. Please re-upload the `.osr` file.",
+                    )
                     .await?;
                 return Ok(());
             }
@@ -528,13 +569,19 @@ pub async fn handle_prompt_button(
         .is_none();
         let Some(peeked) = get_pending_prompt(prompt_id) else {
             component
-                .ephemeral_text(&ctx, "This replay prompt has expired. Please re-upload the `.osr` file.")
+                .ephemeral_text(
+                    &ctx,
+                    "This replay prompt has expired. Please re-upload the `.osr` file.",
+                )
                 .await?;
             return Ok(());
         };
         if clicker != peeked.owner_id && !is_admin {
             component
-                .ephemeral_text(&ctx, "Only the user who uploaded this replay can trigger this.")
+                .ephemeral_text(
+                    &ctx,
+                    "Only the user who uploaded this replay can trigger this.",
+                )
                 .await?;
             return Ok(());
         }
@@ -550,13 +597,19 @@ pub async fn handle_prompt_button(
             Ok(p) => p,
             Err("forbidden") => {
                 component
-                    .ephemeral_text(&ctx, "Only the user who uploaded this replay can trigger this.")
+                    .ephemeral_text(
+                        &ctx,
+                        "Only the user who uploaded this replay can trigger this.",
+                    )
                     .await?;
                 return Ok(());
             }
             Err(_) => {
                 component
-                    .ephemeral_text(&ctx, "This replay prompt has expired. Please re-upload the `.osr` file.")
+                    .ephemeral_text(
+                        &ctx,
+                        "This replay prompt has expired. Please re-upload the `.osr` file.",
+                    )
                     .await?;
                 return Ok(());
             }
@@ -574,9 +627,16 @@ pub async fn handle_prompt_button(
 
         let mut replay_file = BotConfig::get().paths.downloads();
         let safe_name = sanitize_filename(&prompt.filename);
-        let raw_stem = safe_name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&safe_name);
+        let raw_stem = safe_name
+            .rsplit_once('.')
+            .map(|(s, _)| s)
+            .unwrap_or(&safe_name);
         let clamped_stem = crate::core::replay_queue::process::clamp_utf8_bytes(raw_stem, 72);
-        let stem = if clamped_stem.is_empty() { "replay" } else { clamped_stem };
+        let stem = if clamped_stem.is_empty() {
+            "replay"
+        } else {
+            clamped_stem
+        };
         replay_file.push(format!("{}_{stem}.osr", component.id));
 
         if let Err(err) = tokio::fs::write(&replay_file, &prompt.osr_bytes).await {
@@ -597,10 +657,13 @@ pub async fn handle_prompt_button(
             RenderOptions::default(),
         );
 
-        let queued = enqueue_replay_in_channel(Arc::clone(&ctx), prompt.channel_id, data, None).await;
+        let queued =
+            enqueue_replay_in_channel(Arc::clone(&ctx), prompt.channel_id, data, None).await;
         if queued {
             let queued_embed = EmbedBuilder::new()
-                .description(format!("🎬 Render requested by <@{clicker}> — added to queue!"))
+                .description(format!(
+                    "🎬 Render requested by <@{clicker}> — added to queue!"
+                ))
                 .build();
             let _ = component
                 .callback(
@@ -730,7 +793,8 @@ async fn resolve_and_analyze_player_score(
     kind: MissScoreKind,
     index_1based: usize,
 ) -> std::result::Result<Arc<CachedAnalysis>, String> {
-    let osu_user_id: u32 = if let Some(raw_user) = user_arg.map(str::trim).filter(|s| !s.is_empty()) {
+    let osu_user_id: u32 = if let Some(raw_user) = user_arg.map(str::trim).filter(|s| !s.is_empty())
+    {
         if let Ok(uid) = raw_user.parse::<u32>() {
             uid
         } else {
@@ -769,7 +833,9 @@ async fn resolve_and_analyze_player_score(
     .map_err(|_| "Failed to fetch scores from the osu! API.".to_owned())?;
 
     let Some(score) = scores.get(index_1based.saturating_sub(1)) else {
-        return Err(format!("No osu!standard play found at index #{index_1based}."));
+        return Err(format!(
+            "No osu!standard play found at index #{index_1based}."
+        ));
     };
 
     analyze_score_ref(ctx, ParsedScoreUrl::Id(score.id)).await
@@ -781,7 +847,11 @@ async fn resolve_prefix_miss_source(
     args_str: &str,
 ) -> std::result::Result<Arc<CachedAnalysis>, String> {
     // 1. Direct .osr attachment
-    if let Some(att) = msg.attachments.iter().find(|a| is_osr_filename(&a.filename)) {
+    if let Some(att) = msg
+        .attachments
+        .iter()
+        .find(|a| is_osr_filename(&a.filename))
+    {
         let bytes = download_osr_attachment(ctx, att).await?;
         return analyze_osr_bytes(ctx, bytes, att.filename.clone()).await;
     }
@@ -794,7 +864,11 @@ async fn resolve_prefix_miss_source(
 
     // 3. Replied message (either .osr attachment or Bathbot/Owobot score embed)
     if let Some(replied) = msg.referenced_message.as_deref() {
-        if let Some(att) = replied.attachments.iter().find(|a| is_osr_filename(&a.filename)) {
+        if let Some(att) = replied
+            .attachments
+            .iter()
+            .find(|a| is_osr_filename(&a.filename))
+        {
             let bytes = download_osr_attachment(ctx, att).await?;
             return analyze_osr_bytes(ctx, bytes, att.filename.clone()).await;
         }
@@ -883,7 +957,10 @@ fn build_miss_embed_and_components(
     if p.misses.is_empty() {
         let status_line = match (p.replay.fail_kind, p.replay.fail_display_time_ms) {
             (FailKind::NormalFail, Some(t)) => {
-                format!("No misses recorded before fail at `{}`.", format_timestamp_ms(t))
+                format!(
+                    "No misses recorded before fail at `{}`.",
+                    format_timestamp_ms(t)
+                )
             }
             _ => "✅ **No misses or sliderbreaks detected!**".to_owned(),
         };
@@ -909,10 +986,7 @@ fn build_miss_embed_and_components(
         } else {
             "Miss Analyzer — Clean Play"
         };
-        let embed = EmbedBuilder::new()
-            .title(title)
-            .description(desc)
-            .build();
+        let embed = EmbedBuilder::new().title(title).description(desc).build();
         let row = action_row(vec![link_button("▶ Open Replay Analyzer", replay_url)]);
         return (embed, vec![row], None);
     }
@@ -923,7 +997,11 @@ fn build_miss_embed_and_components(
     let fname = format!("miss_{}_{}.png", idx + 1, if dark_mode { "d" } else { "l" });
     let png = analysis.render_miss_png_by_index(idx, dark_mode).ok();
 
-    let kind_lbl = if m.is_sliderbreak { "Sliderbreak" } else { "Miss" };
+    let kind_lbl = if m.is_sliderbreak {
+        "Sliderbreak"
+    } else {
+        "Miss"
+    };
     let click_info = match (m.closest_click_ms, m.closest_distance_off) {
         (Some(ms), Some(dist)) if dist > 0.05 => {
             format!("`{:+.0}ms` · `{:.1}px off`", ms, dist)
@@ -1007,13 +1085,21 @@ fn build_miss_embed_and_components(
     let mut ctrl_row: Vec<Component> = Vec::new();
     if total_pages > 1 {
         ctrl_row.push(button_disabled(
-            format!("anl_p:{}:{}:{dark_bit}", analysis.id, page.saturating_sub(1)),
+            format!(
+                "anl_p:{}:{}:{dark_bit}",
+                analysis.id,
+                page.saturating_sub(1)
+            ),
             "◀ Prev",
             ButtonStyle::Secondary,
             page == 0,
         ));
         ctrl_row.push(button_disabled(
-            format!("anl_p:{}:{}:{dark_bit}", analysis.id, (page + 1).min(total_pages - 1)),
+            format!(
+                "anl_p:{}:{}:{dark_bit}",
+                analysis.id,
+                (page + 1).min(total_pages - 1)
+            ),
             "Next ▶",
             ButtonStyle::Secondary,
             page + 1 >= total_pages,

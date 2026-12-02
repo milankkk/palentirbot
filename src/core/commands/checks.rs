@@ -1,8 +1,8 @@
 use twilight_model::{
     guild::Permissions,
     id::{
-        marker::{ChannelMarker, GuildMarker, UserMarker},
         Id,
+        marker::{ChannelMarker, GuildMarker, UserMarker},
     },
 };
 

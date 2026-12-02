@@ -5,9 +5,9 @@ use eyre::{ContextCompat, Result};
 use crate::{
     core::Context,
     util::{
+        Authored, ComponentExt, ModalExt,
         builder::{MessageBuilder, ModalBuilder},
         interaction::{InteractionComponent, InteractionModal},
-        Authored, ComponentExt, ModalExt,
     },
 };
 
@@ -135,9 +135,7 @@ pub async fn handle_pagination_custom(
 
 pub async fn handle_pagination_modal(ctx: Arc<Context>, modal: InteractionModal) -> Result<()> {
     let inputs = crate::util::interaction::modal_text_inputs(&modal.data);
-    let input = inputs
-        .first()
-        .context("missing input for page number")?;
+    let input = inputs.first().context("missing input for page number")?;
 
     let page: usize = if let Ok(n) = input.value.trim().parse() {
         n

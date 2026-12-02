@@ -1,14 +1,14 @@
 use std::{borrow::Cow, sync::Mutex};
 
 use eyre::{Context as _, Result};
-use twilight_model::id::{marker::GuildMarker, Id};
+use twilight_model::id::{Id, marker::GuildMarker};
 
 use crate::{
-    core::{
-        settings::{serialize_root_settings_with_override, Server},
-        BotConfig,
-    },
     Context,
+    core::{
+        BotConfig,
+        settings::{Server, serialize_root_settings_with_override},
+    },
 };
 
 static SETTINGS_FILE_LOCK: Mutex<()> = Mutex::new(());
@@ -51,12 +51,9 @@ impl Context {
             (server, output)
         };
 
-        let bytes = serialize_root_settings_with_override(
-            &self.root_settings.servers,
-            guild_id,
-            &server,
-        )
-        .context("failed to serialize root settings")?;
+        let bytes =
+            serialize_root_settings_with_override(&self.root_settings.servers, guild_id, &server)
+                .context("failed to serialize root settings")?;
 
         let path = BotConfig::get().paths.server_settings();
         let write_fn = || crate::util::fs::write_bytes_atomic_sync(&path, &bytes);

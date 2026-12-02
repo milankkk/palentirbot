@@ -4,7 +4,7 @@ use twilight_interactions::command::ApplicationCommandData;
 use twilight_model::application::command::Command as TwilightCommand;
 
 use crate::{
-    core::{commands::flags::CommandFlags, Context},
+    core::{Context, commands::flags::CommandFlags},
     util::interaction::InteractionCommand,
 };
 

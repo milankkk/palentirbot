@@ -6,8 +6,8 @@ use serde::Serialize;
 
 use super::{
     beatmap::{HitObject, HitObjectKind, ParsedBeatmap, Point},
-    fail::{detect_replay_fail_with_config, FailInfo, FailKind},
-    lazer::{decode_lzma_frames, decode_osr_frames, LazerRulesetConfig},
+    fail::{FailInfo, FailKind, detect_replay_fail_with_config},
+    lazer::{LazerRulesetConfig, decode_lzma_frames, decode_osr_frames},
 };
 
 pub const KEY_M1: u8 = 1;
@@ -263,12 +263,13 @@ pub(crate) fn extract_clicks_and_holds(frames: &[ReplayFrame]) -> ExtractedClick
         for bit_i in 0..4u8 {
             let mask = 1u8 << bit_i;
             if (eff_falling & mask) != 0
-                && let Some(t0) = key_down_time[bit_i as usize].take() {
-                    let dur = f.time - t0;
-                    if dur > 0.0 && dur < 10_000.0 {
-                        hold_spans.push((t0, f.time));
-                    }
+                && let Some(t0) = key_down_time[bit_i as usize].take()
+            {
+                let dur = f.time - t0;
+                if dur > 0.0 && dur < 10_000.0 {
+                    hold_spans.push((t0, f.time));
                 }
+            }
             if (eff_rising & mask) != 0 {
                 // Guard against phantom M1/M2 start if K1/K2 just released while raw M1/M2 trailed by 1 frame.
                 let phantom_m1 = mask == KEY_M1 && (prev_keys & KEY_K1) != 0;
@@ -476,7 +477,9 @@ pub fn simulate_replay_with_config(
         }
 
         // Advance search floor to ignore clicks well before this object's miss window
-        while click_cursor < clicks.len() && clicks[click_cursor].time < obj.start_time - miss_window {
+        while click_cursor < clicks.len()
+            && clicks[click_cursor].time < obj.start_time - miss_window
+        {
             click_cursor += 1;
         }
 
@@ -527,7 +530,8 @@ pub fn simulate_replay_with_config(
             if dt.abs() <= hit50 {
                 matched_click = Some(ci);
                 break;
-            } else if dt >= -miss_window && dt < -hit50 && matches!(obj.kind, HitObjectKind::Circle) {
+            } else if dt >= -miss_window && dt < -hit50 && matches!(obj.kind, HitObjectKind::Circle)
+            {
                 // Early miss inside 400ms notelock/miss window on a circle consumes the object as a miss
                 early_miss_click = Some(ci);
                 break;
@@ -629,9 +633,10 @@ pub fn simulate_replay_with_config(
                     hit_errors.push(err);
                 } else {
                     if let Some(cutoff) = normal_fail_cutoff
-                        && obj.start_time + hit50 > cutoff + 30.0 {
-                            break;
-                        }
+                        && obj.start_time + hit50 > cutoff + 30.0
+                    {
+                        break;
+                    }
                     // Missed slider head = sliderbreak at head! Snapshot combo BEFORE zeroing.
                     slider_broke_at = Some((obj.start_time, obj_pos, "Missed slider head", combo));
                 }
@@ -682,7 +687,8 @@ pub fn simulate_replay_with_config(
                 }
 
                 // Slider end check (36ms classic leniency; skip if slider tail lies past NormalFail cutoff)
-                let tail_check_t = (obj.end_time - 36.0).max(obj.start_time + (obj.end_time - obj.start_time) * 0.5);
+                let tail_check_t = (obj.end_time - 36.0)
+                    .max(obj.start_time + (obj.end_time - obj.start_time) * 0.5);
                 if normal_fail_cutoff.is_none_or(|cutoff| tail_check_t <= cutoff + 15.0) {
                     parts_total += 1;
                     let tail_pos = obj.slider_pos_at_time(tail_check_t);
@@ -894,9 +900,16 @@ fn classify_miss(
         }
     }
 
-    let chosen = best_in_50.or_else(|| {
-        early_miss_click.map(|c| (c.time - event_time, Point::new(c.x, c.y).dist(target_pt) - radius))
-    }).or(best_wide);
+    let chosen = best_in_50
+        .or_else(|| {
+            early_miss_click.map(|c| {
+                (
+                    c.time - event_time,
+                    Point::new(c.x, c.y).dist(target_pt) - radius,
+                )
+            })
+        })
+        .or(best_wide);
 
     let (verdict, detail, closest_click_ms, closest_distance_off) = if is_sliderbreak {
         let detail = if let Some(reason) = sb_reason {
@@ -929,7 +942,11 @@ fn classify_miss(
         } else if dist_off <= 0.0 || cursor_at_time.dist(target_pt) <= radius {
             (
                 MissVerdict::Misclick,
-                format!("Cursor on note at hit time, clicked {:+.0}ms ({:.1}px off)", dt, dist_off.max(0.0)),
+                format!(
+                    "Cursor on note at hit time, clicked {:+.0}ms ({:.1}px off)",
+                    dt,
+                    dist_off.max(0.0)
+                ),
                 Some(round2(dt)),
                 Some(round2_f32(dist_off.max(0.0))),
             )
@@ -1167,7 +1184,11 @@ fn compute_diagnostics(
     }
 }
 
-pub fn compute_strain_timeline(osu_bytes: &[u8], mods: u32, map: &ParsedBeatmap) -> Vec<StrainPoint> {
+pub fn compute_strain_timeline(
+    osu_bytes: &[u8],
+    mods: u32,
+    map: &ParsedBeatmap,
+) -> Vec<StrainPoint> {
     let Ok(rosu_map) = rosu_pp_2025::Beatmap::from_bytes(osu_bytes) else {
         return Vec::new();
     };
@@ -1189,7 +1210,11 @@ pub fn compute_strain_timeline(osu_bytes: &[u8], mods: u32, map: &ParsedBeatmap)
     // rather than t = 0, so include that exact intro offset to align the heatmap to actual beatmap time.
     let section_ms = rosu_pp_2025::osu::OsuStrains::SECTION_LEN;
     let first_obj_t = map.objects.first().map_or(0.0, |o| o.start_time);
-    let last_obj_end = map.objects.last().map_or(first_obj_t, |o| o.end_time).max(first_obj_t);
+    let last_obj_end = map
+        .objects
+        .last()
+        .map_or(first_obj_t, |o| o.end_time)
+        .max(first_obj_t);
     let first_diff_t = map
         .objects
         .get(1)
@@ -1250,19 +1275,20 @@ pub fn compute_strain_timeline(osu_bytes: &[u8], mods: u32, map: &ParsedBeatmap)
     }
 
     if let Some(last) = out.last()
-        && last.total > 0.0 {
-            let taper_t = (last.time_ms + section_ms * clock_rate)
-                .min(last_obj_end)
-                .round();
-            if taper_t > last.time_ms {
-                out.push(StrainPoint {
-                    time_ms: taper_t,
-                    aim: 0.0,
-                    speed: 0.0,
-                    total: 0.0,
-                });
-            }
+        && last.total > 0.0
+    {
+        let taper_t = (last.time_ms + section_ms * clock_rate)
+            .min(last_obj_end)
+            .round();
+        if taper_t > last.time_ms {
+            out.push(StrainPoint {
+                time_ms: taper_t,
+                aim: 0.0,
+                speed: 0.0,
+                total: 0.0,
+            });
         }
+    }
 
     out
 }

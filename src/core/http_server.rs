@@ -12,7 +12,7 @@ use tokio::{
     sync::{Notify, Semaphore},
 };
 
-use crate::core::{replay_queue::ReplayStatus, Context};
+use crate::core::{Context, replay_queue::ReplayStatus};
 
 const DEFAULT_BIND: &str = "127.0.0.1:5556";
 const MAX_CONCURRENT_HTTP_CONNS: usize = 64;
@@ -103,9 +103,9 @@ impl IpRateLimiter {
                     .iter()
                     .min_by_key(|(_, q)| q.back().copied().unwrap_or(now))
                     .map(|(k, _)| k.clone())
-                {
-                    map.remove(&oldest_key);
-                }
+            {
+                map.remove(&oldest_key);
+            }
         }
 
         let q = map.entry(key).or_default();
@@ -187,7 +187,9 @@ pub async fn start(ctx: Arc<Context>, shutdown: Arc<Notify>) -> Result<()> {
         let err = last_err
             .map(eyre::Report::from)
             .unwrap_or_else(|| eyre::eyre!("unknown bind error"));
-        return Err(err.wrap_err(format!("Failed to bind HTTP API on {bind} after 10 attempts")));
+        return Err(err.wrap_err(format!(
+            "Failed to bind HTTP API on {bind} after 10 attempts"
+        )));
     };
 
     if web_enabled {
@@ -518,9 +520,10 @@ async fn read_http_request(
                 .parse::<usize>()
                 .map_err(|_| (400, "Invalid Content-Length"))?;
             if let Some(prev) = content_length
-                && prev != parsed {
-                    return Err((400, "Conflicting Content-Length headers"));
-                }
+                && prev != parsed
+            {
+                return Err((400, "Conflicting Content-Length headers"));
+            }
             content_length = Some(parsed);
         } else if key.eq_ignore_ascii_case("x-real-ip") && peer_trusted && !val.is_empty() {
             if real_ip_seen {
@@ -543,10 +546,7 @@ async fn read_http_request(
                 return Err((400, "Duplicate Host header"));
             }
             host = Some(val.chars().take(256).collect());
-        } else if key.eq_ignore_ascii_case("x-forwarded-proto")
-            && peer_trusted
-            && !val.is_empty()
-        {
+        } else if key.eq_ignore_ascii_case("x-forwarded-proto") && peer_trusted && !val.is_empty() {
             if forwarded_proto.is_some() {
                 return Err((400, "Duplicate X-Forwarded-Proto header"));
             }
@@ -572,7 +572,9 @@ async fn read_http_request(
     let max_body = max_body_for_request(&method, trimmed_path, web_enabled);
 
     // Rate-limit large body POSTs before buffering megabytes into memory.
-    if max_body > MAX_SMALL_BODY_BYTES && !limiter.check_and_record(&client_ip, "large_body_pre", 30) {
+    if max_body > MAX_SMALL_BODY_BYTES
+        && !limiter.check_and_record(&client_ip, "large_body_pre", 30)
+    {
         return Err((429, "Too many requests. Please wait a moment."));
     }
 
@@ -1046,7 +1048,10 @@ async fn route_request(
                     &serde_json::json!({ "ok": false, "error": "Web features are disabled" }),
                 );
             }
-            HttpResponse::json(404, &serde_json::json!({ "ok": false, "error": "Not found" }))
+            HttpResponse::json(
+                404,
+                &serde_json::json!({ "ok": false, "error": "Not found" }),
+            )
         }
     }
 }

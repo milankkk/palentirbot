@@ -3,7 +3,7 @@ use eyre::Result;
 use crate::{
     commands::danser::{BlacklistUserAdd, BlacklistUserRemove},
     core::Context,
-    util::{builder::MessageBuilder, interaction::InteractionCommand, InteractionCommandExt},
+    util::{InteractionCommandExt, builder::MessageBuilder, interaction::InteractionCommand},
 };
 
 /// Parse a raw Discord ID or `<@id>` / `<@!id>` mention fitting PostgreSQL `INT8`.
@@ -25,9 +25,7 @@ pub async fn add(
     args: BlacklistUserAdd,
 ) -> Result<()> {
     let Some(user_id) = parse_discord_id(&args.user) else {
-        command
-            .error(ctx, "User ID or mention is invalid!")
-            .await?;
+        command.error(ctx, "User ID or mention is invalid!").await?;
         return Ok(());
     };
 
@@ -43,9 +41,7 @@ pub async fn remove(
     args: BlacklistUserRemove,
 ) -> Result<()> {
     let Some(user_id) = parse_discord_id(&args.user) else {
-        command
-            .error(ctx, "User ID or mention is invalid!")
-            .await?;
+        command.error(ctx, "User ID or mention is invalid!").await?;
         return Ok(());
     };
 
@@ -68,9 +64,18 @@ mod tests {
 
     #[test]
     fn test_parse_discord_id() {
-        assert_eq!(parse_discord_id("123456789012345678"), Some(123456789012345678));
-        assert_eq!(parse_discord_id("<@123456789012345678>"), Some(123456789012345678));
-        assert_eq!(parse_discord_id(" <@!123456789012345678> "), Some(123456789012345678));
+        assert_eq!(
+            parse_discord_id("123456789012345678"),
+            Some(123456789012345678)
+        );
+        assert_eq!(
+            parse_discord_id("<@123456789012345678>"),
+            Some(123456789012345678)
+        );
+        assert_eq!(
+            parse_discord_id(" <@!123456789012345678> "),
+            Some(123456789012345678)
+        );
         assert_eq!(parse_discord_id("0"), None);
         assert_eq!(parse_discord_id("not_an_id"), None);
     }

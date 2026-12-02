@@ -1,8 +1,8 @@
 use eyre::Result;
 use twilight_model::{
     id::{
-        marker::{ChannelMarker, GuildMarker, UserMarker},
         Id,
+        marker::{ChannelMarker, GuildMarker, UserMarker},
     },
     user::User,
 };

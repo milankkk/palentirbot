@@ -2,19 +2,19 @@
 use crate::core::ai::AiClient;
 use eyre::{Result, WrapErr};
 use flexmap::tokio::TokioMutexMap;
-use rosu_v2::{error::OsuError, Osu};
+use rosu_v2::{Osu, error::OsuError};
 use std::{
     sync::{Arc, Mutex, MutexGuard, RwLock},
     time::{Duration, Instant},
 };
 use tokio::fs;
 use twilight_gateway::{MessageSender, Shard};
-use twilight_http::{client::InteractionClient, Client};
+use twilight_http::{Client, client::InteractionClient};
 use twilight_model::{
     channel::message::AllowedMentions,
     id::{
-        marker::{ApplicationMarker, MessageMarker, UserMarker},
         Id,
+        marker::{ApplicationMarker, MessageMarker, UserMarker},
     },
 };
 
@@ -23,7 +23,7 @@ use crate::{
     util::hasher::IntBuildHasher,
 };
 
-use super::{cluster::build_shards, settings::RootSettings, stats::BotStats, Cache, ReplayQueue};
+use super::{Cache, ReplayQueue, cluster::build_shards, settings::RootSettings, stats::BotStats};
 
 use self::skin_list::SkinList;
 
@@ -104,9 +104,10 @@ impl Context {
     pub async fn refresh_osu_client(&self) -> Result<Arc<Osu>> {
         let mut guard = self.osu_refresh_lock.lock().await;
         if let Some(last) = *guard
-            && last.elapsed() < Duration::from_secs(10) {
-                return Ok(self.osu());
-            }
+            && last.elapsed() < Duration::from_secs(10)
+        {
+            return Ok(self.osu());
+        }
 
         let config = BotConfig::get();
         let fresh = Arc::new(
@@ -314,7 +315,10 @@ async fn create_missing_folders_and_files(config: &BotConfig) -> Result<()> {
     }
 
     let server_settings = config.paths.server_settings();
-    if !tokio::fs::try_exists(&server_settings).await.unwrap_or(false) {
+    if !tokio::fs::try_exists(&server_settings)
+        .await
+        .unwrap_or(false)
+    {
         crate::util::fs::write_bytes_atomic(&server_settings, b"{\"Servers\":[]}")
             .await
             .context("failed creating initial server settings file")?;

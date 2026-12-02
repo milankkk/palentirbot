@@ -1,14 +1,15 @@
 use eyre::{ContextCompat, Result};
 use twilight_model::{
     application::interaction::{
-        application_command::CommandData, message_component::MessageComponentInteractionData,
+        application_command::CommandData,
+        message_component::MessageComponentInteractionData,
         modal::{ModalInteractionComponent, ModalInteractionData, ModalInteractionTextInput},
     },
     channel::Message,
     guild::PartialMember,
     id::{
-        marker::{ChannelMarker, GuildMarker, InteractionMarker},
         Id,
+        marker::{ChannelMarker, GuildMarker, InteractionMarker},
     },
     user::User,
 };

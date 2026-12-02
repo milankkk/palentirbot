@@ -1,8 +1,8 @@
 use eyre::{Result, WrapErr};
 use sqlx::Row;
 use twilight_model::id::{
-    marker::{GuildMarker, UserMarker},
     Id,
+    marker::{GuildMarker, UserMarker},
 };
 
 use crate::database::Database;
@@ -109,7 +109,8 @@ impl Database {
     }
 
     pub async fn whitelist_server(&self, guild_id: u64) -> Result<bool> {
-        self.clear_blacklisted(BlacklistKind::Server, guild_id).await
+        self.clear_blacklisted(BlacklistKind::Server, guild_id)
+            .await
     }
 
     pub async fn blacklist_user(&self, user_id: u64, reason: Option<String>) -> Result<()> {

@@ -3,14 +3,14 @@ use std::{io::Read as _, sync::Arc, time::Duration};
 use eyre::Result;
 use serde::Deserialize;
 use twilight_model::id::{
-    marker::{ChannelMarker, GuildMarker, UserMarker},
     Id,
+    marker::{ChannelMarker, GuildMarker, UserMarker},
 };
 
 use crate::{
     core::{
-        http_server::{HttpRequest, HttpResponse},
         BotConfig, Context,
+        http_server::{HttpRequest, HttpResponse},
     },
     database::{DISCORD_LINK_TTL_SECS, WEB_SESSION_TTL_SECS},
 };
@@ -109,9 +109,8 @@ fn should_set_secure_cookie(req: &HttpRequest, redirect_uri: &str) -> bool {
 
 fn build_session_cookie(token: &str, expires_at: i64, secure: bool) -> String {
     let name = session_cookie_name(secure);
-    let mut cookie = format!(
-        "{name}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={WEB_SESSION_TTL_SECS}"
-    );
+    let mut cookie =
+        format!("{name}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={WEB_SESSION_TTL_SECS}");
     if let Some(http_date) = format_http_date(expires_at) {
         cookie.push_str("; Expires=");
         cookie.push_str(&http_date);
@@ -675,7 +674,11 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
         .upsert_web_user_profile(me.id, &me.username, &me.avatar_url, &me.country_code, now)
         .await
     {
-        warn!(?err, osu_user_id = me.id, "Failed upserting web_user_profiles");
+        warn!(
+            ?err,
+            osu_user_id = me.id,
+            "Failed upserting web_user_profiles"
+        );
         return auth_outcome_response(
             &ctx,
             &append_query_param(&return_to, "auth_error", "db_error"),
@@ -748,7 +751,10 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
                 );
             }
             Ok(None) => {
-                warn!(osu_user_id = me.id, "Discord link token expired or already consumed during OAuth");
+                warn!(
+                    osu_user_id = me.id,
+                    "Discord link token expired or already consumed during OAuth"
+                );
                 return auth_outcome_response(
                     &ctx,
                     "/config?auth_error=link_expired",
@@ -778,7 +784,10 @@ pub(crate) async fn handle_osu_callback(ctx: Arc<Context>, req: &HttpRequest) ->
         &append_query_param(&return_to, "auth", "ok"),
         200,
         "Signed In",
-        &format!("Signed in as {} (#{}). You can close this tab.", me.username, me.id),
+        &format!(
+            "Signed in as {} (#{}). You can close this tab.",
+            me.username, me.id
+        ),
         vec![clear_state, clear_link, session_cookie],
     )
 }
@@ -840,7 +849,11 @@ pub(crate) async fn handle_auth_me(ctx: &Context, req: &HttpRequest) -> HttpResp
     let token_hash = sha256(token.as_bytes());
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
-    match ctx.psql().get_web_session_user(&token_hash, now, true).await {
+    match ctx
+        .psql()
+        .get_web_session_user(&token_hash, now, true)
+        .await
+    {
         Ok(Some(profile)) => {
             let mut resp = HttpResponse::json(
                 200,
@@ -900,12 +913,13 @@ pub(crate) async fn handle_logout(ctx: &Context, req: &HttpRequest) -> HttpRespo
         .cookie
         .as_deref()
         .and_then(|c| get_cookie_value(c, sess_name))
-        && is_valid_hex_64(&token) {
-            let token_hash = sha256(token.as_bytes());
-            if let Err(err) = ctx.psql().delete_web_session(&token_hash).await {
-                warn!(?err, "Failed deleting web session during logout");
-            }
+        && is_valid_hex_64(&token)
+    {
+        let token_hash = sha256(token.as_bytes());
+        if let Err(err) = ctx.psql().delete_web_session(&token_hash).await {
+            warn!(?err, "Failed deleting web session during logout");
         }
+    }
 
     let mut resp = HttpResponse::json(200, &serde_json::json!({ "ok": true, "logged_in": false }));
     resp.set_cookies
@@ -989,7 +1003,8 @@ fn passes_same_origin_check_with_origin(
             .forwarded_proto
             .as_deref()
             .is_some_and(|p| p.eq_ignore_ascii_case("https"))
-            || configured_origin.is_some_and(|o| o.starts_with("https://") && !is_loopback_host(host));
+            || configured_origin
+                .is_some_and(|o| o.starts_with("https://") && !is_loopback_host(host));
         let trimmed_origin = origin.trim();
         let origin_authority = if expected_https {
             trimmed_origin.strip_prefix("https://")
@@ -1068,9 +1083,10 @@ fn get_cookie_value(cookie_header: &str, name: &str) -> Option<String> {
     for part in cookie_header.split(';') {
         let trimmed = part.trim();
         if let Some((k, v)) = trimmed.split_once('=')
-            && k.trim() == name {
-                return Some(v.trim().to_owned());
-            }
+            && k.trim() == name
+        {
+            return Some(v.trim().to_owned());
+        }
     }
     None
 }
@@ -1281,14 +1297,19 @@ mod tests {
         assert_eq!(sanitize_return_to("/foo\r\nSet-Cookie: bad"), "/");
 
         assert_eq!(
-            get_cookie_value("a=1; __Host-osu_session=deadbeef; b=2", "__Host-osu_session"),
+            get_cookie_value(
+                "a=1; __Host-osu_session=deadbeef; b=2",
+                "__Host-osu_session"
+            ),
             Some("deadbeef".to_owned())
         );
         let prod_sess = build_session_cookie("abcd", 1_700_000_000, true);
         assert!(prod_sess.starts_with("__Host-osu_session=abcd; Path=/; HttpOnly; SameSite=Lax;"));
         assert!(prod_sess.ends_with("; Secure"));
         let prod_state = build_state_cookie("st123", "/config", true);
-        assert!(prod_state.starts_with("__Host-osu_oauth_state=st123.%2Fconfig; Path=/; HttpOnly;"));
+        assert!(
+            prod_state.starts_with("__Host-osu_oauth_state=st123.%2Fconfig; Path=/; HttpOnly;")
+        );
         assert!(prod_state.ends_with("; Secure"));
 
         let make_req = |origin: Option<&str>, host: Option<&str>, sfs: Option<&str>| HttpRequest {
@@ -1323,11 +1344,7 @@ mod tests {
         ));
         // Sandboxed iframe (`Origin: null`) MUST be rejected
         assert!(!passes_same_origin_check_with_origin(
-            &make_req(
-                Some("null"),
-                Some("replays.example.com"),
-                None,
-            ),
+            &make_req(Some("null"), Some("replays.example.com"), None,),
             Some("https://replays.example.com"),
         ));
         // Missing both Origin and Sec-Fetch-Site MUST be rejected
@@ -1349,7 +1366,10 @@ mod tests {
             query_param("code=abc%20123&state=xyz", "code"),
             Some("abc 123".to_owned())
         );
-        assert_eq!(format_http_date(0).as_deref(), Some("Thu, 01 Jan 1970 00:00:00 GMT"));
+        assert_eq!(
+            format_http_date(0).as_deref(),
+            Some("Thu, 01 Jan 1970 00:00:00 GMT")
+        );
         assert!(is_valid_hex_64(&generate_random_hex_32().unwrap()));
         assert_eq!(
             public_site_origin("https://replays.example.com/api/auth/osu/callback"),

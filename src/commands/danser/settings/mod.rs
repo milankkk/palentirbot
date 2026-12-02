@@ -1,8 +1,4 @@
-use std::{
-    convert::TryFrom,
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{convert::TryFrom, path::PathBuf, sync::Arc};
 
 use command_macros::SlashCommand;
 use eyre::Result;
@@ -12,13 +8,13 @@ use twilight_interactions::command::{
 use twilight_model::channel::message::embed::{Embed, EmbedField};
 use twilight_model::{
     channel::Attachment,
-    id::{marker::UserMarker, Id},
+    id::{Id, marker::UserMarker},
     user::User,
 };
 
 use crate::{
-    core::{settings::DanserSettings, BotConfig, Context},
-    util::{builder::EmbedBuilder, interaction::InteractionCommand, InteractionCommandExt},
+    core::{BotConfig, Context, settings::DanserSettings},
+    util::{InteractionCommandExt, builder::EmbedBuilder, interaction::InteractionCommand},
 };
 
 pub use self::{copy::*, default::*, edit::*, menu::*, preset::*, view::*};
@@ -324,7 +320,10 @@ pub struct SettingsQuality {
 
 #[derive(CreateOption, CommandOption, Copy, Clone)]
 pub enum QualityChoice {
-    #[option(name = "1080p60 (1920x1080 — slower render, requires /link)", value = "1080p")]
+    #[option(
+        name = "1080p60 (1920x1080 — slower render, requires /link)",
+        value = "1080p"
+    )]
     FullHd1080p,
     #[option(name = "900p60 (1600x900 — requires /link)", value = "900p")]
     HdPlus900p,
@@ -342,7 +341,10 @@ pub struct SettingsPreset {
 
 #[derive(CreateOption, CommandOption)]
 pub enum PresetChoice {
-    #[option(name = "Default Profile (900p60 linked / 720p60 guest)", value = "standard")]
+    #[option(
+        name = "Default Profile (900p60 linked / 720p60 guest)",
+        value = "standard"
+    )]
     Standard,
     #[option(name = "Clean Showcase (minimal HUD)", value = "clean")]
     CleanRecord,
@@ -412,10 +414,7 @@ pub(crate) fn create_settings_embed(
         effective_quality,
         crate::core::settings::RenderQuality::FullHd1080p60
     ) {
-        format!(
-            "`{}` *(slower render)*",
-            effective_quality.display_label()
-        )
+        format!("`{}` *(slower render)*", effective_quality.display_label())
     } else {
         format!("`{}`", effective_quality.display_label())
     };
@@ -538,12 +537,12 @@ mod tests {
         assert_eq!(settings.skin.current_skin, "kjmkyh");
 
         settings.skin.current_skin = "/home/user/danser/Skins/old_skin".to_owned();
-        rewrite_current_skin_path(
-            &mut settings,
-            "/home/user/danser/Skins/%E2%80%B9+Spodai",
-        );
+        rewrite_current_skin_path(&mut settings, "/home/user/danser/Skins/%E2%80%B9+Spodai");
         assert_eq!(settings.skin.current_skin, "%E2%80%B9+Spodai");
         assert_eq!(current_skin_basename(&settings), "%E2%80%B9+Spodai");
-        assert_eq!(format_skin_display_name("Andros%202020-07-08"), "Andros 2020-07-08");
+        assert_eq!(
+            format_skin_display_name("Andros%202020-07-08"),
+            "Andros 2020-07-08"
+        );
     }
 }

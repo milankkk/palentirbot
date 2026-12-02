@@ -3,16 +3,15 @@ use std::sync::Arc;
 use eyre::Result;
 
 use crate::{
-    core::{settings::DanserSettings, Context},
+    core::{Context, settings::DanserSettings},
     util::{
-        builder::MessageBuilder, interaction::InteractionCommand, Authored, InteractionCommandExt,
+        Authored, InteractionCommandExt, builder::MessageBuilder, interaction::InteractionCommand,
     },
 };
 
 use super::{
-    create_settings_embed,
+    PresetChoice, SettingsPreset, create_settings_embed,
     edit::{load_or_init_user_settings, lock_user_settings, save_user_settings},
-    PresetChoice, SettingsPreset,
 };
 
 pub(crate) fn apply_preset(
@@ -22,8 +21,8 @@ pub(crate) fn apply_preset(
 ) -> &'static str {
     match preset {
         PresetChoice::Standard => {
-            let quality = crate::core::settings::RenderQuality::HdPlus900p60
-                .cap_for_entitlement(is_linked);
+            let quality =
+                crate::core::settings::RenderQuality::HdPlus900p60.cap_for_entitlement(is_linked);
             settings.apply_render_quality(quality);
             settings.recording.motion_blur.enabled = false;
             settings.playfield.background.load_storyboards = true;

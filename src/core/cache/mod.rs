@@ -1,15 +1,15 @@
 use eyre::{ContextCompat, Result};
 use twilight_cache_inmemory::{
-    model::{CachedGuild, CachedMember},
     InMemoryCache, InMemoryCacheStats, ResourceType,
+    model::{CachedGuild, CachedMember},
 };
 use twilight_gateway::Event;
 use twilight_model::{
     channel::Channel,
     guild::Role,
     id::{
-        marker::{ChannelMarker, GuildMarker, RoleMarker, UserMarker},
         Id,
+        marker::{ChannelMarker, GuildMarker, RoleMarker, UserMarker},
     },
 };
 

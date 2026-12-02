@@ -4,15 +4,15 @@ use eyre::{Context as _, Result};
 
 use crate::{
     core::{
+        BotConfig, Context,
         commands::{
             checks::check_authority_with_perms,
             slash::{Command, Commands, SlashCommand},
         },
         events::ProcessResult,
-        BotConfig, Context,
     },
     util::{
-        constants::NOT_OWNER, interaction::InteractionCommand, Authored, InteractionCommandExt,
+        Authored, InteractionCommandExt, constants::NOT_OWNER, interaction::InteractionCommand,
     },
 };
 

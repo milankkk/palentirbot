@@ -1,7 +1,7 @@
 use std::{
     ffi::OsStr,
     path::Path,
-    sync::{atomic::Ordering, Arc},
+    sync::{Arc, atomic::Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -10,51 +10,51 @@ use rosu_v2::prelude::Grade;
 use twilight_model::{
     channel::message::MessageFlags,
     id::{
-        marker::{ChannelMarker, MessageMarker, UserMarker},
         Id,
+        marker::{ChannelMarker, MessageMarker, UserMarker},
     },
 };
 
 use crate::{
     core::{
-        analyzer::fail::{
-            compute_normal_fail_render_end_secs, detect_osr_fail_for_render, FailInfo, FailKind,
-        },
         BotConfig, Context, ReplayStatus,
+        analyzer::fail::{
+            FailInfo, FailKind, compute_normal_fail_render_end_secs, detect_osr_fail_for_render,
+        },
     },
     util::{
-        builder::{action_row, link_button, MessageBuilder},
         ChannelExt, MessageExt,
+        builder::{MessageBuilder, action_row, link_button},
     },
 };
 
 pub(crate) use super::{
     danser::{build_danser_ld_library_path, read_danser_log_tail},
     embed::{
-        analyze_replay_for_info, format_pp_field, pp_version_label, spawn_pp_select_expiry,
-        ReplayInfoEmbed,
+        ReplayInfoEmbed, analyze_replay_for_info, format_pp_field, pp_version_label,
+        spawn_pp_select_expiry,
     },
     mapset::extract_zip_safely,
     md5::md5_hex,
 };
 
 use super::{
+    ReplayData, ReplayQueue, WebJobHandle,
     adaptive::{
-        adaptive_discord_max_mb, build_danser_spatch_with_options, clamp_oversized_mp4,
-        compute_adaptive_render_plan, estimate_rendered_duration_secs, GameplayFailPatch,
+        GameplayFailPatch, adaptive_discord_max_mb, build_danser_spatch_with_options,
+        clamp_oversized_mp4, compute_adaptive_render_plan, estimate_rendered_duration_secs,
     },
-    cache::{build_render_cache_key, CachedRender},
+    cache::{CachedRender, build_render_cache_key},
     danser::{
-        cleanup_danser_intermediate, cleanup_danser_outputs, run_cancellable, run_danser_attempt,
-        should_retry_low_vram, DanserAttemptOutcome,
+        DanserAttemptOutcome, cleanup_danser_intermediate, cleanup_danser_outputs, run_cancellable,
+        run_danser_attempt, should_retry_low_vram,
     },
     data::TimePoints,
     embed::build_replay_info_embed,
     mapset::{
-        resolve_and_ensure_beatmap, sweep_stale_temp_dirs, BeatmapResolveError, ResolvedBeatmap,
+        BeatmapResolveError, ResolvedBeatmap, resolve_and_ensure_beatmap, sweep_stale_temp_dirs,
     },
     pp::create_title,
-    ReplayData, ReplayQueue, WebJobHandle,
 };
 
 impl ReplayQueue {
@@ -94,7 +94,9 @@ impl ReplayQueue {
                     true
                 }
                 Err(join_err) => {
-                    error!("Replay processing task panicked ({join_err:?}); recovering queue worker");
+                    error!(
+                        "Replay processing task panicked ({join_err:?}); recovering queue worker"
+                    );
                     true
                 }
             };
@@ -192,8 +194,13 @@ async fn process_single_replay(
         mapset_title,
         osu_path,
         osu_bytes,
-    } = match resolve_and_ensure_beatmap(&ctx, beatmap_hash, true, Some((&cancelled, &cancel_notify)))
-        .await
+    } = match resolve_and_ensure_beatmap(
+        &ctx,
+        beatmap_hash,
+        true,
+        Some((&cancelled, &cancel_notify)),
+    )
+    .await
     {
         Ok(resolved) => resolved,
         Err(BeatmapResolveError::Cancelled) => {
@@ -275,7 +282,9 @@ async fn process_single_replay(
         if bare == "."
             || bare == ".."
             || bare.len() > 120
-            || bare.chars().any(|c| c.is_control() || c == '/' || c == '\\')
+            || bare
+                .chars()
+                .any(|c| c.is_control() || c == '/' || c == '\\')
         {
             return None;
         }
@@ -608,18 +617,28 @@ async fn process_single_replay(
                         .await;
                     }
                     other => {
-                        let danser_log_tail =
-                            read_danser_log_tail(config.paths.danser(), 25).await;
+                        let danser_log_tail = read_danser_log_tail(config.paths.danser(), 25).await;
                         let (can_retry, user_msg, bail_res) = match other {
                             Ok(DanserAttemptOutcome::TotalTimeout { out_tail, err_tail }) => {
-                                warn!(attempt, low_vram_nvenc, ?out_tail, ?err_tail, ?danser_log_tail, "danser render timed out after 1800s");
+                                warn!(
+                                    attempt,
+                                    low_vram_nvenc,
+                                    ?out_tail,
+                                    ?err_tail,
+                                    ?danser_log_tail,
+                                    "danser render timed out after 1800s"
+                                );
                                 (
                                     false,
                                     "Danser render timed out after 30 minutes.",
                                     Err(eyre::eyre!("danser render timed out after 1800s")),
                                 )
                             }
-                            Ok(DanserAttemptOutcome::FatalLine { line, out_tail, err_tail }) => {
+                            Ok(DanserAttemptOutcome::FatalLine {
+                                line,
+                                out_tail,
+                                err_tail,
+                            }) => {
                                 warn!(attempt, low_vram_nvenc, fatal_line = %line, ?out_tail, ?err_tail, ?danser_log_tail, "danser reported fatal error during render");
                                 let lower = line.to_ascii_lowercase();
                                 let msg = if lower.contains("beatmap not found") {
@@ -633,26 +652,55 @@ async fn process_single_replay(
                                     Err(eyre::eyre!("danser fatal error: {line}")),
                                 )
                             }
-                            Ok(DanserAttemptOutcome::NonZeroExit { status, out_tail, err_tail }) => {
+                            Ok(DanserAttemptOutcome::NonZeroExit {
+                                status,
+                                out_tail,
+                                err_tail,
+                            }) => {
                                 warn!(attempt, low_vram_nvenc, %status, ?out_tail, ?err_tail, ?danser_log_tail, "danser exited with non-zero status");
                                 (
                                     true,
                                     "Danser crashed or exited with an error code.",
-                                    Err(eyre::eyre!("danser exited with non-zero status: {status}")),
+                                    Err(eyre::eyre!(
+                                        "danser exited with non-zero status: {status}"
+                                    )),
                                 )
                             }
-                            Ok(DanserAttemptOutcome::Stalled { idle_secs, saw_progress, out_tail, err_tail }) => {
-                                warn!(attempt, low_vram_nvenc, idle_secs, saw_progress, ?out_tail, ?err_tail, ?danser_log_tail, "danser render stalled with no output/progress");
+                            Ok(DanserAttemptOutcome::Stalled {
+                                idle_secs,
+                                saw_progress,
+                                out_tail,
+                                err_tail,
+                            }) => {
+                                warn!(
+                                    attempt,
+                                    low_vram_nvenc,
+                                    idle_secs,
+                                    saw_progress,
+                                    ?out_tail,
+                                    ?err_tail,
+                                    ?danser_log_tail,
+                                    "danser render stalled with no output/progress"
+                                );
                                 (
                                     true,
                                     "Danser render stalled with no progress and was aborted.",
-                                    Err(eyre::eyre!("danser stalled with no progress for {idle_secs}s")),
+                                    Err(eyre::eyre!(
+                                        "danser stalled with no progress for {idle_secs}s"
+                                    )),
                                 )
                             }
                             Err(err) => {
                                 drop(_gpu_guard);
-                                warn!(attempt, low_vram_nvenc, ?err, ?danser_log_tail, "failed to run danser");
-                                cleanup_danser_outputs(config.paths.replays(), filename, &path).await;
+                                warn!(
+                                    attempt,
+                                    low_vram_nvenc,
+                                    ?err,
+                                    ?danser_log_tail,
+                                    "failed to run danser"
+                                );
+                                cleanup_danser_outputs(config.paths.replays(), filename, &path)
+                                    .await;
                                 report_render_error(
                                     &ctx,
                                     input_channel,
@@ -662,11 +710,16 @@ async fn process_single_replay(
                                 .await;
                                 return Err(err);
                             }
-                            Ok(DanserAttemptOutcome::Success { .. } | DanserAttemptOutcome::Cancelled) => unreachable!(),
+                            Ok(
+                                DanserAttemptOutcome::Success { .. }
+                                | DanserAttemptOutcome::Cancelled,
+                            ) => unreachable!(),
                         };
 
                         if can_retry && attempt == 1 {
-                            warn!("Attempt 1 failed under full NVENC settings; unloading VRAM and retrying with low-VRAM GPU h264_nvenc settings");
+                            warn!(
+                                "Attempt 1 failed under full NVENC settings; unloading VRAM and retrying with low-VRAM GPU h264_nvenc settings"
+                            );
                             cleanup_danser_intermediate(config.paths.replays(), filename).await;
                             #[cfg(feature = "ai")]
                             if let Some(ai) = ctx.ai() {
@@ -678,7 +731,8 @@ async fn process_single_replay(
                                 .await;
                             if cancelled.load(Ordering::Acquire) {
                                 drop(_gpu_guard);
-                                cleanup_danser_outputs(config.paths.replays(), filename, &path).await;
+                                cleanup_danser_outputs(config.paths.replays(), filename, &path)
+                                    .await;
                                 return handle_cancelled_cleanup(
                                     &ctx,
                                     queue_message,
@@ -778,7 +832,11 @@ async fn process_single_replay(
                 safe_title,
                 sanitize_output_segment(&mods_str),
                 sanitize_output_segment(&acc_str),
-                if safe_hash_prefix.is_empty() { "nohash" } else { &safe_hash_prefix },
+                if safe_hash_prefix.is_empty() {
+                    "nohash"
+                } else {
+                    &safe_hash_prefix
+                },
                 timestamp
             );
             let safe_filename = clamp_utf8_bytes(&raw_safe_filename, 160);
@@ -788,12 +846,13 @@ async fn process_single_replay(
                 new_filepath = old_filepath;
             }
             rendered_mp4_guard.0 = Some(new_filepath.clone());
-            let local_size_bytes = tokio::fs::metadata(&new_filepath).await.ok().map(|m| m.len());
+            let local_size_bytes = tokio::fs::metadata(&new_filepath)
+                .await
+                .ok()
+                .map(|m| m.len());
 
             info!("Started upload to server");
-            ctx.replay_queue
-                .set_status(ReplayStatus::Uploading)
-                .await;
+            ctx.replay_queue.set_status(ReplayStatus::Uploading).await;
             let beatmap_link = if map_id > 0 {
                 format!("https://osu.ppy.sh/b/{map_id}")
             } else {
@@ -828,14 +887,15 @@ async fn process_single_replay(
                 .and_then(|s| Path::new(s).file_name().and_then(OsStr::to_str).or(Some(s)));
             let mut skin_mismatched = false;
             if let (Some(expected), Some(actual)) = (configured_skin, actual_loaded_skin.as_deref())
-                && !expected.eq_ignore_ascii_case(actual) {
-                    skin_mismatched = true;
-                    warn!(
-                        expected_skin = expected,
-                        actual_skin = actual,
-                        "danser loaded a different skin than configured; recording actual loaded skin and skipping render cache insert"
-                    );
-                }
+                && !expected.eq_ignore_ascii_case(actual)
+            {
+                skin_mismatched = true;
+                warn!(
+                    expected_skin = expected,
+                    actual_skin = actual,
+                    "danser loaded a different skin than configured; recording actual loaded skin and skipping render cache insert"
+                );
+            }
             let resolved_skin = actual_loaded_skin
                 .as_deref()
                 .or(configured_skin)
@@ -932,22 +992,21 @@ async fn process_single_replay(
                 };
 
             info!("Finished upload to server");
-            if !skin_mismatched
-                && let Some(ref key) = cache_key {
-                    let created_at = time::OffsetDateTime::now_utc().unix_timestamp();
-                    ctx.replay_queue
-                        .cache
-                        .insert(
-                            key.clone(),
-                            CachedRender {
-                                watch_url: uploaded_link.clone(),
-                                video_url: uploaded_video_url.clone(),
-                                thumbnail_url: uploaded_thumb_url.clone(),
-                                created_at,
-                            },
-                        )
-                        .await;
-                }
+            if !skin_mismatched && let Some(ref key) = cache_key {
+                let created_at = time::OffsetDateTime::now_utc().unix_timestamp();
+                ctx.replay_queue
+                    .cache
+                    .insert(
+                        key.clone(),
+                        CachedRender {
+                            watch_url: uploaded_link.clone(),
+                            video_url: uploaded_video_url.clone(),
+                            thumbnail_url: uploaded_thumb_url.clone(),
+                            created_at,
+                        },
+                    )
+                    .await;
+            }
 
             if cancelled.load(Ordering::Acquire) {
                 return handle_cancelled_cleanup(
@@ -1013,9 +1072,10 @@ async fn process_single_replay(
     } else {
         let mut link_buttons = vec![link_button("Watch Replay", &watch_url)];
         if let Some(ref vid_url) = video_url
-            && vid_url.starts_with("http") {
-                link_buttons.push(link_button("Download MP4", vid_url));
-            }
+            && vid_url.starts_with("http")
+        {
+            link_buttons.push(link_button("Download MP4", vid_url));
+        }
         let link_buttons_row = action_row(link_buttons);
 
         let mut link_row_for_msg = Some(link_buttons_row);
@@ -1033,7 +1093,9 @@ async fn process_single_replay(
                 None => (vec![row], None),
             };
 
-            let embed_builder = MessageBuilder::new().embed(info.embed).components(components);
+            let embed_builder = MessageBuilder::new()
+                .embed(info.embed)
+                .components(components);
             match input_channel.create_message(&ctx, &embed_builder).await {
                 Ok(msg) => {
                     if let Some(remaining) = expiry_components {
@@ -1063,18 +1125,19 @@ async fn process_single_replay(
                     let msg_id = sent_msg.id;
                     tokio::spawn(async move {
                         tokio::time::sleep(tokio::time::Duration::from_secs(6)).await;
-                        let should_retry = match ctx_verify.http.message(input_channel, msg_id).await {
-                            Ok(resp) => match resp.model().await {
-                                Ok(m) => {
-                                    let suppressed = m
-                                        .flags
-                                        .is_some_and(|f| f.contains(MessageFlags::SUPPRESS_EMBEDS));
-                                    !suppressed && !m.embeds.iter().any(|e| e.video.is_some())
-                                }
+                        let should_retry =
+                            match ctx_verify.http.message(input_channel, msg_id).await {
+                                Ok(resp) => match resp.model().await {
+                                    Ok(m) => {
+                                        let suppressed = m.flags.is_some_and(|f| {
+                                            f.contains(MessageFlags::SUPPRESS_EMBEDS)
+                                        });
+                                        !suppressed && !m.embeds.iter().any(|e| e.video.is_some())
+                                    }
+                                    Err(_) => false,
+                                },
                                 Err(_) => false,
-                            },
-                            Err(_) => false,
-                        };
+                            };
                         if should_retry {
                             let busted = append_cache_buster(&watch_url);
                             warn!(
@@ -1082,13 +1145,15 @@ async fn process_single_replay(
                                 url = %busted,
                                 "Discord embed missing video after 6s; triggering ?v=2 refresh"
                             );
-                            let retry_builder =
-                                MessageBuilder::new().content(format!("<@{user}> [Replay]({busted})"));
+                            let retry_builder = MessageBuilder::new()
+                                .content(format!("<@{user}> [Replay]({busted})"));
                             match (msg_id, input_channel)
                                 .update(&ctx_verify, &retry_builder)
                                 .await
                             {
-                                Ok(_) => info!(msg_id = %msg_id, "Dispatched ?v=2 embed refresh edit"),
+                                Ok(_) => {
+                                    info!(msg_id = %msg_id, "Dispatched ?v=2 embed refresh edit")
+                                }
                                 Err(err) => warn!(
                                     ?err,
                                     msg_id = %msg_id,
@@ -1106,14 +1171,19 @@ async fn process_single_replay(
     rendered_mp4_guard.0 = None;
     if let Some(new_filepath) = rendered_mp4_path
         && let Err(err) = tokio::fs::remove_file(&new_filepath).await
-            && err.kind() != std::io::ErrorKind::NotFound {
-                warn!("Failed to delete local MP4 file {:?}: {}", new_filepath, err);
-            }
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        warn!(
+            "Failed to delete local MP4 file {:?}: {}",
+            new_filepath, err
+        );
+    }
 
     if let Err(err) = tokio::fs::remove_file(&path).await
-        && err.kind() != std::io::ErrorKind::NotFound {
-            warn!("Failed to delete local OSR file {:?}: {}", path, err);
-        }
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        warn!("Failed to delete local OSR file {:?}: {}", path, err);
+    }
 
     Ok(())
 }

@@ -8,12 +8,12 @@ use twilight_model::{channel::message::embed::EmbedField, guild::Permissions};
 use crate::{
     core::Context,
     util::{
+        Authored, InteractionCommandExt,
         builder::{EmbedBuilder, MessageBuilder},
         constants::{SHISHABOT_DISCORD, SHISHABOT_GITHUB},
         datetime::how_long_ago_dynamic,
         interaction::InteractionCommand,
         numbers::with_comma_int,
-        Authored, InteractionCommandExt,
     },
 };
 

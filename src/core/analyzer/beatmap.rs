@@ -263,9 +263,10 @@ impl ParsedBeatmap {
                             }
                             "StackLeniency" => {
                                 if let Ok(sl) = v.parse::<f64>()
-                                    && sl.is_finite() {
-                                        stack_leniency = sl.clamp(0.0, 1.0);
-                                    }
+                                    && sl.is_finite()
+                                {
+                                    stack_leniency = sl.clamp(0.0, 1.0);
+                                }
                             }
                             _ => {}
                         }
@@ -287,17 +288,18 @@ impl ParsedBeatmap {
                 "Difficulty" => {
                     if let Some((k, v)) = split_kv(line)
                         && let Ok(val) = v.parse::<f64>()
-                            && val.is_finite() {
-                                match k {
-                                    "HPDrainRate" => hp = val.clamp(0.0, 11.0),
-                                    "CircleSize" => cs = val.clamp(0.0, 11.0),
-                                    "OverallDifficulty" => od = val.clamp(0.0, 11.0),
-                                    "ApproachRate" => ar = Some(val.clamp(0.0, 11.0)),
-                                    "SliderMultiplier" => slider_multiplier = val.clamp(0.1, 100.0),
-                                    "SliderTickRate" => slider_tick_rate = val.clamp(0.1, 100.0),
-                                    _ => {}
-                                }
-                            }
+                        && val.is_finite()
+                    {
+                        match k {
+                            "HPDrainRate" => hp = val.clamp(0.0, 11.0),
+                            "CircleSize" => cs = val.clamp(0.0, 11.0),
+                            "OverallDifficulty" => od = val.clamp(0.0, 11.0),
+                            "ApproachRate" => ar = Some(val.clamp(0.0, 11.0)),
+                            "SliderMultiplier" => slider_multiplier = val.clamp(0.1, 100.0),
+                            "SliderTickRate" => slider_tick_rate = val.clamp(0.1, 100.0),
+                            _ => {}
+                        }
+                    }
                 }
                 "Events" => {
                     let parts: Vec<&str> = line.split(',').collect();
@@ -311,53 +313,64 @@ impl ParsedBeatmap {
                                 background_filename = Some(fname.to_owned());
                             }
                         } else if (ev_type == "2" || ev_type.eq_ignore_ascii_case("Break"))
-                            && let (Ok(s), Ok(e)) =
-                                (parts[1].trim().parse::<f64>(), parts[2].trim().parse::<f64>())
-                                && s.is_finite() && e.is_finite() && e > s {
-                                    breaks.push(BreakPeriod { start: s, end: e });
-                                }
+                            && let (Ok(s), Ok(e)) = (
+                                parts[1].trim().parse::<f64>(),
+                                parts[2].trim().parse::<f64>(),
+                            )
+                            && s.is_finite()
+                            && e.is_finite()
+                            && e > s
+                        {
+                            breaks.push(BreakPeriod { start: s, end: e });
+                        }
                     }
                 }
                 "TimingPoints" => {
                     let parts: Vec<&str> = line.split(',').collect();
                     if parts.len() >= 2
-                        && let (Ok(time), Ok(bl)) =
-                            (parts[0].trim().parse::<f64>(), parts[1].trim().parse::<f64>())
-                            && time.is_finite() && bl.is_finite() && bl != 0.0 {
-                                let uninherited = if parts.len() >= 7 {
-                                    parts[6].trim() != "0" && bl > 0.0
-                                } else {
-                                    bl > 0.0
-                                };
-                                let sample_set = parts
-                                    .get(3)
-                                    .and_then(|s| s.trim().parse::<u8>().ok())
-                                    .filter(|&v| v <= 3)
-                                    .unwrap_or(0);
-                                let volume = parts
-                                    .get(5)
-                                    .and_then(|s| s.trim().parse::<u8>().ok())
-                                    .map_or(100, |v| v.clamp(1, 100));
-                                timing_points.push(TimingPoint {
-                                    time,
-                                    beat_length: bl,
-                                    uninherited,
-                                    sample_set,
-                                    volume,
-                                });
-                            }
+                        && let (Ok(time), Ok(bl)) = (
+                            parts[0].trim().parse::<f64>(),
+                            parts[1].trim().parse::<f64>(),
+                        )
+                        && time.is_finite()
+                        && bl.is_finite()
+                        && bl != 0.0
+                    {
+                        let uninherited = if parts.len() >= 7 {
+                            parts[6].trim() != "0" && bl > 0.0
+                        } else {
+                            bl > 0.0
+                        };
+                        let sample_set = parts
+                            .get(3)
+                            .and_then(|s| s.trim().parse::<u8>().ok())
+                            .filter(|&v| v <= 3)
+                            .unwrap_or(0);
+                        let volume = parts
+                            .get(5)
+                            .and_then(|s| s.trim().parse::<u8>().ok())
+                            .map_or(100, |v| v.clamp(1, 100));
+                        timing_points.push(TimingPoint {
+                            time,
+                            beat_length: bl,
+                            uninherited,
+                            sample_set,
+                            volume,
+                        });
+                    }
                 }
                 "Colours" => {
                     if let Some((k, v)) = split_kv(line)
-                        && k.starts_with("Combo") {
-                            let rgb: Vec<u8> = v
-                                .split(',')
-                                .filter_map(|p| p.trim().parse::<u8>().ok())
-                                .collect();
-                            if rgb.len() >= 3 {
-                                combo_colors.push([rgb[0], rgb[1], rgb[2]]);
-                            }
+                        && k.starts_with("Combo")
+                    {
+                        let rgb: Vec<u8> = v
+                            .split(',')
+                            .filter_map(|p| p.trim().parse::<u8>().ok())
+                            .collect();
+                        if rgb.len() >= 3 {
+                            combo_colors.push([rgb[0], rgb[1], rgb[2]]);
                         }
+                    }
                 }
                 "HitObjects" => {
                     raw_objects.push(line.to_owned());
@@ -561,7 +574,8 @@ impl ParsedBeatmap {
                 let (sample_set, addition_set, sample_volume) =
                     parse_hit_sample(parts.get(10).copied(), tp_sample_set, tp_volume);
 
-                let (curve, curve_cum_len) = build_slider_curve(Point::new(x, y), curve_field, pixel_length as f32);
+                let (curve, curve_cum_len) =
+                    build_slider_curve(Point::new(x, y), curve_field, pixel_length as f32);
                 let curve_end = curve.last().copied().unwrap_or(Point::new(x, y));
                 let end_pt = if slides % 2 == 1 {
                     curve_end
@@ -709,7 +723,13 @@ impl ParsedBeatmap {
             }
         }
 
-        apply_stacking(&mut objects, format_version, preempt_ms, stack_leniency, radius);
+        apply_stacking(
+            &mut objects,
+            format_version,
+            preempt_ms,
+            stack_leniency,
+            radius,
+        );
 
         Ok(Self {
             format_version,
@@ -767,9 +787,12 @@ fn timing_at(points: &[TimingPoint], time: f64) -> (f64, f64) {
     }
 
     if !found_red
-        && let Some(first_red) = points.iter().find(|tp| tp.uninherited && tp.beat_length > 0.0) {
-            beat_length = first_red.beat_length;
-        }
+        && let Some(first_red) = points
+            .iter()
+            .find(|tp| tp.uninherited && tp.beat_length > 0.0)
+    {
+        beat_length = first_red.beat_length;
+    }
 
     (beat_length.clamp(1.0, 60_000.0), sv_mult)
 }
@@ -940,7 +963,11 @@ fn apply_stacking(
     }
 }
 
-fn build_slider_curve(start: Point, curve_field: &str, pixel_length: f32) -> (Vec<Point>, Vec<f32>) {
+fn build_slider_curve(
+    start: Point,
+    curve_field: &str,
+    pixel_length: f32,
+) -> (Vec<Point>, Vec<f32>) {
     let mut parts = curve_field.split('|');
     let curve_type = parts.next().unwrap_or("L");
     let mut control_pts = Vec::with_capacity(8);
@@ -952,12 +979,14 @@ fn build_slider_curve(start: Point, curve_field: &str, pixel_length: f32) -> (Ve
         }
         if let Some((xs, ys)) = tok.split_once(':')
             && let (Ok(px), Ok(py)) = (xs.trim().parse::<f32>(), ys.trim().parse::<f32>())
-                && px.is_finite() && py.is_finite() {
-                    control_pts.push(Point::new(
-                        px.clamp(-10_000.0, 10_000.0),
-                        py.clamp(-10_000.0, 10_000.0),
-                    ));
-                }
+            && px.is_finite()
+            && py.is_finite()
+        {
+            control_pts.push(Point::new(
+                px.clamp(-10_000.0, 10_000.0),
+                py.clamp(-10_000.0, 10_000.0),
+            ));
+        }
     }
 
     if control_pts.len() < 2 {

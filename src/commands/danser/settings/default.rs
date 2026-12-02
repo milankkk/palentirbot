@@ -4,15 +4,15 @@ use eyre::Result;
 use tokio::fs;
 
 use crate::{
-    core::{settings::DanserSettings, Context},
+    core::{Context, settings::DanserSettings},
     util::{
-        builder::MessageBuilder, interaction::InteractionCommand, Authored, InteractionCommandExt,
+        Authored, InteractionCommandExt, builder::MessageBuilder, interaction::InteractionCommand,
     },
 };
 
 use super::{
-    default_settings_path, lock_user_settings, save_user_settings, user_settings_path,
-    SettingsConfirm, SettingsDefault,
+    SettingsConfirm, SettingsDefault, default_settings_path, lock_user_settings,
+    save_user_settings, user_settings_path,
 };
 
 pub async fn default(

@@ -1,9 +1,11 @@
 use eyre::Result;
 
 use crate::{
-    commands::danser::{blacklist::user::parse_discord_id, BlacklistServerAdd, BlacklistServerRemove},
+    commands::danser::{
+        BlacklistServerAdd, BlacklistServerRemove, blacklist::user::parse_discord_id,
+    },
     core::Context,
-    util::{builder::MessageBuilder, interaction::InteractionCommand, InteractionCommandExt},
+    util::{InteractionCommandExt, builder::MessageBuilder, interaction::InteractionCommand},
 };
 
 pub async fn add(

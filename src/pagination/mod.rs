@@ -7,23 +7,23 @@ use tokio::{
 };
 use twilight_model::{
     channel::message::{
+        EmojiReactionType,
         component::{ButtonStyle, Component},
         embed::Embed,
-        EmojiReactionType,
     },
     id::{
-        marker::{ChannelMarker, MessageMarker, UserMarker},
         Id,
+        marker::{ChannelMarker, MessageMarker, UserMarker},
     },
 };
 
 use crate::{
     core::Context,
     util::{
-        builder::{action_row, emoji_button, MessageBuilder},
+        Authored, InteractionCommandExt, MessageExt,
+        builder::{MessageBuilder, action_row, emoji_button},
         interaction::InteractionCommand,
         numbers::last_multiple,
-        Authored, InteractionCommandExt, MessageExt,
     },
 };
 
@@ -70,7 +70,12 @@ impl Pagination {
         }
 
         command.defer(&ctx, false).await?;
-        let response = ctx.interaction().response(&command.token).await?.model().await?;
+        let response = ctx
+            .interaction()
+            .response(&command.token)
+            .await?
+            .model()
+            .await?;
         let channel = response.channel_id;
         let msg = response.id;
 
@@ -83,13 +88,7 @@ impl Pagination {
         };
 
         ctx.paginations.own(msg).await.insert(pagination);
-        Self::spawn_timeout(
-            Arc::clone(&ctx),
-            rx,
-            msg,
-            channel,
-            command.token.clone(),
-        );
+        Self::spawn_timeout(Arc::clone(&ctx), rx, msg, channel, command.token.clone());
 
         if let Err(err) = command.update(&ctx, &msg_builder).await {
             ctx.paginations.lock(&msg).await.remove();
@@ -129,7 +128,8 @@ impl Pagination {
         tokio::spawn(async move {
             let hard_deadline = tokio::time::Instant::now() + HARD_CAP;
             loop {
-                let remaining = hard_deadline.saturating_duration_since(tokio::time::Instant::now());
+                let remaining =
+                    hard_deadline.saturating_duration_since(tokio::time::Instant::now());
                 let wait = remaining.min(IDLE_TIMEOUT);
                 let timed_out = if wait.is_zero() {
                     true

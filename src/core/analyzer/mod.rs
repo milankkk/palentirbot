@@ -19,11 +19,11 @@ use serde::Serialize;
 use crate::{
     commands::danser::render_score::ParsedScoreUrl,
     core::{
-        replay_queue::{
-            mapset::{resolve_and_ensure_beatmap, BeatmapResolveError},
-            ReplaySlim,
-        },
         BotConfig, Context,
+        replay_queue::{
+            ReplaySlim,
+            mapset::{BeatmapResolveError, resolve_and_ensure_beatmap},
+        },
     },
 };
 
@@ -31,10 +31,10 @@ use self::{
     beatmap::{BreakPeriod, HitObject, ParsedBeatmap},
     fail::FailKind,
     lazer::LazerRulesetConfig,
-    render_png::{render_miss_png, MissRenderOptions},
+    render_png::{MissRenderOptions, render_miss_png},
     simulate::{
-        compute_strain_timeline, simulate_replay_with_config, ClickEvent, DiagnosticsSummary,
-        HitResult, HitStats, MissRecord, ReplayFrame, StrainPoint,
+        ClickEvent, DiagnosticsSummary, HitResult, HitStats, MissRecord, ReplayFrame, StrainPoint,
+        compute_strain_timeline, simulate_replay_with_config,
     },
 };
 
@@ -193,9 +193,21 @@ pub fn get_cached_session(id: &str) -> Option<Arc<CachedAnalysis>> {
 fn estimate_objects_bytes(objects: &[beatmap::HitObject]) -> usize {
     objects.iter().fold(0usize, |acc, o| {
         acc.saturating_add(192)
-            .saturating_add(o.curve.capacity().saturating_mul(std::mem::size_of::<beatmap::Point>()))
-            .saturating_add(o.curve_cum_len.capacity().saturating_mul(std::mem::size_of::<f32>()))
-            .saturating_add(o.ticks.capacity().saturating_mul(std::mem::size_of::<beatmap::SliderTick>()))
+            .saturating_add(
+                o.curve
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<beatmap::Point>()),
+            )
+            .saturating_add(
+                o.curve_cum_len
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<f32>()),
+            )
+            .saturating_add(
+                o.ticks
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<beatmap::SliderTick>()),
+            )
             .saturating_add(o.edge_sounds.capacity())
     })
 }
@@ -223,7 +235,8 @@ fn store_cached_session(entry: Arc<CachedAnalysis>) {
     loop {
         let total_bytes: usize = guard.values().map(|v| estimate_session_bytes(v)).sum();
         if guard.len() < MAX_CACHED_SESSIONS
-            && (guard.is_empty() || total_bytes.saturating_add(incoming_bytes) <= MAX_CACHED_SESSION_BYTES)
+            && (guard.is_empty()
+                || total_bytes.saturating_add(incoming_bytes) <= MAX_CACHED_SESSION_BYTES)
         {
             break;
         }
@@ -276,12 +289,13 @@ fn extract_osu_media_filenames(osu_bytes: &[u8]) -> (Option<String>, Option<Stri
             "General" => {
                 if audio.is_none()
                     && let Some((k, v)) = line.split_once(':')
-                        && k.trim() == "AudioFilename" {
-                            let val = v.trim();
-                            if !val.is_empty() {
-                                audio = Some(val.to_owned());
-                            }
-                        }
+                    && k.trim() == "AudioFilename"
+                {
+                    let val = v.trim();
+                    if !val.is_empty() {
+                        audio = Some(val.to_owned());
+                    }
+                }
             }
             "Events" if bg.is_none() => {
                 let mut parts = line.split(',');
@@ -330,14 +344,17 @@ async fn resolve_mapset_asset(
     let direct = mapset_dir.join(&trimmed);
     if let Ok(canon) = tokio::fs::canonicalize(&direct).await
         && canon.starts_with(&canonical_root)
-            && has_allowed_ext(&canon)
-            && tokio::fs::metadata(&canon).await.is_ok_and(|m| m.is_file())
-        {
-            return Some(canon);
-        }
+        && has_allowed_ext(&canon)
+        && tokio::fs::metadata(&canon).await.is_ok_and(|m| m.is_file())
+    {
+        return Some(canon);
+    }
 
     // Case-insensitive segment-by-segment lookup (supports nested `sb/bg.jpg` on Linux)
-    let segments: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+    let segments: Vec<&str> = trimmed
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
     if segments.is_empty() || segments.len() > 6 {
         return None;
     }
@@ -378,8 +395,9 @@ pub fn analyze_osr_with_beatmap(
     bg_path: Option<PathBuf>,
     audio_path: Option<PathBuf>,
 ) -> std::result::Result<CachedAnalysis, String> {
-    let raw_replay = Replay::from_bytes(&osr_bytes)
-        .map_err(|_| "Could not parse .osr replay file. Make sure it is a valid osu! replay.".to_owned())?;
+    let raw_replay = Replay::from_bytes(&osr_bytes).map_err(|_| {
+        "Could not parse .osr replay file. Make sure it is a valid osu! replay.".to_owned()
+    })?;
     if raw_replay.mode != Mode::Standard {
         return Err("Only osu!standard replays are supported.".to_owned());
     }
@@ -466,7 +484,11 @@ pub fn analyze_osr_with_beatmap(
     }
 
     let eff_map_id = if map_id > 0 { map_id } else { map.beatmap_id };
-    let eff_mapset_id = if mapset_id > 0 { mapset_id } else { map.beatmapset_id };
+    let eff_mapset_id = if mapset_id > 0 {
+        mapset_id
+    } else {
+        map.beatmapset_id
+    };
     let eff_version = version_override
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| map.version.clone());
@@ -488,7 +510,10 @@ pub fn analyze_osr_with_beatmap(
     let payload = AnalysisPayload {
         session_id: session_id.clone(),
         replay: ReplaySummary {
-            player: slim.player_name.clone().unwrap_or_else(|| "Unknown".to_owned()),
+            player: slim
+                .player_name
+                .clone()
+                .unwrap_or_else(|| "Unknown".to_owned()),
             mods: mods_str,
             mods_bits,
             grade: grade_str,
@@ -565,8 +590,9 @@ pub async fn analyze_osr_bytes(
     osr_bytes: Vec<u8>,
     filename: String,
 ) -> std::result::Result<Arc<CachedAnalysis>, String> {
-    let raw_replay = Replay::from_bytes(&osr_bytes)
-        .map_err(|_| "Could not parse .osr replay file. Make sure it is a valid osu! replay.".to_owned())?;
+    let raw_replay = Replay::from_bytes(&osr_bytes).map_err(|_| {
+        "Could not parse .osr replay file. Make sure it is a valid osu! replay.".to_owned()
+    })?;
     if raw_replay.mode != Mode::Standard {
         return Err("Only osu!standard replays are supported.".to_owned());
     }
@@ -597,8 +623,12 @@ pub async fn analyze_osr_bytes(
     let (raw_bg, raw_audio) = extract_osu_media_filenames(&resolved.osu_bytes);
     let bg_path = match raw_bg.as_deref() {
         Some(bg) => {
-            resolve_mapset_asset(&mapset_dir, bg, &["jpg", "jpeg", "png", "webp", "gif", "bmp"])
-                .await
+            resolve_mapset_asset(
+                &mapset_dir,
+                bg,
+                &["jpg", "jpeg", "png", "webp", "gif", "bmp"],
+            )
+            .await
         }
         None => None,
     };
@@ -668,9 +698,10 @@ pub async fn analyze_score_ref(
     let score_id = score.id;
     let mut replay_res = crate::osu_call!(ctx, |osu| osu.replay_raw(score_id));
     if replay_res.is_err()
-        && let Some(legacy_id) = score.legacy_score_id {
-            replay_res = crate::osu_call!(ctx, |osu| osu.replay_raw(legacy_id).mode(GameMode::Osu));
-        }
+        && let Some(legacy_id) = score.legacy_score_id
+    {
+        replay_res = crate::osu_call!(ctx, |osu| osu.replay_raw(legacy_id).mode(GameMode::Osu));
+    }
     let replay_bytes = replay_res.map_err(|_| {
         "Replay is not available from osu! for this score (only top leaderboard / saved replays can be downloaded).".to_owned()
     })?;
@@ -682,8 +713,8 @@ pub async fn analyze_score_ref(
 mod tests {
     use super::*;
     use crate::core::analyzer::beatmap::HitObjectKind;
-    use osu_db::replay::Action;
     use osu_db::ModSet;
+    use osu_db::replay::Action;
 
     const SAMPLE_OSU: &str = "\
 osu file format v14
@@ -785,14 +816,54 @@ SliderTickRate:1
     #[test]
     fn test_simulate_hit_misaim_and_render_png() {
         let actions = vec![
-            Action { delta: 995, x: 256.0, y: 192.0, z: 0.0 },
-            Action { delta: 5, x: 256.0, y: 192.0, z: 4.0 },   // K1 hit circle 0 @ 1000ms (0ms err)
-            Action { delta: 30, x: 256.0, y: 192.0, z: 0.0 },  // release
-            Action { delta: 470, x: 420.0, y: 192.0, z: 8.0 }, // K2 click @ 1500ms, 64px off circle 1 (radius ~36.5) -> Misaim!
-            Action { delta: 30, x: 420.0, y: 192.0, z: 0.0 },
-            Action { delta: 470, x: 156.0, y: 192.0, z: 4.0 }, // K1 slider head @ 2000ms
-            Action { delta: 400, x: 256.0, y: 192.0, z: 4.0 }, // hold through slider end
-            Action { delta: 50, x: 256.0, y: 192.0, z: 0.0 },
+            Action {
+                delta: 995,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 5,
+                x: 256.0,
+                y: 192.0,
+                z: 4.0,
+            }, // K1 hit circle 0 @ 1000ms (0ms err)
+            Action {
+                delta: 30,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            }, // release
+            Action {
+                delta: 470,
+                x: 420.0,
+                y: 192.0,
+                z: 8.0,
+            }, // K2 click @ 1500ms, 64px off circle 1 (radius ~36.5) -> Misaim!
+            Action {
+                delta: 30,
+                x: 420.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 470,
+                x: 156.0,
+                y: 192.0,
+                z: 4.0,
+            }, // K1 slider head @ 2000ms
+            Action {
+                delta: 400,
+                x: 256.0,
+                y: 192.0,
+                z: 4.0,
+            }, // hold through slider end
+            Action {
+                delta: 50,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
         ];
         let osr = make_test_replay(0, actions);
         let analysis = analyze_osr_with_beatmap(
@@ -815,11 +886,15 @@ SliderTickRate:1
         assert_eq!(m.verdict, simulate::MissVerdict::Misaim);
         assert!(m.closest_distance_off.unwrap_or(0.0) > 20.0);
 
-        let png = analysis.render_miss_png_by_index(0, true).expect("render png");
+        let png = analysis
+            .render_miss_png_by_index(0, true)
+            .expect("render png");
         assert!(png.len() > 2000);
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
 
-        let light_png = analysis.render_miss_png_by_index(0, false).expect("render light png");
+        let light_png = analysis
+            .render_miss_png_by_index(0, false)
+            .expect("render light png");
         assert_eq!(&light_png[..8], b"\x89PNG\r\n\x1a\n");
     }
 
@@ -857,12 +932,42 @@ SliderTickRate:1
 156,100,2000,2,0,L|356:100,2,200
 ";
         let actions = vec![
-            Action { delta: 995, x: 256.0, y: 284.0, z: 0.0 },
-            Action { delta: 5, x: 256.0, y: 284.0, z: 4.0 },   // hit circle 0 at flipped Y=284
-            Action { delta: 30, x: 256.0, y: 284.0, z: 0.0 },
-            Action { delta: 970, x: 156.0, y: 284.0, z: 4.0 }, // hit slider head @ 2000ms at flipped Y=284
-            Action { delta: 50, x: 156.0, y: 284.0, z: 0.0 },  // release early at 2050ms -> misses tick & repeat -> sliderbreak!
-            Action { delta: 1500, x: 40.0, y: 40.0, z: 0.0 },  // far away through slider end
+            Action {
+                delta: 995,
+                x: 256.0,
+                y: 284.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 5,
+                x: 256.0,
+                y: 284.0,
+                z: 4.0,
+            }, // hit circle 0 at flipped Y=284
+            Action {
+                delta: 30,
+                x: 256.0,
+                y: 284.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 970,
+                x: 156.0,
+                y: 284.0,
+                z: 4.0,
+            }, // hit slider head @ 2000ms at flipped Y=284
+            Action {
+                delta: 50,
+                x: 156.0,
+                y: 284.0,
+                z: 0.0,
+            }, // release early at 2050ms -> misses tick & repeat -> sliderbreak!
+            Action {
+                delta: 1500,
+                x: 40.0,
+                y: 40.0,
+                z: 0.0,
+            }, // far away through slider end
         ];
         let osr = make_test_replay(beatmap::MOD_HR, actions);
         let analysis = analyze_osr_with_beatmap(
@@ -883,7 +988,10 @@ SliderTickRate:1
         assert_eq!(analysis.payload.stats.count_sliderbreak, 1);
         assert_eq!(analysis.payload.misses.len(), 1);
         assert!(analysis.payload.misses[0].is_sliderbreak);
-        assert_eq!(analysis.payload.misses[0].verdict, simulate::MissVerdict::Sliderbreak);
+        assert_eq!(
+            analysis.payload.misses[0].verdict,
+            simulate::MissVerdict::Sliderbreak
+        );
         // Verify circle 0 was flipped vertically to y = 384 - 100 = 284
         assert!((analysis.payload.objects[0].y - 284.0).abs() < 0.01);
     }
@@ -980,12 +1088,42 @@ SliderTickRate:1
 156,192,2000,2,0,L|256:192,1,100
 ";
         let actions = vec![
-            Action { delta: 1045, x: 256.0, y: 192.0, z: 0.0 },
-            Action { delta: 5, x: 256.0, y: 192.0, z: 4.0 },   // t=1050: clicks circle 1 (-30ms early, while circle 0 @1000 still in late window!)
-            Action { delta: 20, x: 256.0, y: 192.0, z: 0.0 },
-            Action { delta: 1020, x: 156.0, y: 192.0, z: 4.0 }, // t=2090: slider head +90ms late (inside hit50=120, outside hit100=76)
-            Action { delta: 350, x: 256.0, y: 192.0, z: 4.0 },  // hold to slider end (~2357ms)
-            Action { delta: 100, x: 256.0, y: 192.0, z: 0.0 },
+            Action {
+                delta: 1045,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 5,
+                x: 256.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=1050: clicks circle 1 (-30ms early, while circle 0 @1000 still in late window!)
+            Action {
+                delta: 20,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 1020,
+                x: 156.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=2090: slider head +90ms late (inside hit50=120, outside hit100=76)
+            Action {
+                delta: 350,
+                x: 256.0,
+                y: 192.0,
+                z: 4.0,
+            }, // hold to slider end (~2357ms)
+            Action {
+                delta: 100,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
         ];
 
         // 1) osu!stable: circle 1 is NOTELOCKED (miss!), slider head gets Hit300 (classic leniency)
@@ -1006,12 +1144,16 @@ SliderTickRate:1
         assert!(!stable.payload.replay.is_lazer);
         assert_eq!(stable.payload.hits[1].judgment, simulate::Judgment::Miss);
         assert_eq!(stable.payload.misses.len(), 2);
-        assert_eq!(stable.payload.misses[1].verdict, simulate::MissVerdict::Notelock);
+        assert_eq!(
+            stable.payload.misses[1].verdict,
+            simulate::MissVerdict::Notelock
+        );
         assert_eq!(stable.payload.hits[2].judgment, simulate::Judgment::Hit300);
 
         // 2) Modern osu!lazer (no Classic): circle 1 HITS cleanly (no notelock!), slider head gets Hit50 (slider head acc!)
         let lazer_json = r#"{"rank":"B","mods":[],"statistics":{"great":1,"ok":0,"meh":1,"miss":1},"maximum_statistics":{"great":3}}"#;
-        let lazer_osr = make_versioned_replay(30_000_019, 0, 1, 1, actions.clone(), Some(lazer_json));
+        let lazer_osr =
+            make_versioned_replay(30_000_019, 0, 1, 1, actions.clone(), Some(lazer_json));
         let lazer = analyze_osr_with_beatmap(
             "222222222222222222222222".to_owned(),
             lazer_osr,
@@ -1090,25 +1232,115 @@ SliderTickRate:1
 256,192,30000,1,0,0:0:0:0:
 ";
         let actions = vec![
-            Action { delta: 995, x: 256.0, y: 192.0, z: 0.0 },
-            Action { delta: 5, x: 256.0, y: 192.0, z: 4.0 },   // t=1000 hit obj 0
-            Action { delta: 20, x: 256.0, y: 192.0, z: 0.0 },
-            Action { delta: 480, x: 450.0, y: 192.0, z: 8.0 }, // t=1500 miss obj 1
-            Action { delta: 20, x: 450.0, y: 192.0, z: 0.0 },
-            Action { delta: 480, x: 380.0, y: 192.0, z: 4.0 }, // t=2000 hit obj 2 (last click!)
-            Action { delta: 20, x: 380.0, y: 192.0, z: 0.0 },
+            Action {
+                delta: 995,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 5,
+                x: 256.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=1000 hit obj 0
+            Action {
+                delta: 20,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 480,
+                x: 450.0,
+                y: 192.0,
+                z: 8.0,
+            }, // t=1500 miss obj 1
+            Action {
+                delta: 20,
+                x: 450.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 480,
+                x: 380.0,
+                y: 192.0,
+                z: 4.0,
+            }, // t=2000 hit obj 2 (last click!)
+            Action {
+                delta: 20,
+                x: 380.0,
+                y: 192.0,
+                z: 0.0,
+            },
             // Lazer fail slowdown tail (dt collapsing to 2, 1, 0, 0, 0, 0)
-            Action { delta: 100, x: 380.0, y: 200.0, z: 0.0 },
-            Action { delta: 100, x: 380.0, y: 205.0, z: 0.0 },
-            Action { delta: 50, x: 380.0, y: 208.0, z: 0.0 },
-            Action { delta: 10, x: 380.0, y: 210.0, z: 0.0 },
-            Action { delta: 4, x: 380.0, y: 211.0, z: 0.0 },
-            Action { delta: 2, x: 380.0, y: 211.0, z: 0.0 },
-            Action { delta: 1, x: 380.0, y: 211.0, z: 0.0 },
-            Action { delta: 1, x: 380.0, y: 211.0, z: 0.0 },
-            Action { delta: 0, x: 380.0, y: 211.0, z: 0.0 },
-            Action { delta: 0, x: 380.0, y: 211.0, z: 0.0 },
-            Action { delta: 0, x: 380.0, y: 211.0, z: 0.0 },
+            Action {
+                delta: 100,
+                x: 380.0,
+                y: 200.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 100,
+                x: 380.0,
+                y: 205.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 50,
+                x: 380.0,
+                y: 208.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 10,
+                x: 380.0,
+                y: 210.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 4,
+                x: 380.0,
+                y: 211.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 2,
+                x: 380.0,
+                y: 211.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 1,
+                x: 380.0,
+                y: 211.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 1,
+                x: 380.0,
+                y: 211.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 0,
+                x: 380.0,
+                y: 211.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 0,
+                x: 380.0,
+                y: 211.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 0,
+                x: 380.0,
+                y: 211.0,
+                z: 0.0,
+            },
         ];
         let json = r#"{"rank":"F","mods":[],"statistics":{"great":2,"miss":1},"maximum_statistics":{"great":5}}"#;
         let osr = make_versioned_replay(30_000_019, 0, 2, 1, actions, Some(json));
@@ -1263,31 +1495,141 @@ SliderTickRate:1
 ";
         // Build replay with K1 (5), K2 (10), pure M1 (1), pure M2 (2), >20ms frametime deltas, and 450ms slider holds
         let actions = vec![
-            Action { delta: 29990, x: 120.0, y: 192.0, z: 0.0 },
-            Action { delta: 10, x: 120.0, y: 192.0, z: 5.0 },  // 30000 K1 (5 = K1|M1)
-            Action { delta: 24, x: 120.0, y: 192.0, z: 5.0 },  // +24ms ft
-            Action { delta: 36, x: 120.0, y: 192.0, z: 0.0 },  // 30060 release K1 (60ms hold, +36ms ft)
-            Action { delta: 440, x: 200.0, y: 192.0, z: 10.0 }, // 30500 K2 (10 = K2|M2)
-            Action { delta: 33, x: 200.0, y: 192.0, z: 10.0 }, // +33ms ft
-            Action { delta: 27, x: 200.0, y: 192.0, z: 0.0 },  // 30560 release K2 (60ms hold)
-            Action { delta: 440, x: 280.0, y: 192.0, z: 5.0 },  // 31000 K1
-            Action { delta: 45, x: 280.0, y: 192.0, z: 5.0 },  // +45ms ft
-            Action { delta: 15, x: 280.0, y: 192.0, z: 0.0 },  // 31060 release K1 (60ms hold)
-            Action { delta: 440, x: 360.0, y: 192.0, z: 10.0 }, // 31500 K2
-            Action { delta: 60, x: 360.0, y: 192.0, z: 0.0 },  // 31560 release K2 (+60ms ft -> 50ms+ bucket)
-            Action { delta: 440, x: 440.0, y: 192.0, z: 1.0 },  // 32000 pure M1
-            Action { delta: 60, x: 440.0, y: 192.0, z: 0.0 },  // 32060 release M1 (60ms)
-            Action { delta: 440, x: 320.0, y: 192.0, z: 2.0 },  // 32500 pure M2
-            Action { delta: 60, x: 320.0, y: 192.0, z: 0.0 },  // 32560 release M2 (60ms)
+            Action {
+                delta: 29990,
+                x: 120.0,
+                y: 192.0,
+                z: 0.0,
+            },
+            Action {
+                delta: 10,
+                x: 120.0,
+                y: 192.0,
+                z: 5.0,
+            }, // 30000 K1 (5 = K1|M1)
+            Action {
+                delta: 24,
+                x: 120.0,
+                y: 192.0,
+                z: 5.0,
+            }, // +24ms ft
+            Action {
+                delta: 36,
+                x: 120.0,
+                y: 192.0,
+                z: 0.0,
+            }, // 30060 release K1 (60ms hold, +36ms ft)
+            Action {
+                delta: 440,
+                x: 200.0,
+                y: 192.0,
+                z: 10.0,
+            }, // 30500 K2 (10 = K2|M2)
+            Action {
+                delta: 33,
+                x: 200.0,
+                y: 192.0,
+                z: 10.0,
+            }, // +33ms ft
+            Action {
+                delta: 27,
+                x: 200.0,
+                y: 192.0,
+                z: 0.0,
+            }, // 30560 release K2 (60ms hold)
+            Action {
+                delta: 440,
+                x: 280.0,
+                y: 192.0,
+                z: 5.0,
+            }, // 31000 K1
+            Action {
+                delta: 45,
+                x: 280.0,
+                y: 192.0,
+                z: 5.0,
+            }, // +45ms ft
+            Action {
+                delta: 15,
+                x: 280.0,
+                y: 192.0,
+                z: 0.0,
+            }, // 31060 release K1 (60ms hold)
+            Action {
+                delta: 440,
+                x: 360.0,
+                y: 192.0,
+                z: 10.0,
+            }, // 31500 K2
+            Action {
+                delta: 60,
+                x: 360.0,
+                y: 192.0,
+                z: 0.0,
+            }, // 31560 release K2 (+60ms ft -> 50ms+ bucket)
+            Action {
+                delta: 440,
+                x: 440.0,
+                y: 192.0,
+                z: 1.0,
+            }, // 32000 pure M1
+            Action {
+                delta: 60,
+                x: 440.0,
+                y: 192.0,
+                z: 0.0,
+            }, // 32060 release M1 (60ms)
+            Action {
+                delta: 440,
+                x: 320.0,
+                y: 192.0,
+                z: 2.0,
+            }, // 32500 pure M2
+            Action {
+                delta: 60,
+                x: 320.0,
+                y: 192.0,
+                z: 0.0,
+            }, // 32560 release M2 (60ms)
             // Slider 1 at 33000..33500: hold K1 for 450ms
-            Action { delta: 440, x: 150.0, y: 192.0, z: 5.0 },
-            Action { delta: 450, x: 290.0, y: 192.0, z: 0.0 },
+            Action {
+                delta: 440,
+                x: 150.0,
+                y: 192.0,
+                z: 5.0,
+            },
+            Action {
+                delta: 450,
+                x: 290.0,
+                y: 192.0,
+                z: 0.0,
+            },
             // Slider 2 at 34000..34500: hold K2 for 450ms
-            Action { delta: 550, x: 350.0, y: 192.0, z: 10.0 },
-            Action { delta: 450, x: 210.0, y: 192.0, z: 0.0 },
+            Action {
+                delta: 550,
+                x: 350.0,
+                y: 192.0,
+                z: 10.0,
+            },
+            Action {
+                delta: 450,
+                x: 210.0,
+                y: 192.0,
+                z: 0.0,
+            },
             // Final circle at 36000
-            Action { delta: 1550, x: 256.0, y: 192.0, z: 5.0 },
-            Action { delta: 60, x: 256.0, y: 192.0, z: 0.0 },
+            Action {
+                delta: 1550,
+                x: 256.0,
+                y: 192.0,
+                z: 5.0,
+            },
+            Action {
+                delta: 60,
+                x: 256.0,
+                y: 192.0,
+                z: 0.0,
+            },
         ];
         let osr = make_versioned_replay(20250401, 0, 9, 0, actions, None);
         let res = analyze_osr_with_beatmap(
@@ -1328,7 +1670,10 @@ SliderTickRate:1
             .unwrap()
             .count;
         assert_eq!(hold_200, 0, "slider holds must not pile into 200ms bucket");
-        assert_eq!(hold_60, 7, "all 7 circle taps (no K1/M1 duplication) should land in 60ms bucket");
+        assert_eq!(
+            hold_60, 7,
+            "all 7 circle taps (no K1/M1 duplication) should land in 60ms bucket"
+        );
         assert!((res.payload.diagnostics.avg_hold_ms - 60.0).abs() < 0.5);
 
         // 3. Frametime histogram spans 0..=50ms and records >20ms frames
@@ -1363,10 +1708,14 @@ SliderTickRate:1
             custom_speed_rate: Some(2.0),
             ..Default::default()
         };
-        let map_2x =
-            beatmap::ParsedBeatmap::parse_with_lazer(osu.as_bytes(), beatmap::MOD_DT, &lazer_cfg_2x)
-                .unwrap();
-        let strains_2x = simulate::compute_strain_timeline(osu.as_bytes(), beatmap::MOD_DT, &map_2x);
+        let map_2x = beatmap::ParsedBeatmap::parse_with_lazer(
+            osu.as_bytes(),
+            beatmap::MOD_DT,
+            &lazer_cfg_2x,
+        )
+        .unwrap();
+        let strains_2x =
+            simulate::compute_strain_timeline(osu.as_bytes(), beatmap::MOD_DT, &map_2x);
         let first_nz_2x = strains_2x.iter().find(|s| s.total > 0.0).unwrap();
         let last_2x = strains_2x.last().unwrap();
         assert!(

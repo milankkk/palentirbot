@@ -1,20 +1,20 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
     Arc, Mutex as StdMutex,
+    atomic::{AtomicU64, Ordering},
 };
 use tokio::sync::{Mutex, Notify, RwLock};
 use twilight_model::id::{
-    marker::{ChannelMarker, UserMarker},
     Id,
+    marker::{ChannelMarker, UserMarker},
 };
 
 pub use self::cache::RenderCache;
 #[cfg(feature = "web")]
 pub use self::data::WebJobState;
 pub use self::data::{
-    is_lazer_replay, PpTriple, RenderOptions, ReplayData, ReplaySlim, ReplayStatus, TimePoints,
-    WebJobHandle,
+    PpTriple, RenderOptions, ReplayData, ReplaySlim, ReplayStatus, TimePoints, WebJobHandle,
+    is_lazer_replay,
 };
 
 pub mod adaptive;
@@ -238,11 +238,7 @@ impl ReplayQueue {
             }
             let ip_active = guard
                 .iter()
-                .filter(|item| {
-                    item.web
-                        .as_ref()
-                        .is_some_and(|w| w.client_ip == client_ip)
-                })
+                .filter(|item| item.web.as_ref().is_some_and(|w| w.client_ip == client_ip))
                 .count();
             if ip_active >= max_per_ip {
                 return Err(format!(
@@ -322,7 +318,9 @@ impl ReplayQueue {
         let cutoff = time::OffsetDateTime::now_utc().unix_timestamp() - 3600;
         let handles: Vec<(String, Arc<WebJobHandle>)> = {
             let jobs = self.web_jobs.read().await;
-            jobs.iter().map(|(k, v)| (k.clone(), Arc::clone(v))).collect()
+            jobs.iter()
+                .map(|(k, v)| (k.clone(), Arc::clone(v)))
+                .collect()
         };
         let mut expired = Vec::new();
         for (k, h) in handles {
